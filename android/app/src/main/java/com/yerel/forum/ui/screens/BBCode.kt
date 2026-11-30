@@ -174,6 +174,22 @@ private fun sizeOf(s: String?) = when (s?.lowercase()) {
     else -> s?.toIntOrNull()?.coerceIn(8, 40)?.sp ?: 1.em
 }
 
+/** MyBB varsayılan ifadeleri → emoji */
+private val smilies = listOf(
+    ":-)" to "🙂", ":)" to "🙂", ":-(" to "🙁", ":(" to "🙁", ":D" to "😄", ";)" to "😉", ":P" to "😛", ":p" to "😛",
+    ":o" to "😮", ":O" to "😮", ":angel:" to "😇", ":angry:" to "😠", ":blush:" to "😊", ":confused:" to "😕",
+    ":cool:" to "😎", ":cry:" to "😢", ":dodgy:" to "😒", ":exclamation:" to "❗", ":heart:" to "❤️", ":huh:" to "🤨",
+    ":idea:" to "💡", ":rolleyes:" to "🙄", ":shy:" to "☺️", ":sick:" to "🤢", ":sleepy:" to "😴", ":smile:" to "🙂",
+    ":tongue:" to "😛", ":undecided:" to "😐", ":wink:" to "😉", ":at:" to "@", ":lol:" to "😂", ":huh" to "🤨",
+)
+
+fun smilify(s: String): String {
+    var out = s
+    // uzun kodlar önce (":angry:" ":)"den önce)
+    for ((k, v) in smilies.sortedByDescending { it.first.length }) out = out.replace(k, v)
+    return out
+}
+
 @Composable
 fun BBText(message: String, modifier: Modifier = Modifier) {
     val blocks = remember(message) { parseBlocks(message.replace("\r\n", "\n")) }
@@ -189,7 +205,7 @@ private fun Blocks(blocks: List<BB>) {
     for (bl in blocks) when (bl) {
         is BB.Text -> {
             val t = bl.s.trim('\n')
-            if (t.isNotBlank()) Text(remember(t, link) { inline(t, link) }, style = MaterialTheme.typography.bodyMedium)
+            if (t.isNotBlank()) Text(remember(t, link) { inline(smilify(t), link) }, style = MaterialTheme.typography.bodyMedium)
         }
         is BB.Quote -> Column(
             Modifier.fillMaxWidth()

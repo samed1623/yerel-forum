@@ -15,12 +15,13 @@ class DemoBackend : ForumBackend {
     private fun ago(ms: Long) = System.currentTimeMillis() - ms
 
     // ---- üyeler ----
-    private data class U(val uid: Int, val name: String, val group: Int, val reg: Long, var last: Long)
+    private data class U(val uid: Int, val name: String, val group: Int, val reg: Long, var last: Long,
+                         var sig: String = "", var avatar: String = "")
 
     private val users = mutableListOf(
-        U(1, "admin", 4, ago(400 * day), ago(5 * min)),
-        U(2, "deniz", 3, ago(300 * day), ago(2 * hour)),
-        U(3, "mert", 2, ago(120 * day), ago(8 * min)),
+        U(1, "admin", 4, ago(400 * day), ago(5 * min), sig = "[b]Forum Yönetimi[/b] · Kurallar için [i]Duyurular[/i] forumuna bakın."),
+        U(2, "deniz", 3, ago(300 * day), ago(2 * hour), sig = "Linux, Kotlin ve kahve ☕"),
+        U(3, "mert", 2, ago(120 * day), ago(8 * min), sig = "[color=#1E88E5]Bir gün herkes Android kullanacak[/color] :)"),
         U(4, "ayse", 2, ago(90 * day), ago(1 * day)),
         U(5, "kaan", 2, ago(30 * day), ago(3 * hour)),
         U(6, "ece", 2, ago(6 * day), ago(12 * min)),
@@ -90,6 +91,19 @@ class DemoBackend : ForumBackend {
         p(10, 5, "Ekranı kapattır, güç planını [i]tasarruf[/i] yap. Ciddi fark ediyor.", 3 * day),
     )
 
+    private data class R(val uid: Int, val from: Int, val value: Int, val comment: String, val date: Long)
+    private val reps = mutableListOf(
+        R(2, 1, 1, "Sunucu konusunda çok yardımcı oldu", ago(20 * day)),
+        R(2, 3, 1, "Teşekkürler!", ago(10 * day)),
+        R(5, 4, 1, "Xiaomi çözümü işe yaradı", ago(2 * day)),
+        R(3, 6, 1, "", ago(1 * day)),
+    )
+
+    private data class M(val pmid: Int, val owner: Int, val folder: Int, val from: Int, val to: Int,
+                         val subject: String, val message: String, val date: Long, var read: Boolean)
+    private var nextPm = 1
+    private val pmsList = mutableListOf<M>()
+
     private var me: U? = null
     private val perPage = 20
 
@@ -115,7 +129,8 @@ class DemoBackend : ForumBackend {
         }
         return User(u.uid, u.name, title, stars, postnum, u.reg, gname, gcolor,
             threadnum = if (full) threads.count { it.uid == u.uid } else 0,
-            lastactive = u.last, online = System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3)
+            lastactive = u.last, online = System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3,
+            avatar = u.avatar, signature = u.sig, reputation = reps.filter { it.uid == u.uid }.sumOf { it.value })
     }
 
     private fun userBy(uid: Int) = users.first { it.uid == uid }
@@ -161,6 +176,7 @@ class DemoBackend : ForumBackend {
             categories = forums.filter { it.cat }.map { c -> Category(c.fid, c.name, forums.filter { it.pid == c.fid }.map { it.out() }) },
             stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
             online = users.filter { now - it.last < 15 * min }.map { userOut(it) },
+            unreadPms = me?.let { m -> pmsList.count { it.owner == m.uid && it.folder == 1 && !it.read } } ?: 0,
             latest = threads.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
                 .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) },
         )
@@ -222,6 +238,10 @@ class DemoBackend : ForumBackend {
             ?: U(users.maxOf { it.uid } + 1, username.trim(), 2, System.currentTimeMillis(), System.currentTimeMillis()).also { users.add(it) }
         u.last = System.currentTimeMillis()
         me = u
+        if (u.uid != 1 && pmsList.none { it.owner == u.uid }) {
+            pmsList.add(M(nextPm++, u.uid, 1, 1, u.uid, "Hoş geldin ${u.name}! 👋",
+                "Merhaba [b]${u.name}[/b],\n\nForumumuza hoş geldin. Kuralları okumayı unutma :)\n\nBu bir [i]özel mesaj[/i]; yanıtlayabilirsin.", System.currentTimeMillis(), false))
+        }
         return Session("demo-${u.uid}", userOut(u, true))
     }
 
@@ -293,6 +313,87 @@ class DemoBackend : ForumBackend {
             else -> throw IOException("Geçersiz işlem")
         }
         return DeleteResult(false, tid, t.fid)
+    }
+
+    override suspend fun members(page: Int, sort: String, query: String): MemberPage {
+        lag()
+        val q = query.trim().lowercase()
+        val list = users.filter { q.isEmpty() || it.name.lowercase().contains(q) }.map { userOut(it, true) }.let { l ->
+            when (sort) {
+                "username" -> l.sortedBy { it.username.lowercase() }
+                "postnum" -> l.sortedByDescending { it.postnum }
+                "reputation" -> l.sortedByDescending { it.reputation }
+                else -> l.sortedBy { it.regdate }
+            }
+        }
+        return MemberPage(list, 1, 1, list.size)
+    }
+
+    override suspend fun updateProfile(signature: String?, avatar: String?): User {
+        lag()
+        val u = requireMe()
+        if (signature != null) u.sig = signature.take(500)
+        if (avatar != null) {
+            if (avatar.isNotBlank() && !Regex("^https?://\\S+$").matches(avatar.trim())) throw IOException("Avatar adresi http:// veya https:// ile başlamalı")
+            u.avatar = avatar.trim()
+        }
+        return userOut(u, true)
+    }
+
+    override suspend fun reputation(uid: Int): RepInfo {
+        lag()
+        val list = reps.filter { it.uid == uid }.sortedByDescending { it.date }
+            .map { RepEntry(it.value, it.comment, it.date, userOut(userBy(it.from))) }
+        return RepInfo(list.sumOf { it.value }, me?.let { m -> reps.find { it.uid == uid && it.from == m.uid }?.value } ?: 0, list)
+    }
+
+    override suspend fun giveRep(uid: Int, value: Int, comment: String): Int {
+        lag()
+        val m = requireMe()
+        if (m.uid == uid) throw IOException("Kendine itibar veremezsin")
+        reps.removeAll { it.uid == uid && it.from == m.uid }
+        if (value != 0) reps.add(R(uid, m.uid, value.coerceIn(-1, 1), comment.take(200), System.currentTimeMillis()))
+        return reps.filter { it.uid == uid }.sumOf { it.value }
+    }
+
+    private fun M.out(full: Boolean) = PrivateMessage(pmid, folder, subject, date, read,
+        userOut(userBy(from)), userOut(userBy(to)), if (full) message else "")
+
+    override suspend fun pms(folder: String, page: Int): PmPage {
+        lag()
+        val m = requireMe()
+        val f = if (folder == "sent") 2 else 1
+        return PmPage(pmsList.filter { it.owner == m.uid && it.folder == f }.sortedByDescending { it.date }.map { it.out(false) },
+            1, 1, pmsList.count { it.owner == m.uid && it.folder == 1 && !it.read })
+    }
+
+    override suspend fun pm(pmid: Int): PrivateMessage {
+        lag()
+        val m = requireMe()
+        val x = pmsList.find { it.pmid == pmid && it.owner == m.uid } ?: throw IOException("Mesaj bulunamadı")
+        x.read = true
+        return x.out(true)
+    }
+
+    override suspend fun sendPm(to: String, subject: String, message: String) {
+        lag()
+        val m = requireMe()
+        val t = users.find { it.name.equals(to.trim(), true) } ?: throw IOException("Alıcı bulunamadı")
+        if (t.uid == m.uid) throw IOException("Kendine mesaj gönderemezsin")
+        if (message.isBlank()) throw IOException("Mesaj boş olamaz")
+        val now = System.currentTimeMillis()
+        val subj = subject.ifBlank { "[Konusuz]" }
+        pmsList.add(M(nextPm++, t.uid, 1, m.uid, t.uid, subj, message, now, false))
+        pmsList.add(M(nextPm++, m.uid, 2, m.uid, t.uid, subj, message, now, true))
+        // Demo: alıcı birkaç saniye sonra otomatik yanıt verir
+        if (t.uid != m.uid) pmsList.add(M(nextPm++, m.uid, 1, t.uid, m.uid, "RE: $subj",
+            "[quote=\"${m.name}\"]${message.take(200)}[/quote]\nMesajın geldi, teşekkürler! (demo otomatik yanıt) :)", now + 1000, false))
+    }
+
+    override suspend fun deletePm(pmid: Int) {
+        lag()
+        val m = requireMe()
+        pmsList.removeAll { it.pmid == pmid && it.owner == m.uid }
     }
 
     /** Kayıtlı demo oturumunu geri yükle */

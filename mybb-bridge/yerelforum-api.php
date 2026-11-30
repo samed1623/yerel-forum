@@ -89,6 +89,8 @@ function yf_user($u, $full = false) {
         'stars' => max(0, min(10, $stars)), 'postnum' => (int)$u['postnum'], 'regdate' => yf_ms($u['regdate']),
         'groupName' => $g['title'] ?? 'Üye', 'groupColor' => yf_group_color($gid),
         'isMod' => !empty($g['cancp']) || !empty($g['issupermod']) || !empty($g['canmodcp']),
+        'avatar' => yf_avatar_url($u['avatar'] ?? ''), 'signature' => (string)($u['signature'] ?? ''),
+        'reputation' => (int)($u['reputation'] ?? 0),
     ];
     if ($full) {
         $o['threadnum'] = (int)($u['threadnum'] ?? 0);
@@ -97,6 +99,15 @@ function yf_user($u, $full = false) {
     }
     return $o;
 }
+function yf_avatar_url($a) {
+    global $mybb;
+    $a = trim((string)$a);
+    if ($a === '') return '';
+    $a = preg_replace('/\?dateline=\d+$/', '', $a);
+    if (preg_match('#^https?://#i', $a)) return $a;
+    return rtrim($mybb->settings['bburl'], '/') . '/' . ltrim(preg_replace('#^\./#', '', $a), '/');
+}
+
 function yf_users_by_id($uids) {
     global $db;
     $uids = array_filter(array_map('intval', array_unique($uids)));
@@ -186,7 +197,7 @@ if ($method === 'GET' && $route === '/api/index') {
                                 ['order_by' => 'lastpost', 'order_dir' => 'DESC', 'limit' => 5]);
         while ($t = $db->fetch_array($q)) $latest[] = yf_thread_out($t) + ['forumName' => $all[$t['fid']]['name'] ?? ''];
     }
-    yf_out(['latest' => $latest, 'categories' => $cats,
+    yf_out(['unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
             'stats' => ['members' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'],
                         'newestMember' => $stats['lastuid'] ? ['uid' => (int)$stats['lastuid'], 'username' => $stats['lastusername']] : null],
             'online' => $online]);
@@ -344,13 +355,152 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/moderate$#', $route, $
     yf_out(['deleted' => false] + yf_thread_out(get_thread($tid, true)));
 }
 
+
+// ---------- Üye listesi ----------
+if ($method === 'GET' && $route === '/api/members') {
+    $perms = $mybb->usergroup; // misafir izinleri global.php'den
+    $q = trim((string)($_GET['q'] ?? ''));
+    $sortMap = ['username' => 'username ASC', 'postnum' => 'postnum DESC', 'reputation' => 'reputation DESC', 'regdate' => 'regdate ASC'];
+    $order = $sortMap[$_GET['sort'] ?? 'regdate'] ?? 'regdate ASC';
+    $where = '1=1';
+    if ($q !== '') $where .= " AND username LIKE '%" . $db->escape_string_like($q) . "%'";
+    $total = (int)$db->fetch_field($db->simple_select('users', 'COUNT(*) AS c', $where), 'c');
+    $pages = max(1, (int)ceil($total / YF_PER_PAGE));
+    $page = min($page, $pages);
+    $list = [];
+    $res = $db->query('SELECT * FROM ' . TABLE_PREFIX . "users WHERE $where ORDER BY $order LIMIT " . (($page - 1) * YF_PER_PAGE) . ', ' . YF_PER_PAGE);
+    while ($r = $db->fetch_array($res)) $list[] = yf_user($r, true);
+    yf_out(['members' => $list, 'page' => $page, 'pages' => $pages, 'total' => $total]);
+}
+
+// ---------- Kullanıcı Kontrol Paneli: imza + avatar ----------
+if ($method === 'POST' && $route === '/api/ucp/profile') {
+    $u = yf_require_user();
+    $b = yf_body();
+    $perm = usergroup_permissions($u['usergroup'] . (!empty($u['additionalgroups']) ? ',' . $u['additionalgroups'] : ''));
+    $upd = [];
+    if (isset($b['signature'])) {
+        if (empty($perm['canusesig'])) yf_fail(403, 'Grubun imza kullanamaz');
+        $sig = (string)$b['signature'];
+        $max = (int)($mybb->settings['siglength'] ?? 255);
+        if ($max > 0 && my_strlen($sig) > $max) yf_fail(400, "İmza en fazla $max karakter olabilir");
+        $upd['signature'] = $db->escape_string($sig);
+    }
+    if (isset($b['avatar'])) {
+        $a = trim((string)$b['avatar']);
+        if ($a !== '') {
+            if (empty($mybb->settings['allowremoteavatars'])) yf_fail(403, 'Bu forumda uzak avatar kapalı; avatarı siteden yükle');
+            if (!preg_match('#^https?://\S+$#i', $a)) yf_fail(400, 'Avatar adresi http:// veya https:// ile başlamalı');
+            $upd['avatar'] = $db->escape_string($a);
+            $upd['avatartype'] = 'remote';
+        } else {
+            $upd['avatar'] = ''; $upd['avatartype'] = '';
+        }
+    }
+    if ($upd) $db->update_query('users', $upd, 'uid=' . (int)$u['uid']);
+    yf_out(yf_user(get_user($u['uid']), true));
+}
+
+// ---------- İtibar ----------
+if (preg_match('#^/api/user/(\d+)/rep$#', $route, $m)) {
+    $target = get_user((int)$m[1]);
+    if (!$target) yf_fail(404, 'Üye bulunamadı');
+    $tuid = (int)$target['uid'];
+    if ($method === 'GET') {
+        $me = yf_auth_user();
+        $list = [];
+        $res = $db->query('SELECT r.*, u.* FROM ' . TABLE_PREFIX . 'reputation r LEFT JOIN ' . TABLE_PREFIX . "users u ON u.uid=r.adduid
+                           WHERE r.uid=$tuid ORDER BY r.dateline DESC LIMIT 50");
+        $mine = 0;
+        while ($r = $db->fetch_array($res)) {
+            $list[] = ['value' => (int)$r['reputation'], 'comment' => (string)$r['comments'], 'dateline' => yf_ms($r['dateline']), 'from' => yf_user($r)];
+            if ($me && (int)$r['adduid'] === (int)$me['uid'] && (int)$r['pid'] === 0) $mine = (int)$r['reputation'] > 0 ? 1 : -1;
+        }
+        yf_out(['reputation' => (int)$target['reputation'], 'mine' => $mine, 'list' => $list]);
+    }
+    if ($method === 'POST') {
+        $u = yf_require_user();
+        if (empty($mybb->settings['enablereputation'])) yf_fail(403, 'Bu forumda itibar sistemi kapalı');
+        if ((int)$u['uid'] === $tuid) yf_fail(400, 'Kendine itibar veremezsin');
+        $perm = usergroup_permissions($u['usergroup'] . (!empty($u['additionalgroups']) ? ',' . $u['additionalgroups'] : ''));
+        if (empty($perm['cangivereputations'])) yf_fail(403, 'Grubun itibar veremez');
+        $b = yf_body();
+        $v = (int)($b['value'] ?? 0);
+        $v = $v > 0 ? max(1, (int)$perm['reputationpower']) : ($v < 0 ? -max(1, (int)$perm['reputationpower']) : 0);
+        if ($v < 0 && empty($mybb->settings['negrep'])) yf_fail(403, 'Olumsuz itibar kapalı');
+        $db->delete_query('reputation', "uid=$tuid AND adduid=" . (int)$u['uid'] . ' AND pid=0');
+        if ($v !== 0) {
+            $db->insert_query('reputation', ['uid' => $tuid, 'adduid' => (int)$u['uid'], 'pid' => 0, 'reputation' => $v,
+                                             'dateline' => TIME_NOW, 'comments' => $db->escape_string(my_substr((string)($b['comment'] ?? ''), 0, 200))]);
+        }
+        $sum = (int)$db->fetch_field($db->simple_select('reputation', 'SUM(reputation) AS s', "uid=$tuid"), 's');
+        $db->update_query('users', ['reputation' => $sum], "uid=$tuid");
+        yf_out(['reputation' => $sum, 'given' => $v <=> 0]);
+    }
+}
+
+// ---------- Özel Mesajlar ----------
+function yf_pm_out($p, $full) {
+    $users = yf_users_by_id([$p['fromid'], $p['toid']]);
+    $o = ['pmid' => (int)$p['pmid'], 'folder' => (int)$p['folder'], 'subject' => $p['subject'], 'dateline' => yf_ms($p['dateline']),
+          'read' => (int)$p['status'] !== 0, 'from' => yf_user($users[(int)$p['fromid']] ?? null), 'to' => yf_user($users[(int)$p['toid']] ?? null)];
+    if ($full) $o['message'] = $p['message'];
+    return $o;
+}
+if ($method === 'GET' && $route === '/api/pm') {
+    $u = yf_require_user();
+    if (empty($mybb->settings['enablepms'])) yf_fail(403, 'Bu forumda özel mesajlar kapalı');
+    $folder = ($_GET['folder'] ?? '') === 'sent' ? 2 : 1;
+    $where = 'uid=' . (int)$u['uid'] . " AND folder=$folder";
+    $total = (int)$db->fetch_field($db->simple_select('privatemessages', 'COUNT(*) AS c', $where), 'c');
+    $pages = max(1, (int)ceil($total / YF_PER_PAGE));
+    $page = min($page, $pages);
+    $out = [];
+    $q = $db->simple_select('privatemessages', '*', $where, ['order_by' => 'dateline', 'order_dir' => 'DESC', 'limit' => YF_PER_PAGE, 'limit_start' => ($page - 1) * YF_PER_PAGE]);
+    while ($p = $db->fetch_array($q)) $out[] = yf_pm_out($p, false);
+    yf_out(['messages' => $out, 'page' => $page, 'pages' => $pages, 'unread' => (int)$u['unreadpms']]);
+}
+if ($method === 'GET' && preg_match('#^/api/pm/(\d+)$#', $route, $m)) {
+    $u = yf_require_user();
+    $p = $db->fetch_array($db->simple_select('privatemessages', '*', 'pmid=' . (int)$m[1] . ' AND uid=' . (int)$u['uid']));
+    if (!$p) yf_fail(404, 'Mesaj bulunamadı');
+    if ((int)$p['status'] === 0) {
+        $db->update_query('privatemessages', ['status' => 1, 'readtime' => TIME_NOW], 'pmid=' . (int)$p['pmid']);
+        update_pm_count((int)$u['uid']);
+        $p['status'] = 1;
+    }
+    yf_out(yf_pm_out($p, true));
+}
+if ($method === 'POST' && $route === '/api/pm/send') {
+    $u = yf_require_user();
+    yf_as_user($u);
+    if (empty($mybb->settings['enablepms']) || empty($mybb->usergroup['cansendpms'])) yf_fail(403, 'Özel mesaj gönderme iznin yok');
+    $b = yf_body();
+    require_once MYBB_ROOT . 'inc/datahandlers/pm.php';
+    $ph = new PMDataHandler();
+    $ph->set_data(['subject' => (string)($b['subject'] ?? ''), 'message' => (string)($b['message'] ?? ''), 'icon' => 0,
+                   'fromid' => (int)$u['uid'], 'do' => '', 'pmid' => '', 'ipaddress' => my_inet_pton(get_ip()),
+                   'to' => [(string)($b['to'] ?? '')], 'bcc' => [],
+                   'options' => ['signature' => 1, 'disablesmilies' => 0, 'savecopy' => 1, 'readreceipt' => 0]]);
+    if (!$ph->validate_pm()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
+    $ph->insert_pm();
+    $p = $db->fetch_array($db->simple_select('privatemessages', '*', 'uid=' . (int)$u['uid'] . ' AND folder=2', ['order_by' => 'pmid', 'order_dir' => 'DESC', 'limit' => 1]));
+    yf_out($p ? yf_pm_out($p, true) : ['ok' => true]);
+}
+if ($method === 'POST' && preg_match('#^/api/pm/(\d+)/delete$#', $route, $m)) {
+    $u = yf_require_user();
+    $db->delete_query('privatemessages', 'pmid=' . (int)$m[1] . ' AND uid=' . (int)$u['uid']);
+    update_pm_count((int)$u['uid']);
+    yf_out(['ok' => true]);
+}
+
 if ($method === 'POST' && $route === '/api/register') {
     yf_fail(403, 'Üye kaydı sitenin kendi sayfasından yapılır: ' . $mybb->settings['bburl'] . '/member.php?action=register');
 }
 
 if ($method === 'POST' && $route === '/api/logout') yf_out(['ok' => true]);
 
-if ($method === 'GET' && $route === '/api/me') yf_out(yf_user(yf_require_user(), true));
+if ($method === 'GET' && $route === '/api/me') { $u = yf_require_user(); yf_out(yf_user($u, true) + ['unreadPms' => (int)$u['unreadpms']]); }
 
 if ($method === 'GET' && preg_match('#^/api/user/(\d+)$#', $route, $m)) {
     $u = get_user((int)$m[1]);

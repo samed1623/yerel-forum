@@ -60,6 +60,11 @@ function seed() {
 let db;
 let saveTimer = null;
 try { db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch { db = seed(); save(); }
+// eski veri dosyalarını yeni alanlarla tamamla
+db.pms = db.pms || [];
+db.reputation = db.reputation || [];
+db.next.pmid = db.next.pmid || 1;
+for (const u of db.users) { u.avatar = u.avatar || ''; u.signature = u.signature || ''; }
 
 function save() {
   clearTimeout(saveTimer);
@@ -84,11 +89,14 @@ function rankOf(u) {
   return { postnum, usertitle: u.usergroup !== 2 ? g.name : r[1], stars: u.usergroup === 4 ? 5 : r[2], group: g };
 }
 
+const repOf = (uid) => db.reputation.filter((x) => x.uid === uid).reduce((a, x) => a + x.value, 0);
+
 function publicUser(u, full = false) {
   if (!u) return null;
   const r = rankOf(u);
   const o = { uid: u.uid, username: u.username, usertitle: r.usertitle, stars: r.stars, postnum: r.postnum,
-    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u) };
+    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u),
+    avatar: u.avatar || '', signature: u.signature || '', reputation: repOf(u.uid) };
   if (full) {
     o.threadnum = db.threads.filter((t) => t.uid === u.uid).length;
     o.lastactive = u.lastactive;
@@ -161,6 +169,8 @@ function currentUser(req) {
 }
 const isMod = (u) => !!u && (u.usergroup === 3 || u.usergroup === 4);
 const lower = (x) => String(x).toLocaleLowerCase('tr-TR');
+// Türkçe I/ı sorunu: hem tr hem genel küçük harfle karşılaştır ("VELI" = "veli")
+const sameName = (a, b) => lower(a) === lower(b) || String(a).toLowerCase() === String(b).toLowerCase();
 const forumName = (fid) => (db.forums.find((f) => f.fid === fid) || {}).name || '';
 const requireUser = (req) => currentUser(req) || fail(401, 'Bu işlem için giriş yapmalısın');
 const clean = (v, max) => String(v ?? '').trim().slice(0, max);
@@ -179,7 +189,7 @@ async function api(req, url) {
   if (M === 'GET' && p === '/api/info') return { name: FORUM_NAME, software: 'yerel-forum', version: 2, canRegister: true };
 
   if (M === 'GET' && p === '/api/index') {
-    currentUser(req);
+    const me = currentUser(req);
     const cats = childForums(0).filter((f) => f.type === 'c');
     const online = db.users.filter((u) => now() - (u.lastactive || 0) < ONLINE_MS).map((u) => publicUser(u));
     const newest = db.users.reduce((a, u) => (!a || u.regdate > a.regdate ? u : a), null);
@@ -188,6 +198,7 @@ async function api(req, url) {
       stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
         newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
       online,
+      unreadPms: me ? db.pms.filter((x) => x.uid === me.uid && x.folder === 1 && !x.read).length : 0,
       latest: db.threads.map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
         .map((t) => ({ ...t, forumName: forumName(t.fid) })),
     };
@@ -296,12 +307,105 @@ async function api(req, url) {
     return { deleted: false, ...threadOut(t) };
   }
 
+
+  // ---------- Üye listesi (memberlist.php) ----------
+  if (M === 'GET' && p === '/api/members') {
+    const q = lower(clean(url.searchParams.get('q'), 30));
+    const sort = url.searchParams.get('sort') || 'regdate';
+    let list = db.users.filter((u) => !q || lower(u.username).includes(q)).map((u) => publicUser(u, true));
+    const cmp = { username: (a, b) => a.username.localeCompare(b.username, 'tr'), postnum: (a, b) => b.postnum - a.postnum,
+      reputation: (a, b) => b.reputation - a.reputation, regdate: (a, b) => a.regdate - b.regdate }[sort] || ((a, b) => a.regdate - b.regdate);
+    list.sort(cmp);
+    const pg = pageOf(list, page);
+    return { members: pg.items, page: pg.page, pages: pg.pages, total: list.length };
+  }
+
+  // ---------- Kullanıcı Kontrol Paneli (usercp.php) ----------
+  if (M === 'POST' && p === '/api/ucp/profile') {
+    const u = requireUser(req), b = await readBody(req);
+    if (b.signature !== undefined) u.signature = clean(b.signature, 500);
+    if (b.avatar !== undefined) {
+      const a = clean(b.avatar, 300);
+      if (a && !/^https?:\/\/\S+$/i.test(a)) fail(400, 'Avatar adresi http:// veya https:// ile başlamalı');
+      u.avatar = a;
+    }
+    save();
+    return publicUser(u, true);
+  }
+
+  // ---------- İtibar (reputation.php) ----------
+  if (M === 'POST' && (m = p.match(/^\/api\/user\/(\d+)\/rep$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const target = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    if (target.uid === u.uid) fail(400, 'Kendine itibar veremezsin');
+    const value = Number(b.value) > 0 ? 1 : Number(b.value) < 0 ? -1 : 0;
+    db.reputation = db.reputation.filter((x) => !(x.uid === target.uid && x.adduid === u.uid));
+    if (value !== 0) db.reputation.push({ uid: target.uid, adduid: u.uid, value, comment: clean(b.comment, 200), dateline: now() });
+    save();
+    return { reputation: repOf(target.uid), given: value };
+  }
+
+  if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)\/rep$/))) {
+    const target = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    const me = currentUser(req);
+    const list = db.reputation.filter((x) => x.uid === target.uid).sort((a, b) => b.dateline - a.dateline)
+      .map((x) => ({ value: x.value, comment: x.comment, dateline: x.dateline, from: publicUser(userById(x.adduid)) }));
+    const mine = me ? (db.reputation.find((x) => x.uid === target.uid && x.adduid === me.uid) || {}).value || 0 : 0;
+    return { reputation: repOf(target.uid), mine, list: list.slice(0, 50) };
+  }
+
+  // ---------- Özel Mesajlar (private.php) ----------
+  const pmOut = (x, full) => {
+    const o = { pmid: x.pmid, folder: x.folder, subject: x.subject, dateline: x.dateline, read: !!x.read,
+      from: publicUser(userById(x.fromid)), to: publicUser(userById(x.toid)) };
+    if (full) o.message = x.message;
+    return o;
+  };
+
+  if (M === 'GET' && p === '/api/pm') {
+    const u = requireUser(req);
+    const folder = url.searchParams.get('folder') === 'sent' ? 2 : 1;
+    const list = db.pms.filter((x) => x.uid === u.uid && x.folder === folder).sort((a, b) => b.dateline - a.dateline);
+    const pg = pageOf(list, page);
+    return { messages: pg.items.map((x) => pmOut(x, false)), page: pg.page, pages: pg.pages,
+      unread: db.pms.filter((x) => x.uid === u.uid && x.folder === 1 && !x.read).length };
+  }
+
+  if (M === 'GET' && (m = p.match(/^\/api\/pm\/(\d+)$/))) {
+    const u = requireUser(req);
+    const x = db.pms.find((y) => y.pmid === Number(m[1]) && y.uid === u.uid) || fail(404, 'Mesaj bulunamadı');
+    if (!x.read) { x.read = 1; save(); }
+    return pmOut(x, true);
+  }
+
+  if (M === 'POST' && p === '/api/pm/send') {
+    const u = requireUser(req), b = await readBody(req);
+    const to = db.users.find((x) => sameName(x.username, clean(b.to, 30))) || fail(404, 'Alıcı bulunamadı');
+    if (to.uid === u.uid) fail(400, 'Kendine mesaj gönderemezsin');
+    const subject = clean(b.subject, 120) || '[Konusuz]', message = clean(b.message, 10000);
+    if (message.length < 1) fail(400, 'Mesaj boş olamaz');
+    const t = now();
+    const inbox = { pmid: db.next.pmid++, uid: to.uid, folder: 1, fromid: u.uid, toid: to.uid, subject, message, dateline: t, read: 0 };
+    const sent = { pmid: db.next.pmid++, uid: u.uid, folder: 2, fromid: u.uid, toid: to.uid, subject, message, dateline: t, read: 1 };
+    db.pms.push(inbox, sent); save();
+    return pmOut(sent, true);
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/pm\/(\d+)\/delete$/))) {
+    const u = requireUser(req);
+    const before = db.pms.length;
+    db.pms = db.pms.filter((x) => !(x.pmid === Number(m[1]) && x.uid === u.uid));
+    if (db.pms.length === before) fail(404, 'Mesaj bulunamadı');
+    save();
+    return { ok: true };
+  }
+
   if (M === 'POST' && p === '/api/register') {
     const b = await readBody(req);
     const username = clean(b.username, 20), password = String(b.password || '');
     if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(username)) fail(400, 'Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir');
     if (password.length < 6) fail(400, 'Şifre en az 6 karakter olmalı');
-    if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) fail(409, 'Bu kullanıcı adı alınmış');
+    if (db.users.some((u) => sameName(u.username, username))) fail(409, 'Bu kullanıcı adı alınmış');
     const salt = crypto.randomBytes(8).toString('hex');
     const u = { uid: db.next.uid++, username, email: clean(b.email, 120), salt, hash: hashPw(password, salt), usergroup: 2, regdate: now(), lastactive: now() };
     db.users.push(u);
@@ -310,7 +414,7 @@ async function api(req, url) {
 
   if (M === 'POST' && p === '/api/login') {
     const b = await readBody(req);
-    const u = db.users.find((x) => x.username.toLowerCase() === clean(b.username, 20).toLowerCase());
+    const u = db.users.find((x) => sameName(x.username, clean(b.username, 20)));
     const ok = u && crypto.timingSafeEqual(Buffer.from(hashPw(String(b.password || ''), u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
     if (!ok) fail(401, 'Kullanıcı adı veya şifre hatalı');
     u.lastactive = now();
@@ -323,7 +427,10 @@ async function api(req, url) {
     return { ok: true };
   }
 
-  if (M === 'GET' && p === '/api/me') return publicUser(requireUser(req), true);
+  if (M === 'GET' && p === '/api/me') {
+    const u = requireUser(req);
+    return { ...publicUser(u, true), unreadPms: db.pms.filter((x) => x.uid === u.uid && x.folder === 1 && !x.read).length };
+  }
 
   if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)$/))) {
     return publicUser(userById(Number(m[1])) || fail(404, 'Üye bulunamadı'), true);

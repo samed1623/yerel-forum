@@ -17,6 +17,10 @@ import com.yerel.forum.data.DemoBackend
 import com.yerel.forum.data.ForumApi
 import com.yerel.forum.data.ForumBackend
 import com.yerel.forum.data.ForumPage
+import com.yerel.forum.data.MemberPage
+import com.yerel.forum.data.PmPage
+import com.yerel.forum.data.PrivateMessage
+import com.yerel.forum.data.RepInfo
 import com.yerel.forum.data.Post
 import com.yerel.forum.data.SearchResult
 import com.yerel.forum.data.ServerInfo
@@ -43,6 +47,11 @@ sealed interface Screen {
     data class Profile(val uid: Int) : Screen
     data object Search : Screen
     data class EditPost(val pid: Int) : Screen
+    data object Members : Screen
+    data class PmList(val folder: String = "inbox") : Screen
+    data class PmRead(val pmid: Int) : Screen
+    data class PmCompose(val to: String = "", val subject: String = "", val body: String = "") : Screen
+    data object UserCP : Screen
     data object Settings : Screen
 }
 
@@ -84,6 +93,10 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Forum -> if (refresh || forum.data?.fid != s.fid) loadForum(s.fid, s.page)
             is Screen.Thread -> if (refresh || thread.data?.thread?.tid != s.tid) loadThread(s.tid, s.page, s.lastPage)
             is Screen.Profile -> loadProfile(s.uid)
+            Screen.Members -> loadMembers()
+            is Screen.PmList -> loadPms(s.folder)
+            is Screen.PmRead -> loadPm(s.pmid)
+            Screen.UserCP -> loadMyProfile()
             else -> Unit
         }
     }
@@ -122,18 +135,6 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         return if (s.isConfigured) ForumApi(s.baseUrl, s.session?.first) else demo
     }
 
-    init {
-        checkUpdate(silent = true)
-        // Sunucu değişince her şeyi sıfırla ve ana sayfaya dön
-        viewModelScope.launch {
-            settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
-                info = null; index = Load(); forum = Load(); thread = Load(); profile = Load()
-                composer = TextFieldValue("")
-                if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
-                loadInfo()
-            }
-        }
-    }
 
     private fun <T> load(set: (Load<T>) -> Unit, current: Load<T>, block: suspend (ForumBackend) -> T) {
         val api = api() ?: return
@@ -174,7 +175,10 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadProfile(uid: Int) = load({ profile = it }, Load()) { it.user(uid) }
+    fun loadProfile(uid: Int) {
+        load({ profile = it }, Load()) { it.user(uid) }
+        load({ rep = it }, Load()) { it.reputation(uid) }
+    }
 
     // ---------------- yazma ----------------
     fun updateComposer(v: TextFieldValue) { composer = v }
@@ -306,6 +310,116 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ---------------- üye listesi ----------------
+    var members by mutableStateOf(Load<MemberPage>()); private set
+    var memberSort by mutableStateOf("regdate"); private set
+    var memberQuery by mutableStateOf(""); private set
+
+    fun loadMembers(page: Int = 1, sort: String = memberSort, query: String = memberQuery) {
+        memberSort = sort; memberQuery = query
+        load({ members = it }, members) { it.members(page, sort, query.trim()) }
+    }
+
+    // ---------------- itibar ----------------
+    var rep by mutableStateOf(Load<RepInfo>()); private set
+    var repBusy by mutableStateOf(false); private set
+
+    fun giveRep(uid: Int, value: Int, comment: String) {
+        val api = api() ?: return
+        repBusy = true
+        viewModelScope.launch {
+            try {
+                api.giveRep(uid, value, comment.trim())
+                repBusy = false
+                notice = when { value > 0 -> "Olumlu itibar verildi"; value < 0 -> "Olumsuz itibar verildi"; else -> "İtibar geri alındı" }
+                loadProfile(uid)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                repBusy = false; go(Screen.Login())
+            } catch (e: Exception) {
+                repBusy = false; notice = e.niceMessage()
+            }
+        }
+    }
+
+    // ---------------- özel mesajlar ----------------
+    var pmList by mutableStateOf(Load<PmPage>()); private set
+    var pmRead by mutableStateOf(Load<PrivateMessage>()); private set
+    var pmBusy by mutableStateOf(false); private set
+    var pmError by mutableStateOf<String?>(null); private set
+    val unreadPms: Int get() = pmList.data?.unread ?: index.data?.unreadPms ?: 0
+
+    fun loadPms(folder: String, page: Int = 1) = load({ pmList = it }, Load(pmList.data)) { it.pms(folder, page) }
+    fun loadPm(pmid: Int) = load({ pmRead = it }, Load()) { it.pm(pmid) }
+    fun clearPmError() { pmError = null }
+
+    fun sendPm(to: String, subject: String, message: String) {
+        val api = api() ?: return
+        pmBusy = true; pmError = null
+        viewModelScope.launch {
+            try {
+                api.sendPm(to.trim(), subject.trim(), message.trim())
+                pmBusy = false
+                notice = "Mesaj gönderildi"
+                replace(Screen.PmList("inbox"))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                pmBusy = false; go(Screen.Login())
+            } catch (e: Exception) {
+                pmBusy = false; pmError = e.niceMessage()
+            }
+        }
+    }
+
+    fun deletePm(pmid: Int, folder: String) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                api.deletePm(pmid)
+                notice = "Mesaj silindi"
+                if (screen is Screen.PmRead) back()
+                loadPms(folder)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                notice = e.niceMessage()
+            }
+        }
+    }
+
+    // ---------------- kullanıcı kontrol paneli ----------------
+    var ucpBusy by mutableStateOf(false); private set
+    var ucpError by mutableStateOf<String?>(null); private set
+    var myProfile by mutableStateOf<User?>(null); private set
+
+    fun loadMyProfile() {
+        val uid = me?.first ?: return
+        val api = api() ?: return
+        viewModelScope.launch {
+            myProfile = try { api.user(uid) } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        }
+    }
+
+    fun saveProfile(signature: String, avatar: String) {
+        val api = api() ?: return
+        ucpBusy = true; ucpError = null
+        viewModelScope.launch {
+            try {
+                myProfile = api.updateProfile(signature, avatar.trim())
+                ucpBusy = false
+                notice = "Profil güncellendi"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                ucpBusy = false; go(Screen.Login())
+            } catch (e: Exception) {
+                ucpBusy = false; ucpError = e.niceMessage()
+            }
+        }
+    }
+
     // ---------------- üyelik ----------------
     fun login(username: String, password: String) = auth { it.login(username.trim(), password) }
     fun register(username: String, password: String, email: String) = auth { it.register(username.trim(), password, email.trim()) }
@@ -386,6 +500,21 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun installUpdate() {
         val u = update as? UpdateState.Available ?: return
         Updater.openDownload(getApplication(), u.info)
+    }
+
+    // init en sonda: tüm durum alanları önce oluşturulsun
+    init {
+        checkUpdate(silent = true)
+        // Sunucu değişince her şeyi sıfırla ve ana sayfaya dön
+        viewModelScope.launch {
+            settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
+                info = null; index = Load(); forum = Load(); thread = Load(); profile = Load()
+                members = Load(); pmList = Load(); pmRead = Load(); rep = Load(); myProfile = null
+                composer = TextFieldValue("")
+                if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
+                loadInfo()
+            }
+        }
     }
 }
 

@@ -20,7 +20,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,7 +33,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
+import coil3.compose.AsyncImage
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -96,10 +97,15 @@ fun Stars(n: Int) {
 }
 
 @Composable
-fun Avatar(name: String, color: String?, size: Int = 40) {
+fun Avatar(name: String, color: String?, size: Int = 40, url: String = "") {
     val bg = groupColor(color) ?: MaterialTheme.colorScheme.primary
     Box(Modifier.size(size.dp).clip(MaterialTheme.shapes.small).background(bg), contentAlignment = Alignment.Center) {
         Text(name.firstOrNull()?.uppercase() ?: "?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.2).sp)
+        // Resim varsa harfin üstüne çizilir; yüklenemezse harf görünür kalır
+        if (url.isNotBlank()) AsyncImage(
+            model = url, contentDescription = name, contentScale = ContentScale.Crop,
+            modifier = Modifier.size(size.dp).clip(MaterialTheme.shapes.small),
+        )
     }
 }
 
@@ -176,8 +182,17 @@ fun BoardHeader(vm: ForumViewModel) {
                     color = b.onHeader.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1,
                 )
             }
-            IconButton(onClick = { vm.go(Screen.Search) }) { Icon(Icons.Default.Search, "Ara", tint = b.onHeader) }
             IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Ayarlar", tint = b.onHeader) }
+        }
+        // MyBB üst menüsü
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            MenuLink("🏠 Ana Sayfa") { vm.resetTo(Screen.Index) }
+            MenuLink("🔍 Ara") { vm.go(Screen.Search) }
+            MenuLink("👥 Üye Listesi") { vm.go(Screen.Members) }
+            if (me != null) MenuLink("✉ Özel Mesajlar") { vm.go(Screen.PmList()) }
         }
         // kullanıcı paneli (MyBB "panel")
         Row(
@@ -193,11 +208,18 @@ fun BoardHeader(vm: ForumViewModel) {
                 Text("Hoş geldin, ", color = b.onHeader.copy(alpha = 0.85f), fontSize = 13.sp)
                 Text(me.second, color = b.onHeader, fontWeight = FontWeight.Bold, fontSize = 13.sp,
                     modifier = Modifier.weight(1f).clickable { vm.go(Screen.Profile(me.first)) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                HeaderLink("Profil") { vm.go(Screen.Profile(me.first)) }
+                val unread = vm.unreadPms
+                HeaderLink("KP") { vm.go(Screen.UserCP) }
+                HeaderLink(if (unread > 0) "ÖM ($unread)" else "ÖM") { vm.go(Screen.PmList()) }
                 HeaderLink("Çıkış") { vm.logout() }
             }
         }
     }
+}
+
+@Composable
+private fun MenuLink(text: String, onClick: () -> Unit) {
+    Text(text, color = board.onHeader.copy(alpha = 0.92f), fontSize = 13.sp, modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp))
 }
 
 @Composable

@@ -108,7 +108,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         }
         // yazar
         Row(Modifier.fillMaxWidth().background(b.trow2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-            Avatar(p.username, a?.groupColor, size = 46)
+            Avatar(p.username, a?.groupColor, size = 46, url = a?.avatar ?: "")
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
@@ -120,12 +120,21 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
             if (a != null) Column(horizontalAlignment = Alignment.End) {
                 Text("Mesaj: ${a.postnum}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Text("Katılım: ${monthYear(a.regdate)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("İtibar: ${a.reputation}", fontSize = 11.sp, fontWeight = FontWeight.Bold,
+                    color = when { a.reputation > 0 -> androidx.compose.ui.graphics.Color(0xFF2E9E4A); a.reputation < 0 -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.onSurfaceVariant })
             }
         }
         RowDivider()
         // mesaj
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp)) {
             BBText(p.message)
+            val sig = a?.signature.orEmpty()
+            if (sig.isNotBlank()) {
+                androidx.compose.material3.HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 8.dp).fillMaxWidth(0.4f), color = b.border)
+                androidx.compose.runtime.CompositionLocalProvider(
+                    androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
+                ) { BBText(sig) }
+            }
             if (p.editdateline > 0) Text(
                 "Son düzenleme: ${mybbDate(p.editdateline)}" + (p.edituser?.let { " · $it" } ?: ""),
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp),
@@ -138,6 +147,8 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
                 TextButton(onClick = { askDelete = true }) { Text("Sil", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { vm.startEdit(p) }) { Text("✎ Düzenle", fontSize = 13.sp) }
             }
+            if (p.uid > 0 && vm.me != null && vm.me?.first != p.uid)
+                TextButton(onClick = { vm.go(Screen.PmCompose(to = p.username)) }) { Text("✉ ÖM", fontSize = 13.sp) }
             if (p.uid > 0) TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("Profil", fontSize = 13.sp) }
             TextButton(onClick = { vm.quote(p.username, p.message) }) { Text("❝ Alıntı", fontSize = 13.sp) }
         }

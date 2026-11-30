@@ -33,7 +33,8 @@ if hits:
     print(x, y)
 EOF
 )
-  if [ -n "$b" ]; then echo "dokun: $1 ($b)"; adb shell input tap $b; sleep 3; else echo "::warning::bulunamadı: $1"; fi
+  if [ -n "$b" ]; then echo "dokun: $1 ($b)"; adb shell input tap $b; sleep 3
+  else echo "::warning::bulunamadı: $1 | xml=$(wc -c < /tmp/ui.xml) bayt, eşleşme=$(grep -c "text=\"$1\"" /tmp/ui.xml) | py=$(python3 --version 2>&1)"; fi
 }
 type_text() { adb shell input text "$1"; sleep 1; }
 back() { adb shell input keyevent 4; sleep 2; }
@@ -57,6 +58,8 @@ sleep 2
 tap_text "Sohbet"
 tap_text "Kendinizi tanıtın"
 tap_text "Ayarlar"
+back
+tap_text "👥 Üye Listesi"
 back
 tap_text "Ayarlar"
 tap_text "Gece Asidi"

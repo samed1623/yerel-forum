@@ -35,6 +35,7 @@ data class BoardIndex(
     val stats: Stats,
     val online: List<User>,
     val latest: List<LatestThread> = emptyList(),
+    val unreadPms: Int = 0,
 )
 
 data class LatestThread(val thread: ForumThread, val forumName: String)
@@ -60,7 +61,21 @@ data class User(
     val lastactive: Long = 0,
     val online: Boolean = false,
     val isMod: Boolean = false,
+    val avatar: String = "",
+    val signature: String = "",
+    val reputation: Int = 0,
 )
+
+data class MemberPage(val members: List<User>, val page: Int, val pages: Int, val total: Int)
+
+data class RepEntry(val value: Int, val comment: String, val dateline: Long, val from: User?)
+data class RepInfo(val reputation: Int, val mine: Int, val list: List<RepEntry>)
+
+data class PrivateMessage(
+    val pmid: Int, val folder: Int, val subject: String, val dateline: Long, val read: Boolean,
+    val from: User?, val to: User?, val message: String = "",
+)
+data class PmPage(val messages: List<PrivateMessage>, val page: Int, val pages: Int, val unread: Int)
 
 data class ThreadLast(val uid: Int, val username: String, val dateline: Long)
 
@@ -155,7 +170,26 @@ internal fun JSONObject.toUser() = User(
     lastactive = optLong("lastactive"),
     online = optBoolean("online"),
     isMod = optBoolean("isMod"),
+    avatar = str("avatar"),
+    signature = str("signature"),
+    reputation = optInt("reputation"),
 )
+
+internal fun JSONObject.toMembers() = MemberPage(
+    optJSONArray("members").list { it.toUser() }, optInt("page", 1), optInt("pages", 1), optInt("total"),
+)
+
+internal fun JSONObject.toRep() = RepInfo(
+    optInt("reputation"), optInt("mine"),
+    optJSONArray("list").list { RepEntry(it.optInt("value"), it.str("comment"), it.optLong("dateline"), it.optJSONObject("from")?.toUser()) },
+)
+
+internal fun JSONObject.toPm() = PrivateMessage(
+    getInt("pmid"), optInt("folder", 1), str("subject"), optLong("dateline"), optBoolean("read"),
+    optJSONObject("from")?.toUser(), optJSONObject("to")?.toUser(), str("message"),
+)
+
+internal fun JSONObject.toPmPage() = PmPage(optJSONArray("messages").list { it.toPm() }, optInt("page", 1), optInt("pages", 1), optInt("unread"))
 
 internal fun JSONObject.toIndex(): BoardIndex {
     val s = getJSONObject("stats")
@@ -169,6 +203,7 @@ internal fun JSONObject.toIndex(): BoardIndex {
         ),
         online = optJSONArray("online").list { it.toUser() },
         latest = optJSONArray("latest").list { LatestThread(it.toThread(), it.str("forumName")) },
+        unreadPms = optInt("unreadPms"),
     )
 }
 

@@ -36,6 +36,11 @@ import com.yerel.forum.ui.screens.LoginScreen
 import com.yerel.forum.ui.screens.ProfileScreen
 import com.yerel.forum.ui.screens.SearchScreen
 import com.yerel.forum.ui.screens.EditPostScreen
+import com.yerel.forum.ui.screens.MembersScreen
+import com.yerel.forum.ui.screens.PmComposeScreen
+import com.yerel.forum.ui.screens.PmListScreen
+import com.yerel.forum.ui.screens.PmReadScreen
+import com.yerel.forum.ui.screens.UserCPScreen
 import com.yerel.forum.ui.screens.NewThreadScreen
 import com.yerel.forum.ui.screens.SettingsScreen
 import com.yerel.forum.ui.screens.ThreadScreen
@@ -92,6 +97,11 @@ class MainActivity : ComponentActivity() {
                             is Screen.Profile -> ProfileScreen(vm, screen.uid)
                             Screen.Search -> SearchScreen(vm)
                             is Screen.EditPost -> EditPostScreen(vm)
+                            Screen.Members -> MembersScreen(vm)
+                            is Screen.PmList -> PmListScreen(vm, screen.folder)
+                            is Screen.PmRead -> PmReadScreen(vm, screen.pmid)
+                            is Screen.PmCompose -> PmComposeScreen(vm, screen.to, screen.subject, screen.body)
+                            Screen.UserCP -> UserCPScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
                         }
                     }

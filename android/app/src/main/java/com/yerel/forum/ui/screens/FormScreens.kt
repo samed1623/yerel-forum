@@ -45,7 +45,7 @@ import com.yerel.forum.ui.Screen
 import com.yerel.forum.ui.theme.board
 
 @Composable
-private fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
+fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
         Column(
@@ -151,6 +151,8 @@ fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
 fun ProfileScreen(vm: ForumViewModel, uid: Int) {
     val s = vm.profile
     val u = s.data?.takeIf { it.uid == uid }
+    val me = vm.me
+    var repComment by rememberSaveable { mutableStateOf("") }
     FormPage(vm) {
         when {
             u == null && s.error != null -> ErrorBox(s.error) { vm.loadProfile(uid) }
@@ -158,7 +160,7 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
             else -> {
                 TableBox("${u.username} adlı üyenin profili") {
                     Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(u.username, u.groupColor, size = 72)
+                        Avatar(u.username, u.groupColor, size = 80, url = u.avatar)
                         Column(Modifier.padding(start = 14.dp)) {
                             UserName(u.username, u.groupColor, size = 20)
                             Text(u.usertitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -167,14 +169,54 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                                 color = if (u.online) Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
+                    if (me != null && me.first != uid) Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
+                        Button(onClick = { vm.go(Screen.PmCompose(to = u.username)) }, shape = MaterialTheme.shapes.small) { Text("✉ Özel Mesaj Gönder") }
+                    }
                     Tcat("Forum Bilgileri")
                     InfoRow("Grup", u.groupName, 0)
                     InfoRow("Katılım tarihi", mybbDate(u.regdate), 1)
                     InfoRow("Son ziyaret", if (u.lastactive > 0) mybbDate(u.lastactive) else "-", 2)
                     InfoRow("Toplam mesaj", "${u.postnum}", 3)
                     InfoRow("Toplam konu", "${u.threadnum}", 4)
+                    InfoRow("İtibar", "${vm.rep.data?.reputation ?: u.reputation}", 5)
+                    if (u.signature.isNotBlank()) {
+                        Tcat("İmza")
+                        BBText(u.signature, Modifier.padding(14.dp))
+                    }
                 }
-                if (vm.me?.first == uid) OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
+                // İtibar (reputation.php)
+                TableBox("İtibar", subtitle = "Toplam: ${vm.rep.data?.reputation ?: u.reputation}") {
+                    if (me != null && me.first != uid) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        val mine = vm.rep.data?.mine ?: 0
+                        OutlinedTextField(repComment, { repComment = it.take(200) }, label = { Text("Yorum (isteğe bağlı)") }, singleLine = true,
+                            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { vm.giveRep(uid, 1, repComment); repComment = "" }, enabled = !vm.repBusy,
+                                shape = MaterialTheme.shapes.small) { Text(if (mine > 0) "👍 Olumlu (verildi)" else "👍 Olumlu") }
+                            OutlinedButton(onClick = { vm.giveRep(uid, -1, repComment); repComment = "" }, enabled = !vm.repBusy,
+                                shape = MaterialTheme.shapes.small) { Text(if (mine < 0) "👎 Olumsuz (verildi)" else "👎 Olumsuz") }
+                        }
+                        if (mine != 0) Text("Geri al", fontSize = 13.sp, color = board.link,
+                            modifier = Modifier.clickable { vm.giveRep(uid, 0, "") })
+                    }
+                    val list = vm.rep.data?.list.orEmpty()
+                    if (list.isEmpty()) Text("Henüz itibar yorumu yok.", Modifier.padding(12.dp), fontSize = 13.sp)
+                    list.forEachIndexed { i, r ->
+                        Column(Modifier.fillMaxWidth().background(rowColor(i)).padding(horizontal = 12.dp, vertical = 8.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(if (r.value > 0) "＋${r.value} " else "${r.value} ", fontWeight = FontWeight.Bold,
+                                    color = if (r.value > 0) Color(0xFF2E9E4A) else MaterialTheme.colorScheme.error, fontSize = 13.sp)
+                                r.from?.let { f -> UserName(f.username, f.groupColor, size = 13) { vm.go(Screen.Profile(f.uid)) } }
+                                Text("  ·  ${mybbDate(r.dateline)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                            if (r.comment.isNotBlank()) Text(r.comment, fontSize = 13.sp)
+                        }
+                    }
+                }
+                if (me?.first == uid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Button(onClick = { vm.go(Screen.UserCP) }, shape = MaterialTheme.shapes.small) { Text("Kontrol Paneli") }
+                    OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
+                }
             }
         }
     }

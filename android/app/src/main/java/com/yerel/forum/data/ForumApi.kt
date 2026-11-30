@@ -27,6 +27,15 @@ interface ForumBackend {
     suspend fun deletePost(pid: Int): DeleteResult
     /** action: stick | unstick | close | open | delete */
     suspend fun moderate(tid: Int, action: String): DeleteResult
+    suspend fun members(page: Int, sort: String, query: String): MemberPage
+    suspend fun updateProfile(signature: String?, avatar: String?): User
+    suspend fun reputation(uid: Int): RepInfo
+    /** value: 1 olumlu, -1 olumsuz, 0 geri al */
+    suspend fun giveRep(uid: Int, value: Int, comment: String): Int
+    suspend fun pms(folder: String, page: Int): PmPage
+    suspend fun pm(pmid: Int): PrivateMessage
+    suspend fun sendPm(to: String, subject: String, message: String)
+    suspend fun deletePm(pmid: Int)
 }
 
 /**
@@ -64,6 +73,28 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun moderate(tid: Int, action: String) =
         obj("/api/thread/$tid/moderate", JSONObject().put("action", action)).toDelete().copy(tid = tid)
+
+    override suspend fun members(page: Int, sort: String, query: String) =
+        obj("/api/members?page=$page&sort=$sort&q=" + URLEncoder.encode(query, "UTF-8")).toMembers()
+
+    override suspend fun updateProfile(signature: String?, avatar: String?) = obj("/api/ucp/profile", JSONObject().apply {
+        if (signature != null) put("signature", signature)
+        if (avatar != null) put("avatar", avatar)
+    }).toUser()
+
+    override suspend fun reputation(uid: Int) = obj("/api/user/$uid/rep").toRep()
+
+    override suspend fun giveRep(uid: Int, value: Int, comment: String) =
+        obj("/api/user/$uid/rep", JSONObject().put("value", value).put("comment", comment)).optInt("reputation")
+
+    override suspend fun pms(folder: String, page: Int) = obj("/api/pm?folder=$folder&page=$page").toPmPage()
+    override suspend fun pm(pmid: Int) = obj("/api/pm/$pmid").toPm()
+
+    override suspend fun sendPm(to: String, subject: String, message: String) {
+        obj("/api/pm/send", JSONObject().put("to", to).put("subject", subject).put("message", message))
+    }
+
+    override suspend fun deletePm(pmid: Int) { obj("/api/pm/$pmid/delete", JSONObject()) }
 
     private fun urlFor(path: String): String {
         val base = baseUrl.trimEnd('/')
