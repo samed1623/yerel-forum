@@ -16,6 +16,9 @@ import com.yerel.forum.data.ServerInfo
 import com.yerel.forum.data.SettingsStore
 import com.yerel.forum.data.ThreadDetail
 import com.yerel.forum.data.ThreadSummary
+import com.yerel.forum.data.UpdateInfo
+import com.yerel.forum.data.Updater
+import java.io.File
 import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -46,6 +49,16 @@ data class DetailState(
     val sending: Boolean = false,
     val error: String? = null,
 )
+
+sealed interface UpdateState {
+    data object Idle : UpdateState
+    data object Checking : UpdateState
+    data object UpToDate : UpdateState
+    data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val info: UpdateInfo, val progress: Float) : UpdateState
+    data class Ready(val info: UpdateInfo, val apk: File) : UpdateState
+    data class Error(val message: String) : UpdateState
+}
 
 sealed interface TestResult {
     data object Running : TestResult
@@ -82,6 +95,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var home by mutableStateOf(HomeState()); private set
     var detail by mutableStateOf(DetailState()); private set
     var test by mutableStateOf<TestResult?>(null); private set
+    var update by mutableStateOf<UpdateState>(UpdateState.Idle); private set
 
     /** Adres yoksa demo (sahte) veriler, varsa gerçek sunucu. */
     private val demo = DemoBackend()
@@ -92,6 +106,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     init {
+        checkUpdate(silent = true)
+
         // Adres değişince ana sayfayı baştan yükle (boş adres = demo modu).
         viewModelScope.launch {
             settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
@@ -183,6 +199,42 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearTest() { test = null }
+
+    // ---- Uygulama içi güncelleme ----
+
+    fun checkUpdate(silent: Boolean = false) {
+        if (update is UpdateState.Downloading || update is UpdateState.Checking) return
+        if (!silent) update = UpdateState.Checking
+        viewModelScope.launch {
+            update = try {
+                Updater.check()?.let { UpdateState.Available(it) } ?: if (silent) UpdateState.Idle else UpdateState.UpToDate
+            } catch (e: Exception) {
+                if (silent) UpdateState.Idle else UpdateState.Error(e.niceMessage())
+            }
+        }
+    }
+
+    /** İndir → (gerekirse izin iste) → sistem kurulum ekranını aç */
+    fun installUpdate() {
+        val ctx = getApplication<Application>()
+        when (val u = update) {
+            is UpdateState.Available -> viewModelScope.launch {
+                update = UpdateState.Downloading(u.info, 0f)
+                update = try {
+                    val apk = Updater.download(ctx, u.info) { p -> update = UpdateState.Downloading(u.info, p) }
+                    UpdateState.Ready(u.info, apk)
+                } catch (e: Exception) {
+                    UpdateState.Error(e.niceMessage())
+                }
+                installUpdate()
+            }
+            is UpdateState.Ready -> {
+                if (Updater.canInstall(ctx)) Updater.install(ctx, u.apk)
+                else Updater.openInstallPermission(ctx) // izin verip dönünce "Kur"a tekrar basılır
+            }
+            else -> Unit
+        }
+    }
 
     /** Sunucu adresini sil → demo moduna dön */
     fun useDemo() {

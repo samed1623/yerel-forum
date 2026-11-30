@@ -80,6 +80,8 @@ fun HomeScreen(vm: ForumViewModel) {
             ) {
                 item { Header(name = s.info?.name ?: "forum", address = address, online = s.info != null && s.error == null, onSettings = { vm.go(Screen.Settings) }) }
 
+                item { UpdateBanner(vm) }
+
                 if (vm.isDemo) item { DemoBanner { vm.go(Screen.Settings) } }
 
                 if (s.categories.isNotEmpty()) item {

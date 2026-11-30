@@ -12,8 +12,10 @@ android {
         applicationId = "com.yerel.forum"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "1.1"
+        // CI'da her derleme numarası sürüm olur (v1.0.<numara>) → uygulama içi güncelleme bunu karşılaştırır
+        val run = System.getenv("GITHUB_RUN_NUMBER")?.toIntOrNull() ?: 1
+        versionCode = 100 + run
+        versionName = "1.0.$run"
     }
 
     // Sabit imza. Anahtar depoda DEĞİL: GitHub Actions onu Secrets'tan oluşturur.
@@ -44,7 +46,10 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
     kotlinOptions { jvmTarget = "17" }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
 }
 
 dependencies {

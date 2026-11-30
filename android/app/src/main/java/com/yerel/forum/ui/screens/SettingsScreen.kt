@@ -140,6 +140,8 @@ fun SettingsScreen(vm: ForumViewModel) {
                 is TestResult.Fail -> ResultCard(false, "Bağlanamadı", "${t.message}\n${t.url}")
                 else -> Unit
             }
+
+            UpdateSection(vm)
         }
     }
 }
