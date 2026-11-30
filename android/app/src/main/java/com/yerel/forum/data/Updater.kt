@@ -3,13 +3,10 @@ package com.yerel.forum.data
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import android.provider.Settings
-import androidx.core.content.FileProvider
 import com.yerel.forum.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
-import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
@@ -59,56 +56,11 @@ object Updater {
         return false
     }
 
-    /** APK'yı indirir; onProgress 0f..1f */
-    suspend fun download(context: Context, info: UpdateInfo, onProgress: (Float) -> Unit): File =
-        withContext(Dispatchers.IO) {
-            val dir = File(context.cacheDir, "updates").apply { mkdirs() }
-            dir.listFiles()?.forEach { it.delete() }
-            val out = File(dir, "YerelForum-${info.version}.apk")
-            val conn = (URL(info.apkUrl).openConnection() as HttpURLConnection).apply {
-                instanceFollowRedirects = true
-                connectTimeout = 10_000; readTimeout = 30_000
-            }
-            try {
-                if (conn.responseCode !in 200..299) throw IOException("İndirme hatası: ${conn.responseCode}")
-                val total = conn.contentLengthLong.takeIf { it > 0 } ?: info.sizeBytes
-                conn.inputStream.use { input ->
-                    out.outputStream().use { output ->
-                        val buf = ByteArray(64 * 1024)
-                        var done = 0L
-                        while (true) {
-                            val n = input.read(buf)
-                            if (n < 0) break
-                            output.write(buf, 0, n)
-                            done += n
-                            if (total > 0) withContext(Dispatchers.Main) { onProgress(done.toFloat() / total) }
-                        }
-                    }
-                }
-            } finally {
-                conn.disconnect()
-            }
-            out
-        }
-
-    /** Bilinmeyen kaynak izni var mı? (Android 8+) */
-    fun canInstall(context: Context) = context.packageManager.canRequestPackageInstalls()
-
-    /** İzin ekranını aç */
-    fun openInstallPermission(context: Context) {
-        context.startActivity(
-            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${context.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
+    /** Güncellemeyi tarayıcıda indir. Kurulumu sistem/tarayıcı yapar; uygulama "paket kurma" izni istemez
+     *  (bu izin Play Protect'in "güvenli değil" uyarısını tetikleyen işaretlerden biri). */
+    fun openDownload(context: Context, info: UpdateInfo) {
+        context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(info.apkUrl)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
 
-    /** Sistem kurulum ekranını aç */
-    fun install(context: Context, apk: File) {
-        val uri = FileProvider.getUriForFile(context, "${context.packageName}.updates", apk)
-        context.startActivity(
-            Intent(Intent.ACTION_VIEW)
-                .setDataAndType(uri, "application/vnd.android.package-archive")
-                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
-        )
-    }
+    fun releasesPage() = "https://github.com/$REPO/releases/latest"
 }

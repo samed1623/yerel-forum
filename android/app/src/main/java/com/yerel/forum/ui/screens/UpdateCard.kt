@@ -5,7 +5,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Button
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
@@ -23,7 +22,7 @@ import com.yerel.forum.ui.theme.LeafShapeFlip
 @Composable
 fun UpdateBanner(vm: ForumViewModel) {
     val u = vm.update
-    if (u !is UpdateState.Available && u !is UpdateState.Downloading && u !is UpdateState.Ready) return
+    if (u !is UpdateState.Available) return
     Surface(shape = LeafShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             UpdateBody(vm, u)
@@ -58,22 +57,10 @@ fun UpdateSection(vm: ForumViewModel) {
 
 @Composable
 private fun UpdateBody(vm: ForumViewModel, u: UpdateState) {
-    when (u) {
-        is UpdateState.Available -> {
-            Text("🚀 Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
-            if (u.info.notes.isNotBlank()) Text(u.info.notes, style = MaterialTheme.typography.bodySmall, maxLines = 3)
-            Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("Güncelle") }
-        }
-        is UpdateState.Downloading -> {
-            Text("İndiriliyor… %${(u.progress * 100).toInt()}", style = MaterialTheme.typography.titleMedium)
-            LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth())
-        }
-        is UpdateState.Ready -> {
-            Text("v${u.info.version} indirildi", style = MaterialTheme.typography.titleMedium)
-            Text("Kurulum izni istenirse izin verip geri dön ve tekrar 'Kur'a bas.",
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("Kur") }
-        }
-        else -> Unit
-    }
+    if (u !is UpdateState.Available) return
+    Text("🚀 Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
+    if (u.info.notes.isNotBlank()) Text(u.info.notes, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+    Text("Tarayıcıda indirilir; inince dosyaya dokunup kur.", style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant)
+    Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("İndir ve güncelle") }
 }

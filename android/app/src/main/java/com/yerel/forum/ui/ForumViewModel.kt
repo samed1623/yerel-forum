@@ -33,7 +33,6 @@ import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
-import java.io.File
 
 sealed interface Screen {
     data object Index : Screen
@@ -55,8 +54,6 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
     data class Available(val info: UpdateInfo) : UpdateState
-    data class Downloading(val info: UpdateInfo, val progress: Float) : UpdateState
-    data class Ready(val info: UpdateInfo, val apk: File) : UpdateState
     data class Error(val message: String) : UpdateState
 }
 
@@ -373,7 +370,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- uygulama içi güncelleme ----------------
     fun checkUpdate(silent: Boolean = false) {
-        if (update is UpdateState.Downloading || update is UpdateState.Checking) return
+        if (update is UpdateState.Checking) return
         if (!silent) update = UpdateState.Checking
         viewModelScope.launch {
             update = try {
@@ -387,22 +384,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun installUpdate() {
-        val ctx = getApplication<Application>()
-        when (val u = update) {
-            is UpdateState.Available -> viewModelScope.launch {
-                update = UpdateState.Downloading(u.info, 0f)
-                update = try {
-                    UpdateState.Ready(u.info, Updater.download(ctx, u.info) { p -> update = UpdateState.Downloading(u.info, p) })
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    UpdateState.Error(e.niceMessage())
-                }
-                installUpdate()
-            }
-            is UpdateState.Ready -> if (Updater.canInstall(ctx)) Updater.install(ctx, u.apk) else Updater.openInstallPermission(ctx)
-            else -> Unit
-        }
+        val u = update as? UpdateState.Available ?: return
+        Updater.openDownload(getApplication(), u.info)
     }
 }
 

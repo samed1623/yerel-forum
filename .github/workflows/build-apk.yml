@@ -59,5 +59,9 @@ jobs:
         with:
           tag_name: v1.0.${{ github.run_number }}
           name: Yerel Forum v1.0.${{ github.run_number }}
-          body: Otomatik derlendi. APK'yı indirip telefona kur.
+          body: |
+            Otomatik derlendi. APK'yı indirip telefona kur.
+
+            **Play Protect "güvenli değil" derse:** "Daha fazla ayrıntı" → "Yine de yükle". (Uygulama Play Store dışından geldiği için bu uyarı normaldir.)
+            **"Uygulama yüklenemedi" derse:** eski sürümü kaldırıp tekrar kur (imza değişmiş demektir).
           files: YerelForum.apk
