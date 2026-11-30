@@ -2,78 +2,86 @@ package com.yerel.forum.data
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
+import java.net.URLEncoder
 
-/** Uygulamanın veri kaynağı: gerçek sunucu (ForumApi) ya da sahte demo (DemoBackend). */
+/** Sunucu 401 döndürdüğünde: oturum düşmüş, yeniden giriş gerekir */
+class AuthRequiredException(msg: String) : IOException(msg)
+
+/** Uygulamanın veri kaynağı: kendi sunucumuz, MyBB köprüsü (ikisi de ForumApi) ya da demo. */
 interface ForumBackend {
     suspend fun info(): ServerInfo
-    suspend fun categories(): List<Category>
-    suspend fun threads(categoryId: Int?): List<ThreadSummary>
-    suspend fun thread(id: Int): ThreadDetail
-    suspend fun createThread(title: String, body: String, author: String, categoryId: Int): ThreadSummary
-    suspend fun reply(threadId: Int, body: String, author: String): Post
+    suspend fun index(): BoardIndex
+    suspend fun forum(fid: Int, page: Int): ForumPage
+    suspend fun thread(tid: Int, page: Int): ThreadPage
+    suspend fun newThread(fid: Int, subject: String, message: String): ForumThread
+    suspend fun reply(tid: Int, message: String): Post
+    suspend fun login(username: String, password: String): Session
+    suspend fun register(username: String, password: String, email: String): Session
+    suspend fun user(uid: Int): User
 }
 
-/** Sunucuyla konuşan sınıf. baseUrl ayarlardan gelir, ör. http://192.168.1.20:3000 */
-class ForumApi(private val baseUrl: String) : ForumBackend {
+/**
+ * HTTP istemcisi.
+ *  - Kendi sunucumuz:  http://192.168.1.20:3000             → /api/index
+ *  - MyBB köprüsü:     https://site.com/yerelforum-api.php  → ?r=/api/index
+ */
+class ForumApi(private val baseUrl: String, private val token: String?) : ForumBackend {
 
-    override suspend fun info() = JSONObject(request("/api/info")).toInfo()
+    override suspend fun info() = obj("/api/info").toInfo()
+    override suspend fun index() = obj("/api/index").toIndex()
+    override suspend fun forum(fid: Int, page: Int) = obj("/api/forum/$fid?page=$page").toForumPage()
+    override suspend fun thread(tid: Int, page: Int) = obj("/api/thread/$tid?page=$page").toThreadPage()
+    override suspend fun user(uid: Int) = obj("/api/user/$uid").toUser()
 
-    override suspend fun categories() = JSONArray(request("/api/categories")).mapObjects { it.toCategory() }
+    override suspend fun newThread(fid: Int, subject: String, message: String) =
+        obj("/api/forum/$fid/newthread", JSONObject().put("subject", subject).put("message", message)).toThread()
 
-    override suspend fun threads(categoryId: Int?): List<ThreadSummary> {
-        val q = if (categoryId != null) "?category=$categoryId" else ""
-        return JSONArray(request("/api/threads$q")).mapObjects { it.toThread() }
+    override suspend fun reply(tid: Int, message: String) =
+        obj("/api/thread/$tid/reply", JSONObject().put("message", message)).toPost()
+
+    override suspend fun login(username: String, password: String) =
+        obj("/api/login", JSONObject().put("username", username).put("password", password)).toSession()
+
+    override suspend fun register(username: String, password: String, email: String) =
+        obj("/api/register", JSONObject().put("username", username).put("password", password).put("email", email)).toSession()
+
+    private fun urlFor(path: String): String {
+        val base = baseUrl.trimEnd('/')
+        if (!base.endsWith(".php", ignoreCase = true)) return base + path
+        // PHP köprüsü: yolu ?r= parametresine taşı, kalan sorguyu & ile ekle
+        val parts = path.split('?', limit = 2)
+        return "$base?r=" + URLEncoder.encode(parts[0], "UTF-8") + (parts.getOrNull(1)?.let { "&$it" } ?: "")
     }
 
-    override suspend fun thread(id: Int): ThreadDetail {
-        val o = JSONObject(request("/api/threads/$id"))
-        return ThreadDetail(
-            thread = o.getJSONObject("thread").toThread(),
-            posts = o.getJSONArray("posts").mapObjects { it.toPost() },
-        )
-    }
-
-    override suspend fun createThread(title: String, body: String, author: String, categoryId: Int): ThreadSummary {
-        val payload = JSONObject()
-            .put("title", title).put("body", body)
-            .put("author", author).put("categoryId", categoryId)
-        return JSONObject(request("/api/threads", "POST", payload)).toThread()
-    }
-
-    override suspend fun reply(threadId: Int, body: String, author: String): Post {
-        val payload = JSONObject().put("body", body).put("author", author)
-        return JSONObject(request("/api/threads/$threadId/posts", "POST", payload)).toPost()
-    }
-
-    private suspend fun request(path: String, method: String = "GET", body: JSONObject? = null): String =
-        withContext(Dispatchers.IO) {
-            val conn = (URL(baseUrl.trimEnd('/') + path).openConnection() as HttpURLConnection).apply {
-                requestMethod = method
-                connectTimeout = 5_000
-                readTimeout = 10_000
-                setRequestProperty("Accept", "application/json")
-                if (body != null) {
-                    doOutput = true
-                    setRequestProperty("Content-Type", "application/json; charset=utf-8")
-                }
-            }
-            try {
-                if (body != null) conn.outputStream.use { it.write(body.toString().toByteArray()) }
-                val code = conn.responseCode
-                val stream = if (code in 200..299) conn.inputStream else conn.errorStream
-                val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
-                if (code !in 200..299) {
-                    val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()
-                    throw IOException(msg?.takeIf { it.isNotBlank() } ?: "Sunucu hatası ($code)")
-                }
-                text
-            } finally {
-                conn.disconnect()
+    private suspend fun obj(path: String, body: JSONObject? = null): JSONObject = withContext(Dispatchers.IO) {
+        val conn = (URL(urlFor(path)).openConnection() as HttpURLConnection).apply {
+            requestMethod = if (body != null) "POST" else "GET"
+            connectTimeout = 6_000
+            readTimeout = 15_000
+            setRequestProperty("Accept", "application/json")
+            if (token != null) setRequestProperty("Authorization", "Bearer $token")
+            if (body != null) {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json; charset=utf-8")
             }
         }
+        try {
+            if (body != null) conn.outputStream.use { it.write(body.toString().toByteArray()) }
+            val code = conn.responseCode
+            val stream = if (code in 200..299) conn.inputStream else conn.errorStream
+            val text = stream?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (code !in 200..299) {
+                val msg = runCatching { JSONObject(text).optString("error") }.getOrNull()?.takeIf { it.isNotBlank() }
+                if (code == 401) throw AuthRequiredException(msg ?: "Giriş yapmalısın")
+                throw IOException(msg ?: "Sunucu hatası ($code)")
+            }
+            JSONObject(text)
+        } finally {
+            conn.disconnect()
+        }
+    }
 }

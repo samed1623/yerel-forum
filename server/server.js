@@ -1,59 +1,143 @@
-// Yerel Forum sunucusu — bağımlılık yok, sadece Node.js (18+) yeter.
-// Çalıştır:  node server.js        (port değiştirmek için: PORT=8080 node server.js)
+// Yerel Forum sunucusu — MyBB veri yapısıyla (forum/alt forum, konu, mesaj, üye, rütbe).
+// Bağımlılık yok, Node.js 18+ yeter.   Çalıştır: node server.js
+// Ayarlar: PORT=3000  FORUM_NAME="Mahalle Forumu"
 const http = require('http');
 const fs = require('fs');
 const path = require('path');
 const os = require('os');
+const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const FORUM_NAME = process.env.FORUM_NAME || 'Mahalle Forumu';
 const DATA_FILE = path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const PER_PAGE = 20;
+const ONLINE_MS = 15 * 60 * 1000;
+
+// MyBB'deki gibi kullanıcı grupları ve mesaj sayısına göre rütbeler
+const GROUPS = {
+  2: { name: 'Üye', color: null },
+  3: { name: 'Moderatör', color: '#1E9E4A' },
+  4: { name: 'Yönetici', color: '#CC0000' },
+};
+const RANKS = [ // [en az mesaj, unvan, yıldız]
+  [0, 'Yeni Üye', 1], [10, 'Üye', 2], [50, 'Aktif Üye', 3], [100, 'Kıdemli Üye', 4], [250, 'Efsane', 5],
+];
 
 // ---------- Veri ----------
+const now = () => Date.now();
+const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
+
 function seed() {
-  const now = Date.now();
+  const t = now(), H = 3600e3;
+  const adminPw = crypto.randomBytes(6).toString('base64url');
+  const salt = crypto.randomBytes(8).toString('hex');
+  console.log(`\n  İlk kurulum: yönetici hesabı → kullanıcı: admin  şifre: ${adminPw}\n  (Giriş yapıp ayarlardan değiştirmeyi unutma; bu şifre bir daha gösterilmez.)\n`);
   return {
-    nextThreadId: 2,
-    nextPostId: 2,
-    categories: [
-      { id: 1, name: 'Genel', emoji: '💬', color: '#C6F432' },
-      { id: 2, name: 'Teknoloji', emoji: '🛠️', color: '#A78BFA' },
-      { id: 3, name: 'Oyun', emoji: '🎮', color: '#FF7A6B' },
-      { id: 4, name: 'Pazar', emoji: '🛒', color: '#5CC8FF' },
+    next: { uid: 2, fid: 7, tid: 3, pid: 4 },
+    users: [{ uid: 1, username: 'admin', email: '', salt, hash: hashPw(adminPw, salt), usergroup: 4, regdate: t, lastactive: t }],
+    sessions: {},
+    forums: [
+      { fid: 1, type: 'c', pid: 0, disporder: 1, name: 'Genel', description: '' },
+      { fid: 2, type: 'f', pid: 1, disporder: 1, name: 'Duyurular', description: 'Forumla ilgili duyurular ve kurallar.' },
+      { fid: 3, type: 'f', pid: 1, disporder: 2, name: 'Sohbet', description: 'Her konudan serbest sohbet.' },
+      { fid: 4, type: 'c', pid: 0, disporder: 2, name: 'Teknoloji', description: '' },
+      { fid: 5, type: 'f', pid: 4, disporder: 1, name: 'Donanım & Yazılım', description: 'Bilgisayar, telefon, uygulamalar.' },
+      { fid: 6, type: 'f', pid: 5, disporder: 1, name: 'Android', description: 'Android cihazlar ve uygulamalar.' },
     ],
     threads: [
-      {
-        id: 1, categoryId: 1, title: 'Foruma hoş geldin! 👋', author: 'admin', createdAt: now,
-        posts: [{ id: 1, author: 'admin', createdAt: now,
-          body: 'Bu forum yerel ağında çalışıyor. Uygulamanın Ayarlar ekranından sunucu adresini girip bağlanabilirsin.' }],
-      },
+      { tid: 1, fid: 2, subject: 'Foruma hoş geldiniz!', uid: 1, username: 'admin', dateline: t - 48 * H, views: 0, sticky: 1, closed: 0 },
+      { tid: 2, fid: 3, subject: 'Kendinizi tanıtın', uid: 1, username: 'admin', dateline: t - 24 * H, views: 0, sticky: 0, closed: 0 },
+    ],
+    posts: [
+      { pid: 1, tid: 1, uid: 1, username: 'admin', dateline: t - 48 * H, message: '[b]Hoş geldiniz![/b]\n\nBu forum [i]MyBB yapısıyla[/i] çalışır. Konu açmak için üye olup giriş yapın.\n\n[list]\n[*]Saygılı olun\n[*]Konuyu doğru foruma açın\n[*]Spam yapmayın\n[/list]' },
+      { pid: 2, tid: 2, uid: 1, username: 'admin', dateline: t - 24 * H, message: 'Yeni üyeler buraya kendini tanıtabilir. 👋' },
+      { pid: 3, tid: 2, uid: 1, username: 'admin', dateline: t - 23 * H, message: '[quote="admin"]Yeni üyeler buraya kendini tanıtabilir.[/quote]\nBen başlıyorum: forumun yöneticisiyim. 🙂' },
     ],
   };
 }
 
 let db;
+let saveTimer = null;
 try { db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch { db = seed(); save(); }
 
 function save() {
-  const tmp = DATA_FILE + '.tmp';
-  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-  fs.renameSync(tmp, DATA_FILE);
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    const tmp = DATA_FILE + '.tmp';
+    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+    fs.renameSync(tmp, DATA_FILE);
+  }, 200);
 }
 
-const summary = (t) => ({
-  id: t.id, categoryId: t.categoryId, title: t.title, author: t.author, createdAt: t.createdAt,
-  replyCount: t.posts.length - 1,
-  lastActivity: t.posts[t.posts.length - 1].createdAt,
-  preview: t.posts[0].body.slice(0, 140),
-});
+// ---------- Türetilmiş bilgiler (küçük forum için anlık hesap) ----------
+const userById = (uid) => db.users.find((u) => u.uid === uid);
+const postsOf = (tid) => db.posts.filter((p) => p.tid === tid);
+const childForums = (fid) => db.forums.filter((f) => f.pid === fid).sort((a, b) => a.disporder - b.disporder);
+const descendants = (fid) => childForums(fid).flatMap((f) => [f.fid, ...descendants(f.fid)]);
 
-// ---------- Yardımcılar ----------
+function rankOf(u) {
+  const postnum = db.posts.filter((p) => p.uid === u.uid).length;
+  let r = RANKS[0];
+  for (const x of RANKS) if (postnum >= x[0]) r = x;
+  const g = GROUPS[u.usergroup] || GROUPS[2];
+  return { postnum, usertitle: u.usergroup !== 2 ? g.name : r[1], stars: u.usergroup === 4 ? 5 : r[2], group: g };
+}
+
+function publicUser(u, full = false) {
+  if (!u) return null;
+  const r = rankOf(u);
+  const o = { uid: u.uid, username: u.username, usertitle: r.usertitle, stars: r.stars, postnum: r.postnum,
+    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color };
+  if (full) {
+    o.threadnum = db.threads.filter((t) => t.uid === u.uid).length;
+    o.lastactive = u.lastactive;
+    o.online = now() - (u.lastactive || 0) < ONLINE_MS;
+  }
+  return o;
+}
+
+function threadOut(t) {
+  const ps = postsOf(t.tid);
+  const last = ps[ps.length - 1] || {};
+  return { tid: t.tid, fid: t.fid, subject: t.subject, uid: t.uid, username: t.username, dateline: t.dateline,
+    replies: Math.max(0, ps.length - 1), views: t.views, sticky: !!t.sticky, closed: !!t.closed,
+    lastpost: { uid: last.uid, username: last.username, dateline: last.dateline } };
+}
+
+function forumOut(f) {
+  const fids = [f.fid, ...descendants(f.fid)];
+  const threads = db.threads.filter((t) => fids.includes(t.fid));
+  const tids = new Set(threads.map((t) => t.tid));
+  const posts = db.posts.filter((p) => tids.has(p.tid));
+  const last = posts.reduce((a, p) => (!a || p.dateline > a.dateline ? p : a), null);
+  const lt = last && db.threads.find((t) => t.tid === last.tid);
+  return { fid: f.fid, name: f.name, description: f.description, threads: threads.length, posts: posts.length,
+    lastpost: last ? { tid: lt.tid, subject: lt.subject, uid: last.uid, username: last.username, dateline: last.dateline } : null,
+    subforums: childForums(f.fid).map((s) => ({ fid: s.fid, name: s.name })) };
+}
+
+function breadcrumb(fid) {
+  const out = []; let f = db.forums.find((x) => x.fid === fid);
+  while (f) { out.unshift({ fid: f.fid, name: f.name }); f = db.forums.find((x) => x.fid === f.pid); }
+  return out;
+}
+
+function pageOf(list, page) {
+  const pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+  const p = Math.min(Math.max(1, page || 1), pages);
+  return { items: list.slice((p - 1) * PER_PAGE, p * PER_PAGE), page: p, pages };
+}
+
+// ---------- HTTP yardımcıları ----------
+class HttpError extends Error { constructor(status, msg) { super(msg); this.status = status; } }
+const fail = (status, msg) => { throw new HttpError(status, msg); };
+
 function send(res, status, data) {
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Access-Control-Allow-Origin': '*',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
   });
   res.end(JSON.stringify(data));
@@ -62,88 +146,141 @@ function send(res, status, data) {
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0; const chunks = [];
-    req.on('data', (c) => {
-      size += c.length;
-      if (size > 64 * 1024) { reject(new Error('İstek çok büyük')); req.destroy(); return; }
-      chunks.push(c);
-    });
-    req.on('end', () => {
-      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); }
-      catch { reject(new Error('Geçersiz JSON')); }
-    });
+    req.on('data', (c) => { size += c.length; if (size > 64 * 1024) { reject(new HttpError(413, 'İstek çok büyük')); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => { try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(new HttpError(400, 'Geçersiz JSON')); } });
     req.on('error', reject);
   });
 }
 
+function currentUser(req) {
+  const m = (req.headers.authorization || '').match(/^Bearer (.+)$/);
+  const uid = m && db.sessions[m[1]];
+  const u = uid && userById(uid);
+  if (u) { u.lastactive = now(); save(); }
+  return u || null;
+}
+const requireUser = (req) => currentUser(req) || fail(401, 'Bu işlem için giriş yapmalısın');
 const clean = (v, max) => String(v ?? '').trim().slice(0, max);
-const cleanAuthor = (v) => clean(v, 32) || 'Anonim';
 
-// ---------- Rotalar ----------
-async function handleApi(req, res, url) {
-  const p = url.pathname;
+function newSession(u) {
+  const token = crypto.randomBytes(24).toString('hex');
+  db.sessions[token] = u.uid; save();
+  return { token, user: publicUser(u, true) };
+}
+
+// ---------- API ----------
+async function api(req, url) {
+  const p = url.pathname, M = req.method, page = Number(url.searchParams.get('page')) || 1;
   let m;
 
-  if (req.method === 'GET' && p === '/api/info') {
-    return send(res, 200, { name: FORUM_NAME, version: 1, threadCount: db.threads.length });
+  if (M === 'GET' && p === '/api/info') return { name: FORUM_NAME, software: 'yerel-forum', version: 2, canRegister: true };
+
+  if (M === 'GET' && p === '/api/index') {
+    currentUser(req);
+    const cats = childForums(0).filter((f) => f.type === 'c');
+    const online = db.users.filter((u) => now() - (u.lastactive || 0) < ONLINE_MS).map((u) => publicUser(u));
+    const newest = db.users.reduce((a, u) => (!a || u.regdate > a.regdate ? u : a), null);
+    return {
+      categories: cats.map((c) => ({ fid: c.fid, name: c.name, description: c.description, forums: childForums(c.fid).map(forumOut) })),
+      stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
+        newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
+      online,
+    };
   }
-  if (req.method === 'GET' && p === '/api/categories') {
-    return send(res, 200, db.categories);
+
+  if (M === 'GET' && (m = p.match(/^\/api\/forum\/(\d+)$/))) {
+    const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
+    const list = db.threads.filter((t) => t.fid === f.fid).map(threadOut)
+      .sort((a, b) => (b.sticky - a.sticky) || (b.lastpost.dateline - a.lastpost.dateline));
+    const pg = pageOf(list, page);
+    return { forum: { fid: f.fid, name: f.name, description: f.description, breadcrumb: breadcrumb(f.fid) },
+      subforums: childForums(f.fid).map(forumOut), threads: pg.items, page: pg.page, pages: pg.pages };
   }
-  if (req.method === 'GET' && p === '/api/threads') {
-    const cat = Number(url.searchParams.get('category')) || null;
-    const list = db.threads
-      .filter((t) => !cat || t.categoryId === cat)
-      .map(summary)
-      .sort((a, b) => b.lastActivity - a.lastActivity);
-    return send(res, 200, list);
+
+  if (M === 'GET' && (m = p.match(/^\/api\/thread\/(\d+)$/))) {
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    currentUser(req);
+    t.views++; save();
+    const pg = pageOf(postsOf(t.tid), page);
+    return { thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid) },
+      posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)) })), page: pg.page, pages: pg.pages };
   }
-  if (req.method === 'GET' && (m = p.match(/^\/api\/threads\/(\d+)$/))) {
-    const t = db.threads.find((x) => x.id === Number(m[1]));
-    if (!t) return send(res, 404, { error: 'Konu bulunamadı' });
-    return send(res, 200, { thread: summary(t), posts: t.posts });
+
+  if (M === 'POST' && (m = p.match(/^\/api\/forum\/(\d+)\/newthread$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
+    const subject = clean(b.subject, 120), message = clean(b.message, 20000);
+    if (subject.length < 3) fail(400, 'Konu başlığı en az 3 karakter olmalı');
+    if (message.length < 2) fail(400, 'Mesaj çok kısa');
+    const t = { tid: db.next.tid++, fid: f.fid, subject, uid: u.uid, username: u.username, dateline: now(), views: 0, sticky: 0, closed: 0 };
+    db.threads.push(t);
+    db.posts.push({ pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message });
+    save();
+    return threadOut(t);
   }
-  if (req.method === 'POST' && p === '/api/threads') {
+
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/reply$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    if (t.closed && u.usergroup === 2) fail(403, 'Bu konu kilitli');
+    const message = clean(b.message, 20000);
+    if (message.length < 2) fail(400, 'Mesaj çok kısa');
+    const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message };
+    db.posts.push(post); save();
+    return { ...post, author: publicUser(u) };
+  }
+
+  if (M === 'POST' && p === '/api/register') {
     const b = await readBody(req);
-    const title = clean(b.title, 120), body = clean(b.body, 5000);
-    const categoryId = Number(b.categoryId);
-    if (title.length < 3) return send(res, 400, { error: 'Başlık en az 3 karakter olmalı' });
-    if (!body) return send(res, 400, { error: 'Mesaj boş olamaz' });
-    if (!db.categories.some((c) => c.id === categoryId)) return send(res, 400, { error: 'Kategori geçersiz' });
-    const now = Date.now(), author = cleanAuthor(b.author);
-    const t = { id: db.nextThreadId++, categoryId, title, author, createdAt: now,
-      posts: [{ id: db.nextPostId++, author, body, createdAt: now }] };
-    db.threads.push(t); save();
-    return send(res, 201, summary(t));
+    const username = clean(b.username, 20), password = String(b.password || '');
+    if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(username)) fail(400, 'Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir');
+    if (password.length < 6) fail(400, 'Şifre en az 6 karakter olmalı');
+    if (db.users.some((u) => u.username.toLowerCase() === username.toLowerCase())) fail(409, 'Bu kullanıcı adı alınmış');
+    const salt = crypto.randomBytes(8).toString('hex');
+    const u = { uid: db.next.uid++, username, email: clean(b.email, 120), salt, hash: hashPw(password, salt), usergroup: 2, regdate: now(), lastactive: now() };
+    db.users.push(u);
+    return newSession(u);
   }
-  if (req.method === 'POST' && (m = p.match(/^\/api\/threads\/(\d+)\/posts$/))) {
-    const t = db.threads.find((x) => x.id === Number(m[1]));
-    if (!t) return send(res, 404, { error: 'Konu bulunamadı' });
+
+  if (M === 'POST' && p === '/api/login') {
     const b = await readBody(req);
-    const body = clean(b.body, 5000);
-    if (!body) return send(res, 400, { error: 'Mesaj boş olamaz' });
-    const post = { id: db.nextPostId++, author: cleanAuthor(b.author), body, createdAt: Date.now() };
-    t.posts.push(post); save();
-    return send(res, 201, post);
+    const u = db.users.find((x) => x.username.toLowerCase() === clean(b.username, 20).toLowerCase());
+    const ok = u && crypto.timingSafeEqual(Buffer.from(hashPw(String(b.password || ''), u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
+    if (!ok) fail(401, 'Kullanıcı adı veya şifre hatalı');
+    u.lastactive = now();
+    return newSession(u);
   }
-  return send(res, 404, { error: 'Bulunamadı' });
+
+  if (M === 'POST' && p === '/api/logout') {
+    const mm = (req.headers.authorization || '').match(/^Bearer (.+)$/);
+    if (mm) { delete db.sessions[mm[1]]; save(); }
+    return { ok: true };
+  }
+
+  if (M === 'GET' && p === '/api/me') return publicUser(requireUser(req), true);
+
+  if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)$/))) {
+    return publicUser(userById(Number(m[1])) || fail(404, 'Üye bulunamadı'), true);
+  }
+
+  fail(404, 'Bulunamadı');
 }
 
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (req.method === 'OPTIONS') return send(res, 204, {});
-    if (url.pathname.startsWith('/api/')) return await handleApi(req, res, url);
-    // Basit web arayüzü (tarayıcıdan da forum açılabilsin)
+    if (url.pathname.startsWith('/api/')) return send(res, 200, await api(req, url));
     const file = url.pathname === '/' ? 'index.html' : path.basename(url.pathname);
     const full = path.join(PUBLIC_DIR, file);
     if (fs.existsSync(full)) {
-      const type = file.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream';
-      res.writeHead(200, { 'Content-Type': type });
+      res.writeHead(200, { 'Content-Type': file.endsWith('.html') ? 'text/html; charset=utf-8' : 'application/octet-stream' });
       return fs.createReadStream(full).pipe(res);
     }
     send(res, 404, { error: 'Bulunamadı' });
   } catch (e) {
-    send(res, 400, { error: e.message || 'Hata' });
+    send(res, e.status || 500, { error: e.status ? e.message : 'Sunucu hatası' });
+    if (!e.status) console.error(e);
   }
 });
 
@@ -151,9 +288,7 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  ${FORUM_NAME} çalışıyor 🚀\n`);
   console.log(`  Bu bilgisayar : http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces())) {
-    for (const i of list || []) {
-      if (i.family === 'IPv4' && !i.internal) console.log(`  Yerel ağ      : http://${i.address}:${PORT}   ← uygulamaya bunu gir`);
-    }
+    for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  Yerel ağ      : http://${i.address}:${PORT}   ← uygulamaya bunu gir`);
   }
   console.log('');
 });

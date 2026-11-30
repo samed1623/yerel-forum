@@ -2,6 +2,7 @@ package com.yerel.forum
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -23,7 +24,10 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yerel.forum.ui.ForumViewModel
 import com.yerel.forum.ui.Screen
 import com.yerel.forum.ui.screens.CrashScreen
-import com.yerel.forum.ui.screens.HomeScreen
+import com.yerel.forum.ui.screens.ForumScreen
+import com.yerel.forum.ui.screens.IndexScreen
+import com.yerel.forum.ui.screens.LoginScreen
+import com.yerel.forum.ui.screens.ProfileScreen
 import com.yerel.forum.ui.screens.NewThreadScreen
 import com.yerel.forum.ui.screens.SettingsScreen
 import com.yerel.forum.ui.screens.ThreadScreen
@@ -32,7 +36,8 @@ import com.yerel.forum.ui.theme.ForumTheme
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        // Üst şerit her iki temada da koyu → durum çubuğu simgeleri açık renk
+        enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val crashFile = ForumApp.crashFile(application)
         val lastCrash = runCatching { crashFile.takeIf { it.exists() }?.readText() }.getOrNull()
 
@@ -49,7 +54,10 @@ class MainActivity : ComponentActivity() {
             val vm: ForumViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
 
-            ForumTheme(dynamicColor = settings?.dynamicColor == true) {
+            ForumTheme(
+                theme = settings?.theme ?: com.yerel.forum.data.AppTheme.MYBB,
+                dynamicColor = settings?.dynamicColor == true,
+            ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (settings == null) return@Surface // ayarlar okunuyor (birkaç ms)
 
@@ -61,9 +69,12 @@ class MainActivity : ComponentActivity() {
                         label = "ekran",
                     ) { screen ->
                         when (screen) {
-                            Screen.Home -> HomeScreen(vm)
-                            is Screen.Thread -> ThreadScreen(vm, screen.id)
-                            Screen.NewThread -> NewThreadScreen(vm)
+                            Screen.Index -> IndexScreen(vm)
+                            is Screen.Forum -> ForumScreen(vm, screen.fid)
+                            is Screen.Thread -> ThreadScreen(vm, screen.tid)
+                            is Screen.NewThread -> NewThreadScreen(vm, screen.fid)
+                            is Screen.Login -> LoginScreen(vm, screen.register)
+                            is Screen.Profile -> ProfileScreen(vm, screen.uid)
                             Screen.Settings -> SettingsScreen(vm)
                         }
                     }

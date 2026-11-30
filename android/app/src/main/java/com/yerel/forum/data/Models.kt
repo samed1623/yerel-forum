@@ -3,59 +3,188 @@ package com.yerel.forum.data
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ServerInfo(val name: String, val threadCount: Int)
+// MyBB yapısı: Kategori → Forum → (Alt forum) → Konu → Mesaj
 
-data class Category(val id: Int, val name: String, val emoji: String, val color: Long)
-
-data class ThreadSummary(
-    val id: Int,
-    val categoryId: Int,
-    val title: String,
-    val author: String,
-    val createdAt: Long,
-    val replyCount: Int,
-    val lastActivity: Long,
-    val preview: String,
+data class ServerInfo(
+    val name: String,
+    val software: String,          // "yerel-forum" | "mybb" | "demo"
+    val canRegister: Boolean,
+    val registerUrl: String?,
 )
 
-data class Post(val id: Int, val author: String, val body: String, val createdAt: Long)
+data class ForumRef(val fid: Int, val name: String)
 
-data class ThreadDetail(val thread: ThreadSummary, val posts: List<Post>)
+data class LastPost(val tid: Int, val subject: String, val uid: Int, val username: String, val dateline: Long)
 
-// ---- JSON çeviricileri (ek kütüphane yok, Android'in org.json'u) ----
-
-internal fun JSONObject.toInfo() = ServerInfo(optString("name", "Forum"), optInt("threadCount"))
-
-internal fun JSONObject.toCategory() = Category(
-    id = getInt("id"),
-    name = getString("name"),
-    emoji = optString("emoji", "•"),
-    color = parseHex(optString("color", "#C6F432")),
+data class Forum(
+    val fid: Int,
+    val name: String,
+    val description: String,
+    val threads: Int,
+    val posts: Int,
+    val lastpost: LastPost?,
+    val subforums: List<ForumRef>,
 )
 
-internal fun JSONObject.toThread() = ThreadSummary(
-    id = getInt("id"),
-    categoryId = optInt("categoryId"),
-    title = getString("title"),
-    author = optString("author", "Anonim"),
-    createdAt = optLong("createdAt"),
-    replyCount = optInt("replyCount"),
-    lastActivity = optLong("lastActivity"),
-    preview = optString("preview", ""),
+data class Category(val fid: Int, val name: String, val forums: List<Forum>)
+
+data class Stats(val members: Int, val threads: Int, val posts: Int, val newestMember: ForumRef?)
+
+data class BoardIndex(val categories: List<Category>, val stats: Stats, val online: List<User>)
+
+data class User(
+    val uid: Int,
+    val username: String,
+    val usertitle: String,
+    val stars: Int,
+    val postnum: Int,
+    val regdate: Long,
+    val groupName: String,
+    val groupColor: String?,
+    val threadnum: Int = 0,
+    val lastactive: Long = 0,
+    val online: Boolean = false,
 )
+
+data class ThreadLast(val uid: Int, val username: String, val dateline: Long)
+
+data class ForumThread(
+    val tid: Int,
+    val fid: Int,
+    val subject: String,
+    val uid: Int,
+    val username: String,
+    val dateline: Long,
+    val replies: Int,
+    val views: Int,
+    val sticky: Boolean,
+    val closed: Boolean,
+    val lastpost: ThreadLast,
+)
+
+data class ForumPage(
+    val fid: Int,
+    val name: String,
+    val description: String,
+    val breadcrumb: List<ForumRef>,
+    val subforums: List<Forum>,
+    val threads: List<ForumThread>,
+    val page: Int,
+    val pages: Int,
+)
+
+data class Post(
+    val pid: Int,
+    val tid: Int,
+    val uid: Int,
+    val username: String,
+    val message: String,
+    val dateline: Long,
+    val author: User?,
+)
+
+data class ThreadPage(
+    val thread: ForumThread,
+    val breadcrumb: List<ForumRef>,
+    val posts: List<Post>,
+    val page: Int,
+    val pages: Int,
+)
+
+data class Session(val token: String, val user: User)
+
+// ---------------- JSON → model ----------------
+
+private fun JSONObject.str(k: String, d: String = "") = if (isNull(k)) d else optString(k, d)
+private fun JSONObject.strOrNull(k: String) = if (isNull(k) || !has(k)) null else optString(k).takeIf { it.isNotBlank() }
+internal fun <T> JSONArray?.list(f: (JSONObject) -> T): List<T> =
+    if (this == null) emptyList() else (0 until length()).map { f(getJSONObject(it)) }
+
+internal fun JSONObject.toInfo() = ServerInfo(
+    name = str("name", "Forum"),
+    software = str("software", "yerel-forum"),
+    canRegister = optBoolean("canRegister", true),
+    registerUrl = strOrNull("registerUrl"),
+)
+
+internal fun JSONObject.toRef() = ForumRef(optInt("fid", optInt("uid")), str("name", str("username")))
+
+internal fun JSONObject.toForum() = Forum(
+    fid = getInt("fid"),
+    name = str("name"),
+    description = str("description"),
+    threads = optInt("threads"),
+    posts = optInt("posts"),
+    lastpost = optJSONObject("lastpost")?.let {
+        LastPost(it.optInt("tid"), it.str("subject"), it.optInt("uid"), it.str("username", "Misafir"), it.optLong("dateline"))
+    },
+    subforums = optJSONArray("subforums").list { it.toRef() },
+)
+
+internal fun JSONObject.toUser() = User(
+    uid = optInt("uid"),
+    username = str("username", "Misafir"),
+    usertitle = str("usertitle"),
+    stars = optInt("stars"),
+    postnum = optInt("postnum"),
+    regdate = optLong("regdate"),
+    groupName = str("groupName", "Üye"),
+    groupColor = strOrNull("groupColor"),
+    threadnum = optInt("threadnum"),
+    lastactive = optLong("lastactive"),
+    online = optBoolean("online"),
+)
+
+internal fun JSONObject.toIndex(): BoardIndex {
+    val s = getJSONObject("stats")
+    return BoardIndex(
+        categories = getJSONArray("categories").list { c ->
+            Category(c.getInt("fid"), c.str("name"), c.getJSONArray("forums").list { it.toForum() })
+        },
+        stats = Stats(
+            members = s.optInt("members"), threads = s.optInt("threads"), posts = s.optInt("posts"),
+            newestMember = s.optJSONObject("newestMember")?.let { ForumRef(it.optInt("uid"), it.str("username")) },
+        ),
+        online = optJSONArray("online").list { it.toUser() },
+    )
+}
+
+internal fun JSONObject.toThread(): ForumThread {
+    val lp = optJSONObject("lastpost")
+    return ForumThread(
+        tid = getInt("tid"), fid = optInt("fid"), subject = str("subject"),
+        uid = optInt("uid"), username = str("username", "Misafir"), dateline = optLong("dateline"),
+        replies = optInt("replies"), views = optInt("views"),
+        sticky = optBoolean("sticky"), closed = optBoolean("closed"),
+        lastpost = ThreadLast(lp?.optInt("uid") ?: 0, lp?.str("username", "Misafir") ?: "", lp?.optLong("dateline") ?: 0),
+    )
+}
+
+internal fun JSONObject.toForumPage(): ForumPage {
+    val f = getJSONObject("forum")
+    return ForumPage(
+        fid = f.getInt("fid"), name = f.str("name"), description = f.str("description"),
+        breadcrumb = f.optJSONArray("breadcrumb").list { it.toRef() },
+        subforums = optJSONArray("subforums").list { it.toForum() },
+        threads = optJSONArray("threads").list { it.toThread() },
+        page = optInt("page", 1), pages = optInt("pages", 1),
+    )
+}
 
 internal fun JSONObject.toPost() = Post(
-    id = getInt("id"),
-    author = optString("author", "Anonim"),
-    body = optString("body"),
-    createdAt = optLong("createdAt"),
+    pid = getInt("pid"), tid = optInt("tid"), uid = optInt("uid"), username = str("username", "Misafir"),
+    message = str("message"), dateline = optLong("dateline"),
+    author = optJSONObject("author")?.toUser(),
 )
 
-internal fun <T> JSONArray.mapObjects(f: (JSONObject) -> T): List<T> =
-    (0 until length()).map { f(getJSONObject(it)) }
-
-private fun parseHex(hex: String): Long = try {
-    0xFF000000 or hex.removePrefix("#").toLong(16)
-} catch (_: NumberFormatException) {
-    0xFFC6F432
+internal fun JSONObject.toThreadPage(): ThreadPage {
+    val t = getJSONObject("thread")
+    return ThreadPage(
+        thread = t.toThread(),
+        breadcrumb = t.optJSONArray("breadcrumb").list { it.toRef() },
+        posts = getJSONArray("posts").list { it.toPost() },
+        page = optInt("page", 1), pages = optInt("pages", 1),
+    )
 }
+
+internal fun JSONObject.toSession() = Session(getString("token"), getJSONObject("user").toUser())

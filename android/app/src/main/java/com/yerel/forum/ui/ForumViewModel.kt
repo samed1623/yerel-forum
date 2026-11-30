@@ -5,52 +5,46 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.TextRange
+import androidx.compose.ui.text.input.TextFieldValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yerel.forum.data.AppSettings
-import com.yerel.forum.data.Category
+import com.yerel.forum.data.AppTheme
+import com.yerel.forum.data.AuthRequiredException
+import com.yerel.forum.data.BoardIndex
 import com.yerel.forum.data.DemoBackend
 import com.yerel.forum.data.ForumApi
 import com.yerel.forum.data.ForumBackend
+import com.yerel.forum.data.ForumPage
 import com.yerel.forum.data.ServerInfo
+import com.yerel.forum.data.Session
 import com.yerel.forum.data.SettingsStore
-import com.yerel.forum.data.ThreadDetail
-import com.yerel.forum.data.ThreadSummary
+import com.yerel.forum.data.ThreadPage
 import com.yerel.forum.data.UpdateInfo
 import com.yerel.forum.data.Updater
-import java.io.File
+import com.yerel.forum.data.User
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.async
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import java.io.File
 
 sealed interface Screen {
-    data object Home : Screen
-    data class Thread(val id: Int) : Screen
-    data object NewThread : Screen
+    data object Index : Screen
+    data class Forum(val fid: Int, val page: Int = 1) : Screen
+    data class Thread(val tid: Int, val page: Int = 1, val lastPage: Boolean = false) : Screen
+    data class NewThread(val fid: Int) : Screen
+    data class Login(val register: Boolean = false) : Screen
+    data class Profile(val uid: Int) : Screen
     data object Settings : Screen
 }
 
-data class HomeState(
-    val info: ServerInfo? = null,
-    val categories: List<Category> = emptyList(),
-    val threads: List<ThreadSummary> = emptyList(),
-    val selectedCategory: Int? = null,
-    val loading: Boolean = false,
-    val error: String? = null,
-)
-
-data class DetailState(
-    val detail: ThreadDetail? = null,
-    val loading: Boolean = false,
-    val sending: Boolean = false,
-    val error: String? = null,
-)
+/** Yüklenen her sayfa için ortak durum */
+data class Load<T>(val data: T? = null, val loading: Boolean = false, val error: String? = null)
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -71,200 +65,270 @@ sealed interface TestResult {
 class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     private val store = SettingsStore(app)
+    val settings = store.settings.stateIn(viewModelScope, SharingStarted.Eagerly, null)
 
-    /** null = ayarlar diskten henüz okunmadı */
-    val settings = store.settings
-        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
-
-    // ---- basit gezinme ----
+    // ---------------- gezinme ----------------
     private val backStack = mutableStateListOf<Screen>()
-    var screen by mutableStateOf<Screen>(Screen.Home); private set
+    var screen by mutableStateOf<Screen>(Screen.Index); private set
     val canGoBack get() = backStack.isNotEmpty()
 
     fun go(to: Screen) { backStack.add(screen); screen = to; onEnter(to) }
-    fun back() { if (backStack.isNotEmpty()) { screen = backStack.removeAt(backStack.lastIndex); onEnter(screen) } }
-
+    fun replace(to: Screen) { screen = to; onEnter(to) }
+    fun back() { if (backStack.isNotEmpty()) { screen = backStack.removeAt(backStack.lastIndex); onEnter(screen, refresh = false) } }
     fun resetTo(to: Screen) { backStack.clear(); screen = to; onEnter(to) }
 
-    private fun onEnter(s: Screen) {
+    private fun onEnter(s: Screen, refresh: Boolean = true) {
         when (s) {
-            is Screen.Thread -> loadThread(s.id)
-            Screen.Home -> refreshHome()
+            Screen.Index -> loadIndex()
+            is Screen.Forum -> if (refresh || forum.data?.fid != s.fid) loadForum(s.fid, s.page)
+            is Screen.Thread -> if (refresh || thread.data?.thread?.tid != s.tid) loadThread(s.tid, s.page, s.lastPage)
+            is Screen.Profile -> loadProfile(s.uid)
             else -> Unit
         }
     }
 
-    var home by mutableStateOf(HomeState()); private set
-    var detail by mutableStateOf(DetailState()); private set
+    // ---------------- durumlar ----------------
+    var info by mutableStateOf<ServerInfo?>(null); private set
+    var index by mutableStateOf(Load<BoardIndex>()); private set
+    var forum by mutableStateOf(Load<ForumPage>()); private set
+    var thread by mutableStateOf(Load<ThreadPage>()); private set
+    var profile by mutableStateOf(Load<User>()); private set
     var test by mutableStateOf<TestResult?>(null); private set
     var update by mutableStateOf<UpdateState>(UpdateState.Idle); private set
 
-    /** Adres yoksa demo (sahte) veriler, varsa gerçek sunucu. */
-    private val demo = DemoBackend()
-    val isDemo get() = settings.value?.isConfigured != true
-    private fun api(): ForumBackend? {
-        val s = settings.value ?: return null
-        return if (s.isConfigured) ForumApi(s.baseUrl) else demo
-    }
+    /** Yanıt kutusundaki metin (alıntı butonu da buraya ekler) */
+    var composer by mutableStateOf(TextFieldValue("")); private set
+    var sending by mutableStateOf(false); private set
+    var sendError by mutableStateOf<String?>(null); private set
 
-    init {
-        checkUpdate(silent = true)
-
-        // Adres değişince ana sayfayı baştan yükle (boş adres = demo modu).
-        viewModelScope.launch {
-            settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
-                home = HomeState()
-                detail = DetailState()
-                refreshHome()
-            }
-        }
-    }
-
-    fun refreshHome() {
-        val api = api() ?: return
-        home = home.copy(loading = true, error = null)
-        viewModelScope.launch {
-            try {
-                // coroutineScope: paralel isteklerden biri hata verirse hata burada yakalanır,
-                // dışarı kaçıp uygulamayı çökertmez.
-                val cat = home.selectedCategory
-                val (info, cats, threads) = coroutineScope {
-                    val info = async { api.info() }
-                    val cats = async { api.categories() }
-                    val threads = async { api.threads(cat) }
-                    Triple(info.await(), cats.await(), threads.await())
-                }
-                home = home.copy(info = info, categories = cats, threads = threads, loading = false)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                home = home.copy(loading = false, error = e.niceMessage())
-            }
-        }
-    }
-
-    fun selectCategory(id: Int?) {
-        home = home.copy(selectedCategory = if (home.selectedCategory == id) null else id)
-        refreshHome()
-    }
-
-    fun loadThread(id: Int) {
-        val api = api() ?: return
-        detail = DetailState(detail = detail.detail?.takeIf { it.thread.id == id }, loading = true)
-        viewModelScope.launch {
-            detail = try {
-                detail.copy(detail = api.thread(id), loading = false)
-            } catch (e: Exception) {
-                detail.copy(loading = false, error = e.niceMessage())
-            }
-        }
-    }
-
-    fun reply(text: String, onDone: () -> Unit) {
-        val api = api() ?: return
-        val d = detail.detail ?: return
-        val author = settings.value?.author ?: "Anonim"
-        detail = detail.copy(sending = true, error = null)
-        viewModelScope.launch {
-            try {
-                val post = api.reply(d.thread.id, text, author)
-                detail = detail.copy(sending = false, detail = d.copy(posts = d.posts + post))
-                onDone()
-            } catch (e: Exception) {
-                detail = detail.copy(sending = false, error = e.niceMessage())
-            }
-        }
-    }
+    var authBusy by mutableStateOf(false); private set
+    var authError by mutableStateOf<String?>(null); private set
 
     var creating by mutableStateOf(false); private set
     var createError by mutableStateOf<String?>(null); private set
 
-    fun createThread(title: String, body: String, categoryId: Int) {
+    // ---------------- veri kaynağı ----------------
+    private val demo = DemoBackend()
+    private var demoMe by mutableStateOf<Pair<Int, String>?>(null)
+    val isDemo get() = settings.value?.isConfigured != true
+
+    /** Giriş yapmış üye (uid, ad) ya da null */
+    val me: Pair<Int, String>?
+        get() = settings.value?.let { s -> if (!s.isConfigured) demoMe else s.session?.let { it.second to s.myName } }
+
+    private fun api(): ForumBackend? {
+        val s = settings.value ?: return null
+        return if (s.isConfigured) ForumApi(s.baseUrl, s.session?.first) else demo
+    }
+
+    init {
+        checkUpdate(silent = true)
+        // Sunucu değişince her şeyi sıfırla ve ana sayfaya dön
+        viewModelScope.launch {
+            settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
+                info = null; index = Load(); forum = Load(); thread = Load(); profile = Load()
+                composer = TextFieldValue("")
+                if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
+                loadInfo()
+            }
+        }
+    }
+
+    private fun <T> load(set: (Load<T>) -> Unit, current: Load<T>, block: suspend (ForumBackend) -> T) {
         val api = api() ?: return
-        val author = settings.value?.author ?: "Anonim"
+        set(current.copy(loading = true, error = null))
+        viewModelScope.launch {
+            try {
+                set(Load(block(api)))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                set(current.copy(loading = false, error = e.niceMessage()))
+            }
+        }
+    }
+
+    private fun loadInfo() {
+        val api = api() ?: return
+        viewModelScope.launch {
+            info = try { api.info() } catch (e: CancellationException) { throw e } catch (e: Exception) { null }
+        }
+    }
+
+    fun loadIndex() = load({ index = it }, index) { it.index() }
+
+    fun loadForum(fid: Int, page: Int = 1) =
+        load({ forum = it }, if (forum.data?.fid == fid) forum else Load()) { it.forum(fid, page) }
+
+    /** Konu yüklenince en alta kaydırılsın mı (son sayfaya gidince / yanıt gönderince) */
+    var jumpToEnd by mutableStateOf(false); private set
+    fun consumeJump() { jumpToEnd = false }
+
+    fun loadThread(tid: Int, page: Int = 1, lastPage: Boolean = false) {
+        if (lastPage) jumpToEnd = true
+        if (thread.data?.thread?.tid != tid) { composer = TextFieldValue(""); sendError = null }
+        load({ thread = it }, if (thread.data?.thread?.tid == tid) thread else Load()) { api ->
+            val first = api.thread(tid, page)
+            if (lastPage && first.pages > first.page) api.thread(tid, first.pages) else first
+        }
+    }
+
+    fun loadProfile(uid: Int) = load({ profile = it }, Load()) { it.user(uid) }
+
+    // ---------------- yazma ----------------
+    fun setComposer(v: TextFieldValue) { composer = v }
+
+    fun quote(username: String, message: String) {
+        val add = com.yerel.forum.ui.screens.quoteFor(username, message)
+        val t = composer.text.let { if (it.isNotBlank() && !it.endsWith("\n")) "$it\n" else it } + add
+        composer = TextFieldValue(t, TextRange(t.length))
+    }
+
+    fun reply() {
+        val api = api() ?: return
+        val tp = thread.data ?: return
+        val text = composer.text.trim()
+        if (text.isEmpty()) return
+        sending = true; sendError = null
+        viewModelScope.launch {
+            try {
+                api.reply(tp.thread.tid, text)
+                composer = TextFieldValue("")
+                sending = false
+                loadThread(tp.thread.tid, tp.pages, lastPage = true)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                sending = false; go(Screen.Login())
+            } catch (e: Exception) {
+                sending = false; sendError = e.niceMessage()
+            }
+        }
+    }
+
+    fun newThread(fid: Int, subject: String, message: String) {
+        val api = api() ?: return
         creating = true; createError = null
         viewModelScope.launch {
             try {
-                val t = api.createThread(title, body, author, categoryId)
+                val t = api.newThread(fid, subject.trim(), message.trim())
                 creating = false
-                screen = Screen.Thread(t.id)  // "Yeni konu" ekranının yerine geç
-                loadThread(t.id)
+                replace(Screen.Thread(t.tid))
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                creating = false; go(Screen.Login())
             } catch (e: Exception) {
                 creating = false; createError = e.niceMessage()
             }
         }
     }
 
-    /** Ayarları kaydet ve sunucuya bağlantıyı dene. */
-    fun saveAndTest(s: AppSettings) {
-        test = TestResult.Running
+    // ---------------- üyelik ----------------
+    fun login(username: String, password: String) = auth { it.login(username.trim(), password) }
+    fun register(username: String, password: String, email: String) = auth { it.register(username.trim(), password, email.trim()) }
+
+    private fun auth(block: suspend (ForumBackend) -> Session) {
+        val api = api() ?: return
+        val s = settings.value ?: return
+        authBusy = true; authError = null
         viewModelScope.launch {
-            store.save(s)
-            test = try {
-                TestResult.Ok(ForumApi(s.baseUrl).info(), s.baseUrl)
+            try {
+                val session = block(api)
+                if (s.isConfigured) store.saveSession(s.baseUrl, session)
+                else demoMe = session.user.uid to session.user.username
+                authBusy = false
+                back()
+                when (val cur = screen) {
+                    Screen.Index -> loadIndex()
+                    is Screen.Thread -> loadThread(cur.tid, thread.data?.page ?: 1)
+                    else -> Unit
+                }
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                TestResult.Fail(e.niceMessage(), s.baseUrl)
+                authBusy = false; authError = e.niceMessage()
+            }
+        }
+    }
+
+    fun clearAuthError() { authError = null }
+
+    fun logout() {
+        val s = settings.value ?: return
+        if (s.isConfigured) viewModelScope.launch { store.saveSession(s.baseUrl, null) }
+        else { demo.logout(); demoMe = null }
+        resetTo(Screen.Index)
+    }
+
+    // ---------------- ayarlar ----------------
+    fun saveAndTest(address: String, https: Boolean) {
+        test = TestResult.Running
+        val probe = AppSettings(address = address, https = https)
+        viewModelScope.launch {
+            store.saveServer(address, https)
+            test = try {
+                TestResult.Ok(ForumApi(probe.baseUrl, null).info(), probe.baseUrl)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                TestResult.Fail(e.niceMessage(), probe.baseUrl)
             }
         }
     }
 
     fun clearTest() { test = null }
 
-    // ---- Uygulama içi güncelleme ----
+    fun useDemo() {
+        test = null
+        viewModelScope.launch { store.saveServer("", settings.value?.https ?: false) }
+    }
 
+    fun setLook(theme: AppTheme, dynamic: Boolean) { viewModelScope.launch { store.saveLook(theme, dynamic) } }
+
+    // ---------------- uygulama içi güncelleme ----------------
     fun checkUpdate(silent: Boolean = false) {
         if (update is UpdateState.Downloading || update is UpdateState.Checking) return
         if (!silent) update = UpdateState.Checking
         viewModelScope.launch {
             update = try {
                 Updater.check()?.let { UpdateState.Available(it) } ?: if (silent) UpdateState.Idle else UpdateState.UpToDate
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 if (silent) UpdateState.Idle else UpdateState.Error(e.niceMessage())
             }
         }
     }
 
-    /** İndir → (gerekirse izin iste) → sistem kurulum ekranını aç */
     fun installUpdate() {
         val ctx = getApplication<Application>()
         when (val u = update) {
             is UpdateState.Available -> viewModelScope.launch {
                 update = UpdateState.Downloading(u.info, 0f)
                 update = try {
-                    val apk = Updater.download(ctx, u.info) { p -> update = UpdateState.Downloading(u.info, p) }
-                    UpdateState.Ready(u.info, apk)
+                    UpdateState.Ready(u.info, Updater.download(ctx, u.info) { p -> update = UpdateState.Downloading(u.info, p) })
+                } catch (e: CancellationException) {
+                    throw e
                 } catch (e: Exception) {
                     UpdateState.Error(e.niceMessage())
                 }
                 installUpdate()
             }
-            is UpdateState.Ready -> {
-                if (Updater.canInstall(ctx)) Updater.install(ctx, u.apk)
-                else Updater.openInstallPermission(ctx) // izin verip dönünce "Kur"a tekrar basılır
-            }
+            is UpdateState.Ready -> if (Updater.canInstall(ctx)) Updater.install(ctx, u.apk) else Updater.openInstallPermission(ctx)
             else -> Unit
         }
     }
-
-    /** Sunucu adresini sil → demo moduna dön */
-    fun useDemo() {
-        val s = settings.value ?: return
-        test = null
-        viewModelScope.launch { store.save(s.copy(address = "")) }
-        resetTo(Screen.Home)
-    }
-
-    fun saveQuiet(s: AppSettings) { viewModelScope.launch { store.save(s) } }
 }
 
-private fun Exception.niceMessage(): String = when (this) {
+fun Exception.niceMessage(): String = when (this) {
     is java.net.UnknownHostException -> "Domain bulunamadı. Adresi kontrol et."
-    is java.net.ConnectException -> "Sunucuya bağlanılamadı. Sunucu açık mı, aynı Wi-Fi'da mısın?"
+    is java.net.ConnectException -> "Sunucuya bağlanılamadı. Sunucu açık mı, aynı ağda mısın?"
     is java.net.SocketTimeoutException -> "Sunucu yanıt vermedi (zaman aşımı)."
     is javax.net.ssl.SSLException -> "HTTPS hatası. Sunucu HTTPS desteklemiyorsa ayarlardan kapat."
     is java.net.MalformedURLException -> "Adres geçersiz."
-    is org.json.JSONException -> "Bu adres bir Yerel Forum sunucusu gibi görünmüyor."
-    is java.io.IOException -> if (message?.contains("404") == true)
-        "Bu adreste Yerel Forum sunucusu yok (404). Adresi ve portu kontrol et." else message ?: "Bağlantı hatası"
+    is org.json.JSONException -> "Bu adres bir Yerel Forum / MyBB köprüsü gibi görünmüyor."
+    is java.io.IOException -> if (message?.contains("(404)") == true)
+        "Bu adreste forum bulunamadı (404). Adresi ve portu kontrol et." else message ?: "Bağlantı hatası"
     else -> message ?: "Bilinmeyen hata"
 }

@@ -4,98 +4,234 @@ import kotlinx.coroutines.delay
 import java.io.IOException
 
 /**
- * Sahte forum: sunucu adresi girilmemişken uygulama bununla çalışır.
- * Veriler bellekte tutulur; uygulama kapanınca açılan konular/yanıtlar sıfırlanır.
- * Ayarlardan gerçek sunucu girildiğinde otomatik olarak ForumApi'ye geçilir.
+ * Sahte MyBB forumu: sunucu adresi girilmemişken uygulama bununla çalışır.
+ * Her şey bellekte; uygulama kapanınca sıfırlanır. Giriş: herhangi bir ad + en az 1 karakter şifre.
  */
 class DemoBackend : ForumBackend {
 
     private val min = 60_000L
     private val hour = 60 * min
-    private val now get() = System.currentTimeMillis()
+    private val day = 24 * hour
+    private fun ago(ms: Long) = System.currentTimeMillis() - ms
 
-    private val cats = listOf(
-        Category(1, "Genel", "💬", 0xFFC6F432),
-        Category(2, "Teknoloji", "🛠️", 0xFFA78BFA),
-        Category(3, "Oyun", "🎮", 0xFFFF7A6B),
-        Category(4, "Pazar", "🛒", 0xFF5CC8FF),
+    // ---- üyeler ----
+    private data class U(val uid: Int, val name: String, val group: Int, val reg: Long, var last: Long)
+
+    private val users = mutableListOf(
+        U(1, "admin", 4, ago(400 * day), ago(5 * min)),
+        U(2, "deniz", 3, ago(300 * day), ago(2 * hour)),
+        U(3, "mert", 2, ago(120 * day), ago(8 * min)),
+        U(4, "ayse", 2, ago(90 * day), ago(1 * day)),
+        U(5, "kaan", 2, ago(30 * day), ago(3 * hour)),
+        U(6, "ece", 2, ago(6 * day), ago(12 * min)),
     )
 
-    private data class T(val id: Int, val cat: Int, val title: String, val author: String, val posts: MutableList<Post>)
+    private data class F(val fid: Int, val pid: Int, val cat: Boolean, val name: String, val desc: String)
 
-    private var nextPost = 100
-    private fun p(author: String, body: String, ago: Long) = Post(nextPost++, author, body, now - ago)
+    private val forums = listOf(
+        F(1, 0, true, "Genel", ""),
+        F(2, 1, false, "Duyurular", "Forumla ilgili duyurular ve kurallar."),
+        F(3, 1, false, "Sohbet", "Her konudan serbest sohbet."),
+        F(4, 0, true, "Teknoloji", ""),
+        F(5, 4, false, "Donanım & Yazılım", "Bilgisayar, telefon, uygulamalar."),
+        F(6, 5, false, "Android", "Android cihazlar, ROM'lar ve uygulamalar."),
+        F(7, 4, false, "Web & Programlama", "PHP, MyBB, JavaScript, Kotlin…"),
+        F(8, 0, true, "Eğlence", ""),
+        F(9, 8, false, "Oyunlar", "Turnuvalar, takım arama, oyun sohbeti."),
+        F(10, 8, false, "Pazar Yeri", "Al-sat-takas ilanları."),
+    )
+
+    private data class T(val tid: Int, val fid: Int, val subject: String, val uid: Int,
+                         var views: Int, val sticky: Boolean = false, val closed: Boolean = false)
+
+    private data class P(val pid: Int, val tid: Int, val uid: Int, val message: String, val date: Long)
 
     private val threads = mutableListOf(
-        T(1, 1, "Foruma hoş geldin! 👋 Burası demo modu", "admin", mutableListOf(
-            p("admin", "Şu an sahte verilerle çalışıyorsun. Konu açabilir, yanıt yazabilirsin; her şey bu cihazda, bellekte tutulur.\n\nGerçek sunucuya bağlanmak için sağ üstteki ⚙ simgesine dokunup domain ya da IP gir.", 3 * 24 * hour),
-            p("mert", "Tema çok iyi olmuş, yeşil vurgu tam benlik 🔥", 2 * 24 * hour),
-        )),
-        T(2, 2, "Evde eski bilgisayarı sunucu yaptım, tavsiye?", "deniz", mutableListOf(
-            p("deniz", "Eski bir laptopu 7/24 açık bırakıp forum sunucusu yaptım. Fan sesi dışında sorun yok. Güç tüketimi için ne önerirsiniz?", 9 * hour),
-            p("ayse", "BIOS'tan şarj sınırı varsa %60'a çek, pil şişmesin.", 8 * hour),
-            p("kaan", "Ekranı kapattır, bir de güç planını 'tasarruf' yap. Ciddi fark ediyor.", 7 * hour),
-            p("deniz", "Teşekkürler, ikisini de yaptım 👍", 6 * hour),
-        )),
-        T(3, 3, "Cuma akşamı turnuva var mı?", "ece", mutableListOf(
-            p("ece", "Geçen haftaki gibi yerel ağda turnuva yapalım mı? 8 kişi olursak iki takım kurarız.", 3 * hour),
-            p("mert", "Ben varım, kulaklığımı getiririm.", 2 * hour),
-            p("burak", "Saat kaçta? 21:00'den önce yetişemem.", 90 * min),
-        )),
-        T(4, 4, "Satılık: mekanik klavye (az kullanılmış)", "burak", mutableListOf(
-            p("burak", "Kırmızı switch, Türkçe Q dizilim. Kutusu duruyor. Fiyatta anlaşırız, mesaj atın.", 26 * hour),
-        )),
-        T(5, 1, "Forum kuralları (lütfen oku)", "admin", mutableListOf(
-            p("admin", "1. Saygılı ol.\n2. Konuyu doğru kategoriye aç.\n3. Reklam ve spam yok.\n4. Kişisel bilgi paylaşma.", 5 * 24 * hour),
-        )),
-        T(6, 2, "Telefonda karanlık tema mı aydınlık mı?", "ayse", mutableListOf(
-            p("ayse", "Gece gözüm yoruluyor, sürekli karanlık temaya geçtim. Siz ne kullanıyorsunuz?", 30 * min),
-            p("kaan", "Her zaman karanlık. Pil de daha az gidiyor (OLED ekranlarda).", 12 * min),
-        )),
+        T(1, 2, "Forum kuralları — okumadan konu açmayın", 1, 812, sticky = true, closed = true),
+        T(2, 2, "Mobil uygulamamız yayında! 📱", 1, 455, sticky = true),
+        T(3, 3, "Kendinizi tanıtın", 1, 320),
+        T(4, 3, "Bu akşam ne izliyorsunuz?", 4, 87),
+        T(5, 6, "Android 16'ya geçen var mı?", 3, 140),
+        T(6, 6, "Xiaomi'de bildirimler gecikiyor (çözüm)", 5, 210),
+        T(7, 7, "MyBB'ye eklenti yazmak için kaynak önerisi", 2, 66),
+        T(8, 9, "Cuma akşamı LAN turnuvası 🎮", 6, 98),
+        T(9, 10, "Satılık: mekanik klavye (az kullanılmış)", 5, 54),
+        T(10, 5, "Eski laptopu sunucu yaptım, tavsiye?", 2, 175),
     )
 
-    private fun T.summary() = ThreadSummary(
-        id = id, categoryId = cat, title = title, author = author,
-        createdAt = posts.first().createdAt, replyCount = posts.size - 1,
-        lastActivity = posts.last().createdAt, preview = posts.first().body.take(140),
+    private var nextPid = 1
+    private fun p(tid: Int, uid: Int, msg: String, ms: Long) = P(nextPid++, tid, uid, msg, ago(ms))
+
+    private val posts = mutableListOf(
+        p(1, 1, "[b]Forum kuralları[/b]\n\n[list]\n[*]Saygılı olun, hakaret yok.\n[*]Konuyu doğru foruma açın.\n[*]Reklam ve spam yasak.\n[*]Kişisel bilgilerinizi paylaşmayın.\n[/list]\n\nKurallara uymayanlar [color=#CC0000][b]uyarı[/b][/color] alır.", 60 * day),
+        p(2, 1, "Forumumuzun Android uygulaması hazır! 🎉\n\nKonuları okuyabilir, yanıt yazabilir, [i]BBCode[/i] kullanabilirsiniz.\n\nŞu an [b]demo modundasınız[/b]: buradaki her şey sahte ve sadece bu cihazda. Gerçek foruma bağlanmak için [u]Ayarlar[/u]'dan sunucu adresini girin.", 2 * day),
+        p(2, 3, "Eline sağlık, tema çok iyi olmuş 👍", 1 * day),
+        p(2, 6, "Bildirim gelecek mi ileride?", 20 * hour),
+        p(2, 1, "[quote=\"ece\"]Bildirim gelecek mi ileride?[/quote]\nPlanlarda var 🙂", 18 * hour),
+        p(3, 1, "Yeni üyeler buraya kendini tanıtabilir. 👋", 50 * day),
+        p(3, 6, "Merhaba ben Ece, oyun ve Android meraklısıyım.", 5 * day),
+        p(3, 5, "Selam! Kaan, İstanbul. Yazılımla uğraşıyorum.", 25 * day),
+        p(4, 4, "Film önerisi olan? Bilim kurgu olursa süper.", 9 * hour),
+        p(4, 3, "Interstellar'ı tekrar izlemeyi düşünüyorum.", 7 * hour),
+        p(5, 3, "Güncelleme geldi, kuran var mı? Pil ömrü nasıl?", 6 * hour),
+        p(5, 5, "Ben kurdum, şu ana kadar sorun yok. Animasyonlar daha akıcı.", 4 * hour),
+        p(5, 6, "[quote=\"kaan\"]Animasyonlar daha akıcı.[/quote]\nBende de öyle, ama bir iki uygulama çöktü 😅", 30 * min),
+        p(6, 5, "MIUI/HyperOS pil tasarrufu bildirimleri geciktiriyor.\n\n[b]Çözüm:[/b]\n[list]\n[*]Ayarlar → Uygulamalar → uygulamayı seç\n[*]Pil tasarrufu → [i]Kısıtlama yok[/i]\n[*]Otomatik başlatmayı aç\n[/list]", 3 * day),
+        p(6, 2, "Teşekkürler, sabitlenmeye değer bir konu. 👍", 2 * day),
+        p(7, 2, "MyBB 1.8 için eklenti yazmak istiyorum. Hook sistemi için iyi bir kaynak var mı?\n\n[code]\$plugins->add_hook('index_start', 'benim_fonksiyonum');[/code]", 10 * day),
+        p(7, 1, "Resmi dökümantasyon iyi bir başlangıç: [url=https://docs.mybb.com]docs.mybb.com[/url]", 9 * day),
+        p(8, 6, "8 kişi olursak iki takım kurarız. Saat 21:00'de başlayalım mı?", 2 * hour),
+        p(8, 3, "Ben varım!", 90 * min),
+        p(8, 5, "Kulaklığımı getiririm, ben de varım.", 15 * min),
+        p(9, 5, "Kırmızı switch, Türkçe Q dizilim. Kutusu duruyor. Fiyatta anlaşırız.", 26 * hour),
+        p(10, 2, "Eski bir laptopu 7/24 açık bırakıp forum sunucusu yaptım. Güç tüketimi için ne önerirsiniz?", 4 * day),
+        p(10, 4, "BIOS'ta şarj sınırı varsa %60'a çek, pil şişmesin.", 4 * day - 2 * hour),
+        p(10, 5, "Ekranı kapattır, güç planını [i]tasarruf[/i] yap. Ciddi fark ediyor.", 3 * day),
     )
 
-    /** Gerçek ağ hissi için küçük gecikme */
-    private suspend fun lag() = delay(250)
+    private var me: U? = null
+    private val perPage = 20
 
-    override suspend fun info(): ServerInfo { lag(); return ServerInfo("Demo Forum", threads.size) }
+    // ---- yardımcılar ----
+    private suspend fun lag() = delay(200)
 
-    override suspend fun categories(): List<Category> { lag(); return cats }
-
-    override suspend fun threads(categoryId: Int?): List<ThreadSummary> {
-        lag()
-        return threads.filter { categoryId == null || it.cat == categoryId }
-            .map { it.summary() }
-            .sortedByDescending { it.lastActivity }
+    private fun userOut(u: U, full: Boolean = false): User {
+        val postnum = posts.count { it.uid == u.uid }
+        val (title, stars) = when (u.group) {
+            4 -> "Yönetici" to 5
+            3 -> "Moderatör" to 4
+            else -> when {
+                postnum >= 100 -> "Kıdemli Üye" to 4
+                postnum >= 50 -> "Aktif Üye" to 3
+                postnum >= 3 -> "Üye" to 2
+                else -> "Yeni Üye" to 1
+            }
+        }
+        val (gname, gcolor) = when (u.group) {
+            4 -> "Yönetici" to "#CC0000"
+            3 -> "Moderatör" to "#1E9E4A"
+            else -> "Üye" to null
+        }
+        return User(u.uid, u.name, title, stars, postnum, u.reg, gname, gcolor,
+            threadnum = if (full) threads.count { it.uid == u.uid } else 0,
+            lastactive = u.last, online = System.currentTimeMillis() - u.last < 15 * min)
     }
 
-    override suspend fun thread(id: Int): ThreadDetail {
-        lag()
-        val t = threads.find { it.id == id } ?: throw IOException("Konu bulunamadı")
-        return ThreadDetail(t.summary(), t.posts.toList())
+    private fun userBy(uid: Int) = users.first { it.uid == uid }
+
+    private fun T.out(): ForumThread {
+        val ps = posts.filter { it.tid == tid }
+        val last = ps.maxByOrNull { it.date }
+        return ForumThread(tid, fid, subject, uid, userBy(uid).name, ps.minOf { it.date }, ps.size - 1, views, sticky, closed,
+            ThreadLast(last?.uid ?: uid, last?.let { userBy(it.uid).name } ?: "", last?.date ?: 0))
     }
 
-    override suspend fun createThread(title: String, body: String, author: String, categoryId: Int): ThreadSummary {
+    private fun descendants(fid: Int): List<Int> = forums.filter { it.pid == fid }.flatMap { listOf(it.fid) + descendants(it.fid) }
+
+    private fun F.out(): Forum {
+        val fids = listOf(fid) + descendants(fid)
+        val ts = threads.filter { it.fid in fids }
+        val tids = ts.map { it.tid }.toSet()
+        val ps = posts.filter { it.tid in tids }
+        val last = ps.maxByOrNull { it.date }
+        val lt = last?.let { l -> threads.first { it.tid == l.tid } }
+        return Forum(fid, name, desc, ts.size, ps.size,
+            last?.let { LastPost(lt!!.tid, lt.subject, it.uid, userBy(it.uid).name, it.date) },
+            forums.filter { it.pid == fid }.map { ForumRef(it.fid, it.name) })
+    }
+
+    private fun crumb(fid: Int): List<ForumRef> {
+        val out = mutableListOf<ForumRef>()
+        var f = forums.find { it.fid == fid }
+        while (f != null) { out.add(0, ForumRef(f.fid, f.name)); f = forums.find { it.fid == f!!.pid } }
+        return out
+    }
+
+    private fun requireMe(): U = me ?: throw AuthRequiredException("Bu işlem için giriş yapmalısın")
+
+    // ---- API ----
+    override suspend fun info(): ServerInfo { lag(); return ServerInfo("Demo Forum", "demo", true, null) }
+
+    override suspend fun index(): BoardIndex {
         lag()
-        if (title.length < 3) throw IOException("Başlık en az 3 karakter olmalı")
-        if (body.isBlank()) throw IOException("Mesaj boş olamaz")
-        val t = T((threads.maxOfOrNull { it.id } ?: 0) + 1, categoryId, title, author,
-            mutableListOf(Post(nextPost++, author, body, now)))
+        me?.let { it.last = System.currentTimeMillis() }
+        val now = System.currentTimeMillis()
+        return BoardIndex(
+            categories = forums.filter { it.cat }.map { c -> Category(c.fid, c.name, forums.filter { it.pid == c.fid }.map { it.out() }) },
+            stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
+            online = users.filter { now - it.last < 15 * min }.map { userOut(it) },
+        )
+    }
+
+    override suspend fun forum(fid: Int, page: Int): ForumPage {
+        lag()
+        val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Forum bulunamadı")
+        val list = threads.filter { it.fid == fid }.map { it.out() }
+            .sortedWith(compareByDescending<ForumThread> { it.sticky }.thenByDescending { it.lastpost.dateline })
+        val pages = maxOf(1, (list.size + perPage - 1) / perPage)
+        val p = page.coerceIn(1, pages)
+        return ForumPage(fid, f.name, f.desc, crumb(fid), forums.filter { it.pid == fid }.map { it.out() },
+            list.drop((p - 1) * perPage).take(perPage), p, pages)
+    }
+
+    override suspend fun thread(tid: Int, page: Int): ThreadPage {
+        lag()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        t.views++
+        val all = posts.filter { it.tid == tid }.sortedBy { it.date }
+        val pages = maxOf(1, (all.size + perPage - 1) / perPage)
+        val p = page.coerceIn(1, pages)
+        val out = all.drop((p - 1) * perPage).take(perPage).map {
+            val u = userBy(it.uid)
+            Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u))
+        }
+        return ThreadPage(t.out(), crumb(t.fid), out, p, pages)
+    }
+
+    override suspend fun newThread(fid: Int, subject: String, message: String): ForumThread {
+        lag()
+        val u = requireMe()
+        if (subject.trim().length < 3) throw IOException("Konu başlığı en az 3 karakter olmalı")
+        if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
+        val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0)
         threads.add(t)
-        return t.summary()
+        posts.add(P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis()))
+        return t.out()
     }
 
-    override suspend fun reply(threadId: Int, body: String, author: String): Post {
+    override suspend fun reply(tid: Int, message: String): Post {
         lag()
-        val t = threads.find { it.id == threadId } ?: throw IOException("Konu bulunamadı")
-        if (body.isBlank()) throw IOException("Mesaj boş olamaz")
-        val post = Post(nextPost++, author, body, now)
-        t.posts.add(post)
-        return post
+        val u = requireMe()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        if (t.closed && u.group == 2) throw IOException("Bu konu kilitli")
+        if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
+        val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis())
+        posts.add(p)
+        return Post(p.pid, tid, u.uid, u.name, p.message, p.date, userOut(u))
     }
+
+    override suspend fun login(username: String, password: String): Session {
+        lag()
+        if (username.isBlank() || password.isEmpty()) throw IOException("Kullanıcı adı ve şifre gir")
+        val u = users.find { it.name.equals(username.trim(), true) }
+            ?: U(users.maxOf { it.uid } + 1, username.trim(), 2, System.currentTimeMillis(), System.currentTimeMillis()).also { users.add(it) }
+        u.last = System.currentTimeMillis()
+        me = u
+        return Session("demo-${u.uid}", userOut(u, true))
+    }
+
+    override suspend fun register(username: String, password: String, email: String): Session {
+        if (users.any { it.name.equals(username.trim(), true) }) { lag(); throw IOException("Bu kullanıcı adı alınmış") }
+        return login(username, password)
+    }
+
+    override suspend fun user(uid: Int): User { lag(); return userOut(users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı"), true) }
+
+    /** Kayıtlı demo oturumunu geri yükle */
+    fun restore(token: String?) {
+        val uid = token?.removePrefix("demo-")?.toIntOrNull() ?: return
+        me = users.find { it.uid == uid }
+    }
+
+    fun logout() { me = null }
 }

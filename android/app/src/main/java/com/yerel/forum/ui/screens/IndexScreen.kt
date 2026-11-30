@@ -1,0 +1,144 @@
+package com.yerel.forum.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yerel.forum.data.Forum
+import com.yerel.forum.ui.ForumViewModel
+import com.yerel.forum.ui.Screen
+import com.yerel.forum.ui.theme.board
+
+/** Forum ana sayfası (MyBB index.php) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun IndexScreen(vm: ForumViewModel) {
+    val s = vm.index
+    Column(Modifier.fillMaxSize()) {
+        BoardHeader(vm)
+        PullToRefreshBox(isRefreshing = s.loading && s.data != null, onRefresh = vm::loadIndex, modifier = Modifier.weight(1f)) {
+            LazyColumn(
+                contentPadding = PaddingValues(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+            ) {
+                item { UpdateBanner(vm) }
+                if (vm.isDemo) item {
+                    InfoBar("🧪 Demo modundasın. Veriler sahte ve sadece bu cihazda.", "Sunucu bağla") { vm.go(Screen.Settings) }
+                }
+                val d = s.data
+                when {
+                    d == null && s.error != null -> item { ErrorBox(s.error, vm::loadIndex) }
+                    d == null -> item { LoadingBox() }
+                    else -> {
+                        items(d.categories, key = { it.fid }) { cat ->
+                            TableBox(cat.name) {
+                                Tcat("Forum", "Son Mesaj")
+                                if (cat.forums.isEmpty()) Text("Bu kategoride forum yok.", Modifier.padding(12.dp), fontSize = 13.sp)
+                                cat.forums.forEachIndexed { i, f ->
+                                    if (i > 0) RowDivider()
+                                    ForumRow(vm, f, i)
+                                }
+                            }
+                        }
+                        item { StatsBox(vm) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** Forum satırı: durum ikonu, ad + açıklama + alt forumlar, sayılar, son mesaj */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun ForumRow(vm: ForumViewModel, f: Forum, i: Int) {
+    val b = board
+    val fresh = f.lastpost != null && System.currentTimeMillis() - f.lastpost.dateline < 24 * 3600_000L
+    Row(
+        Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Forum(f.fid)) }.padding(12.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        StatusIcon(active = fresh)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(f.name, color = b.link, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+            if (f.description.isNotBlank()) Text(f.description, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            if (f.subforums.isNotEmpty()) FlowRow(Modifier.padding(top = 3.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Alt Forumlar:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                f.subforums.forEach { sf ->
+                    Text("▸ ${sf.name}", fontSize = 12.sp, color = b.link, modifier = Modifier.clickable { vm.go(Screen.Forum(sf.fid)) })
+                }
+            }
+            Text("Konular: ${f.threads}  ·  Mesajlar: ${f.posts}", fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            val lp = f.lastpost
+            if (lp == null) Text("Hiç mesaj yok", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            else Column(
+                Modifier.padding(top = 6.dp).fillMaxWidth()
+                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f), MaterialTheme.shapes.small)
+                    .clickable { vm.go(Screen.Thread(lp.tid, lastPage = true)) }
+                    .padding(horizontal = 8.dp, vertical = 5.dp),
+            ) {
+                Text(lp.subject, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = b.link, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${mybbDate(lp.dateline)} · ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    UserName(lp.username, null, size = 11) { if (lp.uid > 0) vm.go(Screen.Profile(lp.uid)) }
+                }
+            }
+        }
+    }
+}
+
+/** "Forum İstatistikleri" + "Kimler Çevrimiçi" kutusu */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun StatsBox(vm: ForumViewModel) {
+    val d = vm.index.data ?: return
+    TableBox("Forum Bilgileri") {
+        Tcat("Kimler Çevrimiçi", "${d.online.size} üye")
+        Column(Modifier.padding(12.dp)) {
+            if (d.online.isEmpty()) Text("Şu an çevrimiçi üye yok.", fontSize = 13.sp)
+            else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                d.online.forEachIndexed { i, u ->
+                    UserName(u.username, u.groupColor, size = 13) { vm.go(Screen.Profile(u.uid)) }
+                    if (i < d.online.lastIndex) Text(",", fontSize = 13.sp)
+                }
+            }
+            Text("Son 15 dakikadaki aktif üyeler.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+        Tcat("Forum İstatistikleri")
+        Column(Modifier.padding(12.dp)) {
+            Text("Toplam ${d.stats.posts} mesaj, ${d.stats.threads} konu, ${d.stats.members} üye.", fontSize = 13.sp)
+            d.stats.newestMember?.let { n ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("En yeni üyemiz: ", fontSize = 13.sp)
+                    UserName(n.name, null, size = 13) { vm.go(Screen.Profile(n.fid)) }
+                }
+            }
+        }
+    }
+}

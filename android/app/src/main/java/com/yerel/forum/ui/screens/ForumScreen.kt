@@ -1,0 +1,130 @@
+package com.yerel.forum.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yerel.forum.data.ForumThread
+import com.yerel.forum.ui.ForumViewModel
+import com.yerel.forum.ui.Screen
+import com.yerel.forum.ui.theme.board
+
+/** Forum görünümü (MyBB forumdisplay.php) */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ForumScreen(vm: ForumViewModel, fid: Int) {
+    val s = vm.forum
+    val d = s.data?.takeIf { it.fid == fid }
+    Column(Modifier.fillMaxSize()) {
+        BoardHeader(vm)
+        PullToRefreshBox(
+            isRefreshing = s.loading && d != null,
+            onRefresh = { vm.loadForum(fid, d?.page ?: 1) },
+            modifier = Modifier.weight(1f),
+        ) {
+            LazyColumn(
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+            ) {
+                when {
+                    d == null && s.error != null -> item { ErrorBox(s.error) { vm.loadForum(fid) } }
+                    d == null -> item { LoadingBox() }
+                    else -> {
+                        item { Breadcrumb(vm, d.breadcrumb.dropLast(1), d.name) }
+                        if (d.subforums.isNotEmpty()) item {
+                            TableBox("Alt Forumlar") {
+                                Tcat("Forum", "Son Mesaj")
+                                d.subforums.forEachIndexed { i, f -> if (i > 0) RowDivider(); ForumRow(vm, f, i) }
+                            }
+                        }
+                        item {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f)) { Pager(d.page, d.pages) { vm.loadForum(fid, it) } }
+                                Button(onClick = { if (vm.me == null) vm.go(Screen.Login()) else vm.go(Screen.NewThread(fid)) },
+                                    shape = MaterialTheme.shapes.small) {
+                                    Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Yeni Konu")
+                                }
+                            }
+                        }
+                        item {
+                            TableBox(d.name, subtitle = d.description) {
+                                Tcat("Konu / Başlatan", "Yanıt · Gösterim")
+                                if (d.threads.isEmpty()) {
+                                    Text("Bu forumda henüz konu yok. İlk konuyu sen aç!", Modifier.fillMaxWidth().padding(20.dp),
+                                        textAlign = TextAlign.Center, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                }
+                                val sticky = d.threads.filter { it.sticky }
+                                val normal = d.threads.filterNot { it.sticky }
+                                if (sticky.isNotEmpty()) {
+                                    Tcat("📌 Sabit Konular")
+                                    sticky.forEachIndexed { i, t -> if (i > 0) RowDivider(); ThreadRow(vm, t, i) }
+                                    if (normal.isNotEmpty()) Tcat("Normal Konular")
+                                }
+                                normal.forEachIndexed { i, t -> if (i > 0) RowDivider(); ThreadRow(vm, t, i) }
+                            }
+                        }
+                        if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadForum(fid, it) } }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
+    val b = board
+    val fresh = System.currentTimeMillis() - t.lastpost.dateline < 24 * 3600_000L
+    Row(
+        Modifier.fillMaxWidth()
+            .background(if (t.sticky) b.sticky else rowColor(i))
+            .clickable { vm.go(Screen.Thread(t.tid)) }
+            .padding(horizontal = 12.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.Top,
+    ) {
+        StatusIcon(active = fresh, locked = t.closed, sticky = t.sticky)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(t.subject, color = b.link, fontWeight = if (t.sticky) FontWeight.Bold else FontWeight.SemiBold, fontSize = 15.sp)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Başlatan: ", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                UserName(t.username, null, size = 12) { if (t.uid > 0) vm.go(Screen.Profile(t.uid)) }
+            }
+            Row(Modifier.padding(top = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Son: ${mybbDate(t.lastpost.dateline)} · ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                UserName(t.lastpost.username, null, size = 11)
+            }
+        }
+        Column(horizontalAlignment = Alignment.End, modifier = Modifier.padding(start = 8.dp)) {
+            Text("${t.replies}", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            Text("yanıt", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${t.views}", fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+            Text("gösterim", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}

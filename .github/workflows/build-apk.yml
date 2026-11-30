@@ -37,7 +37,13 @@ jobs:
       - name: APK derle
         env:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: ./gradlew assembleRelease --no-daemon
+        run: |
+          set -o pipefail
+          ./gradlew assembleRelease --no-daemon 2>&1 | tee build.log || {
+            # Derleme hatalarını GitHub'da görünür uyarılara çevir
+            grep -E "^e: |error:|What went wrong" -A2 build.log | head -40 | while IFS= read -r line; do echo "::error::$line"; done
+            exit 1
+          }
 
       - name: APK'yı yeniden adlandır
         run: cp app/build/outputs/apk/release/app-release.apk ../YerelForum.apk

@@ -7,7 +7,13 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Typography
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.dynamicDarkColorScheme
+import androidx.compose.material3.dynamicLightColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
@@ -15,12 +21,54 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.yerel.forum.data.AppTheme
 
-/*  "Gece Asidi" teması — Material 3'ün standart mor/pastel görüntüsünden bilerek uzak:
- *  koyu mürekkep zemin, asit yeşili vurgu, asimetrik "yaprak" köşeler, dev sıkışık başlıklar
- *  ve monospace etiketler. Ayarlardan Material You (duvar kağıdı renkleri) açılabilir.
+/*
+ * İki tema:
+ *  - Klasik MyBB: MyBB 1.8 varsayılan temasının renkleri (mavi başlık şeridi, gri "tcat" satırları,
+ *    açık zebra tablolar, mavi bağlantılar), Material 3 bileşenleriyle.
+ *  - Gece Asidi: koyu zemin, asit yeşili vurgu, asimetrik köşeler.
  */
 
+/** MyBB'ye özgü tablo renkleri (thead / tcat / trow1 / trow2) */
+@Immutable
+data class BoardColors(
+    val header: Brush,        // en üstteki forum başlığı şeridi
+    val onHeader: Color,
+    val thead: Brush,         // kategori başlığı
+    val onThead: Color,
+    val tcat: Color,          // sütun başlığı satırı
+    val onTcat: Color,
+    val trow1: Color,
+    val trow2: Color,
+    val border: Color,
+    val link: Color,
+    val sticky: Color,        // sabit konu satırı
+    val star: Color,
+    val quoteBg: Color,
+    val codeBg: Color,
+)
+
+val LocalBoard = staticCompositionLocalOf { mybbBoard }
+
+private val mybbBoard = BoardColors(
+    header = Brush.verticalGradient(listOf(Color(0xFF0F5C8E), Color(0xFF0B4A72))),
+    onHeader = Color.White,
+    thead = Brush.verticalGradient(listOf(Color(0xFF0066A2), Color(0xFF0F5C8E))),
+    onThead = Color.White,
+    tcat = Color(0xFFDDDDDD),
+    onTcat = Color(0xFF333333),
+    trow1 = Color(0xFFF5F5F5),
+    trow2 = Color(0xFFEFEFEF),
+    border = Color(0xFFCCCCCC),
+    link = Color(0xFF0072BC),
+    sticky = Color(0xFFFFF6BF),
+    star = Color(0xFFF2B01E),
+    quoteBg = Color(0xFFFFFFFF),
+    codeBg = Color(0xFFF7F7F7),
+)
+
+// ---- Gece Asidi ----
 val Ink = Color(0xFF0F0E17)
 val InkRaised = Color(0xFF1B1A26)
 val InkHigh = Color(0xFF26243A)
@@ -31,6 +79,23 @@ val Coral = Color(0xFFFF7A6B)
 val Paper = Color(0xFFF2F0FF)
 val Muted = Color(0xFF9B97B5)
 
+private val acidBoard = BoardColors(
+    header = Brush.verticalGradient(listOf(Ink, Ink)),
+    onHeader = Paper,
+    thead = Brush.horizontalGradient(listOf(Color(0xFF2E3A0A), InkRaised)),
+    onThead = Acid,
+    tcat = InkHigh,
+    onTcat = Muted,
+    trow1 = InkRaised,
+    trow2 = Color(0xFF16151F),
+    border = Line,
+    link = Acid,
+    sticky = Color(0xFF2A2440),
+    star = Acid,
+    quoteBg = Color(0xFF14131C),
+    codeBg = Color(0xFF0A0A10),
+)
+
 private val AcidScheme = darkColorScheme(
     primary = Acid, onPrimary = Ink,
     primaryContainer = Color(0xFF2E3A0A), onPrimaryContainer = Acid,
@@ -40,21 +105,40 @@ private val AcidScheme = darkColorScheme(
     background = Ink, onBackground = Paper,
     surface = Ink, onSurface = Paper,
     surfaceVariant = InkRaised, onSurfaceVariant = Muted,
-    surfaceContainerLowest = Ink,
-    surfaceContainerLow = InkRaised,
-    surfaceContainer = InkRaised,
-    surfaceContainerHigh = InkHigh,
-    surfaceContainerHighest = InkHigh,
+    surfaceContainerLowest = Ink, surfaceContainerLow = InkRaised, surfaceContainer = InkRaised,
+    surfaceContainerHigh = InkHigh, surfaceContainerHighest = InkHigh,
     outline = Line, outlineVariant = Line,
     error = Coral, onError = Ink,
 )
 
-/** Uygulamanın imza şekli: çapraz köşeler yuvarlak, diğerleri keskin. */
+private val MybbScheme = lightColorScheme(
+    primary = Color(0xFF0F5C8E), onPrimary = Color.White,
+    primaryContainer = Color(0xFFD6E8F5), onPrimaryContainer = Color(0xFF0B4A72),
+    secondary = Color(0xFF0072BC), onSecondary = Color.White,
+    secondaryContainer = Color(0xFFE3F0FA), onSecondaryContainer = Color(0xFF0B4A72),
+    tertiary = Color(0xFFCC0000), onTertiary = Color.White,
+    background = Color(0xFFE9E9E9), onBackground = Color(0xFF333333),
+    surface = Color.White, onSurface = Color(0xFF333333),
+    surfaceVariant = Color(0xFFF5F5F5), onSurfaceVariant = Color(0xFF666666),
+    surfaceContainerLowest = Color.White, surfaceContainerLow = Color(0xFFF5F5F5), surfaceContainer = Color(0xFFF5F5F5),
+    surfaceContainerHigh = Color(0xFFEFEFEF), surfaceContainerHighest = Color(0xFFE3E3E3),
+    outline = Color(0xFFCCCCCC), outlineVariant = Color(0xFFDDDDDD),
+    error = Color(0xFFCC0000), onError = Color.White,
+)
+
+// Eski ekranlarla uyum için şekil sabitleri
 val LeafShape = RoundedCornerShape(topStart = 28.dp, topEnd = 8.dp, bottomEnd = 28.dp, bottomStart = 8.dp)
 val LeafShapeFlip = RoundedCornerShape(topStart = 8.dp, topEnd = 28.dp, bottomEnd = 8.dp, bottomStart = 28.dp)
 val Pill = RoundedCornerShape(50)
 
-private val ForumShapes = Shapes(
+private val MybbShapes = Shapes(
+    extraSmall = RoundedCornerShape(3.dp),
+    small = RoundedCornerShape(4.dp),
+    medium = RoundedCornerShape(6.dp),
+    large = RoundedCornerShape(8.dp),
+    extraLarge = RoundedCornerShape(12.dp),
+)
+private val AcidShapes = Shapes(
     extraSmall = RoundedCornerShape(6.dp),
     small = RoundedCornerShape(12.dp),
     medium = LeafShape,
@@ -64,7 +148,19 @@ private val ForumShapes = Shapes(
 
 private val Mono = FontFamily.Monospace
 
-private val ForumType = Typography().run {
+private val MybbType = Typography().run {
+    copy(
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp),
+        titleMedium = titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 15.sp),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.Bold, fontSize = 14.sp),
+        bodyLarge = bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+        bodyMedium = bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+        labelMedium = labelMedium.copy(fontSize = 12.sp),
+        labelSmall = labelSmall.copy(fontSize = 11.sp, letterSpacing = 0.2.sp),
+    )
+}
+
+private val AcidType = Typography().run {
     copy(
         displayLarge = displayLarge.copy(fontWeight = FontWeight.Black, letterSpacing = (-3).sp, fontSize = 64.sp, lineHeight = 60.sp),
         displayMedium = displayMedium.copy(fontWeight = FontWeight.Black, letterSpacing = (-2).sp),
@@ -72,6 +168,7 @@ private val ForumType = Typography().run {
         headlineMedium = headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-1).sp),
         titleLarge = titleLarge.copy(fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp),
         titleMedium = titleMedium.copy(fontWeight = FontWeight.Bold),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.Bold),
         labelLarge = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Bold, fontSize = 13.sp, letterSpacing = 0.5.sp),
         labelMedium = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 12.sp, letterSpacing = 0.5.sp),
         labelSmall = TextStyle(fontFamily = Mono, fontWeight = FontWeight.Medium, fontSize = 11.sp, letterSpacing = 0.8.sp),
@@ -79,10 +176,33 @@ private val ForumType = Typography().run {
 }
 
 @Composable
-fun ForumTheme(dynamicColor: Boolean = false, content: @Composable () -> Unit) {
-    val scheme = if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        dynamicDarkColorScheme(LocalContext.current)
-    } else AcidScheme
-
-    MaterialTheme(colorScheme = scheme, typography = ForumType, shapes = ForumShapes, content = content)
+fun ForumTheme(theme: AppTheme = AppTheme.MYBB, dynamicColor: Boolean = false, content: @Composable () -> Unit) {
+    val dynamicOk = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val ctx = LocalContext.current
+    val scheme = when (theme) {
+        AppTheme.MYBB -> if (dynamicOk) dynamicLightColorScheme(ctx) else MybbScheme
+        AppTheme.ACID -> if (dynamicOk) dynamicDarkColorScheme(ctx) else AcidScheme
+    }
+    var board = if (theme == AppTheme.MYBB) mybbBoard else acidBoard
+    if (dynamicOk) {
+        board = board.copy(
+            header = Brush.verticalGradient(listOf(scheme.primary, scheme.primary)),
+            onHeader = scheme.onPrimary,
+            thead = Brush.verticalGradient(listOf(scheme.primaryContainer, scheme.primaryContainer)),
+            onThead = scheme.onPrimaryContainer,
+            link = scheme.primary,
+            star = scheme.tertiary,
+        )
+    }
+    CompositionLocalProvider(LocalBoard provides board) {
+        MaterialTheme(
+            colorScheme = scheme,
+            typography = if (theme == AppTheme.MYBB) MybbType else AcidType,
+            shapes = if (theme == AppTheme.MYBB) MybbShapes else AcidShapes,
+            content = content,
+        )
+    }
 }
+
+/** Ekranlarda kısa erişim */
+val board: BoardColors @Composable get() = LocalBoard.current

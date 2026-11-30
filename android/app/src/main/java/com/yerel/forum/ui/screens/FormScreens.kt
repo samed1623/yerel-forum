@@ -1,0 +1,185 @@
+package com.yerel.forum.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Tab
+import androidx.compose.material3.TabRow
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.yerel.forum.ui.ForumViewModel
+import com.yerel.forum.ui.Screen
+
+@Composable
+private fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
+    Column(Modifier.fillMaxSize()) {
+        BoardHeader(vm)
+        Column(
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) { content() }
+    }
+}
+
+// ---------------- Yeni konu (newthread.php) ----------------
+@Composable
+fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
+    var subject by rememberSaveable { mutableStateOf("") }
+    var message by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val forumName = vm.forum.data?.takeIf { it.fid == fid }?.name ?: "Forum"
+    FormPage(vm) {
+        vm.forum.data?.takeIf { it.fid == fid }?.let { Breadcrumb(vm, it.breadcrumb, "Yeni Konu") }
+        TableBox("Yeni Konu Aç", subtitle = forumName) {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedTextField(
+                    value = subject, onValueChange = { subject = it.take(120) },
+                    label = { Text("Konu başlığı") }, singleLine = true,
+                    shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+                )
+                BBEditor(message, { message = it }, "Mesajın…", minLines = 8)
+                vm.createError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                Button(
+                    onClick = { vm.newThread(fid, subject, message.text) },
+                    enabled = !vm.creating && subject.trim().length >= 3 && message.text.isNotBlank(),
+                    shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (vm.creating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    else Text("Konuyu Gönder")
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Giriş / Kayıt (member.php) ----------------
+@Composable
+fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
+    var tab by rememberSaveable { mutableStateOf(if (registerFirst) 1 else 0) }
+    var user by rememberSaveable { mutableStateOf("") }
+    var pass by rememberSaveable { mutableStateOf("") }
+    var pass2 by rememberSaveable { mutableStateOf("") }
+    var email by rememberSaveable { mutableStateOf("") }
+    val uri = LocalUriHandler.current
+    val info = vm.info
+    LaunchedEffect(tab) { vm.clearAuthError() }
+
+    FormPage(vm) {
+        TableBox(null) {
+            TabRow(selectedTabIndex = tab) {
+                Tab(selected = tab == 0, onClick = { tab = 0 }, text = { Text("Giriş Yap") })
+                Tab(selected = tab == 1, onClick = { tab = 1 }, text = { Text("Kayıt Ol") })
+            }
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (vm.isDemo) Text("Demo modu: istediğin kullanıcı adı ve herhangi bir şifreyle girebilirsin.",
+                    fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+                if (tab == 1 && info != null && !info.canRegister) {
+                    Text("Bu forumda üyelik sitenin kendi kayıt sayfasından yapılır (doğrulama ve onay için).", fontSize = 14.sp)
+                    info.registerUrl?.let { url ->
+                        Button(onClick = { uri.openUri(url) }, shape = MaterialTheme.shapes.small) { Text("Kayıt sayfasını aç") }
+                    }
+                    Text("Kaydolduktan sonra buradan giriş yapabilirsin.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                } else {
+
+                OutlinedTextField(user, { user = it.take(30) }, label = { Text("Kullanıcı adı") }, singleLine = true,
+                    shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(pass, { pass = it }, label = { Text("Şifre") }, singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                if (tab == 1) {
+                    OutlinedTextField(pass2, { pass2 = it }, label = { Text("Şifre (tekrar)") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        isError = pass2.isNotEmpty() && pass2 != pass,
+                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(email, { email = it.trim() }, label = { Text("E-posta (isteğe bağlı)") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
+                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                }
+                vm.authError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                val ok = user.isNotBlank() && pass.isNotEmpty() && (tab == 0 || pass == pass2)
+                Button(
+                    onClick = { if (tab == 0) vm.login(user, pass) else vm.register(user, pass, email) },
+                    enabled = ok && !vm.authBusy, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
+                ) {
+                    if (vm.authBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                    else Text(if (tab == 0) "Giriş Yap" else "Kayıt Ol")
+                }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Profil (member.php?action=profile) ----------------
+@Composable
+fun ProfileScreen(vm: ForumViewModel, uid: Int) {
+    val s = vm.profile
+    val u = s.data?.takeIf { it.uid == uid }
+    FormPage(vm) {
+        when {
+            u == null && s.error != null -> ErrorBox(s.error) { vm.loadProfile(uid) }
+            u == null -> LoadingBox()
+            else -> {
+                TableBox("${u.username} adlı üyenin profili") {
+                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(u.username, u.groupColor, size = 72)
+                        Column(Modifier.padding(start = 14.dp)) {
+                            UserName(u.username, u.groupColor, size = 20)
+                            Text(u.usertitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Stars(u.stars)
+                            Text(if (u.online) "● Çevrimiçi" else "○ Çevrimdışı", fontSize = 12.sp,
+                                color = if (u.online) Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                    Tcat("Forum Bilgileri")
+                    InfoRow("Grup", u.groupName, 0)
+                    InfoRow("Katılım tarihi", mybbDate(u.regdate), 1)
+                    InfoRow("Son ziyaret", if (u.lastactive > 0) mybbDate(u.lastactive) else "-", 2)
+                    InfoRow("Toplam mesaj", "${u.postnum}", 3)
+                    InfoRow("Toplam konu", "${u.threadnum}", 4)
+                }
+                if (vm.me?.first == uid) OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun InfoRow(label: String, value: String, i: Int) {
+    Row(Modifier.fillMaxWidth().background(rowColor(i)).padding(horizontal = 14.dp, vertical = 9.dp)) {
+        Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+        Text(value, fontSize = 13.sp)
+    }
+}
