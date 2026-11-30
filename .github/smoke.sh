@@ -7,22 +7,23 @@ adb install -r "$APK"
 adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 10
+VISITED=""
 
-# Ekrandaki bir yazıya dokun (Compose metinleri uiautomator dökümünde görünür)
+dump() {
+  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+}
+
+# Yazıyı (text ya da content-desc) bul; yoksa aşağı kaydırıp tekrar dene. Bulursa dokunur ve 0 döner.
 tap_text() {
-  local which="${2:-first}"
-  local out
-  out=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
-  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || adb exec-out cat /sdcard/ui.xml > /tmp/ui.xml
-  if [ ! -s /tmp/ui.xml ] || ! grep -q "text=" /tmp/ui.xml; then
-    echo "::warning::uiautomator dökümü boş: $out"
-  fi
-  local b
-  b=$(python3 - "$1" "$which" <<'EOF'
+  local which="${2:-first}" b try
+  for try in 1 2 3 4; do
+    dump
+    b=$(python3 - "$1" "$which" <<'EOF'
 import re, sys
 t, which = sys.argv[1], sys.argv[2]
-hits = []
 xml = open('/tmp/ui.xml', encoding='utf-8').read()
+hits = []
 for m in re.finditer(r'<node [^>]*>', xml):
     n = m.group(0)
     if f'text="{t}"' in n or f'content-desc="{t}"' in n:
@@ -33,38 +34,41 @@ if hits:
     print(x, y)
 EOF
 )
-  if [ -n "$b" ]; then echo "dokun: $1 ($b)"; adb shell input tap $b; sleep 3
-  else echo "::warning::bulunamadı: $1 | xml=$(wc -c < /tmp/ui.xml) bayt, eşleşme=$(grep -c "text=\"$1\"" /tmp/ui.xml) | py=$(python3 --version 2>&1)"; fi
+    if [ -n "$b" ]; then
+      echo "dokun: $1 ($b)"; adb shell input tap $b; sleep 3
+      VISITED="$VISITED · $1"; return 0
+    fi
+    adb shell input swipe 540 1500 540 700 250; sleep 1
+  done
+  echo "::warning::bulunamadı: $1 (ekranda: $(grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | head -6 | tr '\n' ' '))"
+  return 1
 }
 type_text() { adb shell input text "$1"; sleep 1; }
 back() { adb shell input keyevent 4; sleep 2; }
+front() { adb shell am start -n $PKG/.MainActivity >/dev/null 2>&1; sleep 2; }
 
-# Tanı: ilk ekrandaki metinlerden birkaçı
-adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml /tmp/ui.xml
-echo "::notice title=DUMP::$(grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | head -15 | tr '\n' ' ')"
-
-tap_text "Sohbet"
-tap_text "Kendinizi tanıtın"
-adb shell input swipe 540 1600 540 400 300; sleep 2
-back; back
-tap_text "Donanım & Yazılım"
-back
-tap_text "Giriş Yap"
-tap_text "Kullanıcı adı"; type_text "testci"
-tap_text "Şifre"; type_text "123456"
-adb shell input keyevent 4; sleep 1   # klavyeyi kapat
-tap_text "Giriş Yap" last
-sleep 2
-tap_text "Sohbet"
-tap_text "Kendinizi tanıtın"
-tap_text "Ayarlar"
-back
-tap_text "👥 Üye Listesi"
-back
-tap_text "Ayarlar"
-tap_text "Gece Asidi"
-tap_text "Klasik MyBB"
-back
+# Forum → konu
+if tap_text "Sohbet"; then tap_text "Kendinizi tanıtın" && back; back; fi
+front
+tap_text "👥 Üye Listesi" && back
+front
+tap_text "🔍 Ara" && back
+front
+# Giriş (demo: her ad/şifre kabul)
+if tap_text "Giriş Yap"; then
+  tap_text "Kullanıcı adı" && type_text "testci"
+  tap_text "Şifre" && type_text "123456"
+  adb shell input keyevent 4; sleep 1     # klavyeyi kapat
+  tap_text "Giriş Yap" last
+  sleep 2
+fi
+front
+# Özel mesajlar (demo hoş geldin mesajı)
+if tap_text "✉ Özel Mesajlar"; then tap_text "Hoş geldin testci! 👋" && back; back; fi
+front
+tap_text "KP" && back
+front
+if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back; fi
 
 CRASH=$(adb logcat -d -b crash)
 RUNNING=$(adb shell pidof $PKG || true)
@@ -74,4 +78,4 @@ if [ -n "$CRASH" ]; then
   exit 1
 fi
 if [ -z "$RUNNING" ]; then echo "::error title=CRASH::Uygulama çalışmıyor ama crash logu yok"; exit 1; fi
-echo "::notice title=OK::Uygulama gezildi ve çökmedi"
+echo "::notice title=OK::Çökme yok. Gezilen:$VISITED"
