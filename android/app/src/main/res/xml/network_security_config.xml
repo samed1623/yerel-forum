@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Yerel ağdaki sunucular genelde HTTPS'siz çalışır (192.168.x.x gibi).
+     Kullanıcı domaini ayarlardan girdiği için düz HTTP'ye izin veriyoruz.
+     İnternete açık bir domain kullanacaksan ayarlardan HTTPS'i aç. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>
