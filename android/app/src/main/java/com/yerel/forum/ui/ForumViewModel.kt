@@ -19,7 +19,9 @@ import com.yerel.forum.data.ThreadSummary
 import com.yerel.forum.data.UpdateInfo
 import com.yerel.forum.data.Updater
 import java.io.File
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filterNotNull
@@ -123,10 +125,18 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         home = home.copy(loading = true, error = null)
         viewModelScope.launch {
             try {
-                val info = async { api.info() }
-                val cats = async { api.categories() }
-                val threads = async { api.threads(home.selectedCategory) }
-                home = home.copy(info = info.await(), categories = cats.await(), threads = threads.await(), loading = false)
+                // coroutineScope: paralel isteklerden biri hata verirse hata burada yakalanır,
+                // dışarı kaçıp uygulamayı çökertmez.
+                val cat = home.selectedCategory
+                val (info, cats, threads) = coroutineScope {
+                    val info = async { api.info() }
+                    val cats = async { api.categories() }
+                    val threads = async { api.threads(cat) }
+                    Triple(info.await(), cats.await(), threads.await())
+                }
+                home = home.copy(info = info, categories = cats, threads = threads, loading = false)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
                 home = home.copy(loading = false, error = e.niceMessage())
             }
@@ -254,5 +264,7 @@ private fun Exception.niceMessage(): String = when (this) {
     is javax.net.ssl.SSLException -> "HTTPS hatası. Sunucu HTTPS desteklemiyorsa ayarlardan kapat."
     is java.net.MalformedURLException -> "Adres geçersiz."
     is org.json.JSONException -> "Bu adres bir Yerel Forum sunucusu gibi görünmüyor."
+    is java.io.IOException -> if (message?.contains("404") == true)
+        "Bu adreste Yerel Forum sunucusu yok (404). Adresi ve portu kontrol et." else message ?: "Bağlantı hatası"
     else -> message ?: "Bilinmeyen hata"
 }
