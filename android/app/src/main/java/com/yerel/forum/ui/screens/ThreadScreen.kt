@@ -135,7 +135,7 @@ private fun QuickReply(vm: ForumViewModel, closed: Boolean) {
                 }
                 closed -> Text("🔒 Bu konu kilitli, yeni yanıt yazılamaz.", fontSize = 13.sp)
                 else -> {
-                    BBEditor(vm.composer, vm::setComposer, "Mesajını yaz… (MyCode / BBCode kullanabilirsin)")
+                    BBEditor(vm.composer, vm::updateComposer, "Mesajını yaz… (MyCode / BBCode kullanabilirsin)")
                     vm.sendError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${vm.me?.second} olarak yazıyorsun", fontSize = 12.sp,

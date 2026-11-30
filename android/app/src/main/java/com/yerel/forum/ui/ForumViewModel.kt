@@ -176,7 +176,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun loadProfile(uid: Int) = load({ profile = it }, Load()) { it.user(uid) }
 
     // ---------------- yazma ----------------
-    fun setComposer(v: TextFieldValue) { composer = v }
+    fun updateComposer(v: TextFieldValue) { composer = v }
 
     fun quote(username: String, message: String) {
         val add = com.yerel.forum.ui.screens.quoteFor(username, message)
