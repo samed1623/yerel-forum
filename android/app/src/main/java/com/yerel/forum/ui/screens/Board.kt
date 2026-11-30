@@ -77,7 +77,7 @@ fun groupColor(hex: String?): Color? = hex?.removePrefix("#")?.let {
 
 /** Grup rengiyle kullanıcı adı (MyBB'de yönetici kırmızı/kalın gibi) */
 @Composable
-fun UserName(name: String, color: String?, onClick: (() -> Unit)? = null, size: Int = 14) {
+fun UserName(name: String, color: String?, size: Int = 14, onClick: (() -> Unit)? = null) {
     val c = groupColor(color)
     Text(
         name,
