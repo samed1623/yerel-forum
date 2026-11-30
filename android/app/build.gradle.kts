@@ -12,8 +12,8 @@ android {
         applicationId = "com.yerel.forum"
         minSdk = 26
         targetSdk = 36
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 2
+        versionName = "1.1"
     }
 
     // Sabit imza. Anahtar depoda DEĞİL: GitHub Actions onu Secrets'tan oluşturur.

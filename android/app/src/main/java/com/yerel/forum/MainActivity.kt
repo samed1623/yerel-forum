@@ -14,11 +14,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yerel.forum.ui.ForumViewModel
 import com.yerel.forum.ui.Screen
+import com.yerel.forum.ui.screens.CrashScreen
 import com.yerel.forum.ui.screens.HomeScreen
 import com.yerel.forum.ui.screens.NewThreadScreen
 import com.yerel.forum.ui.screens.SettingsScreen
@@ -29,7 +33,19 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        val crashFile = ForumApp.crashFile(application)
+        val lastCrash = runCatching { crashFile.takeIf { it.exists() }?.readText() }.getOrNull()
+
         setContent {
+            var crash by remember { mutableStateOf(lastCrash) }
+            if (crash != null) {
+                ForumTheme {
+                    Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
+                        CrashScreen(crash!!) { crashFile.delete(); crash = null }
+                    }
+                }
+                return@setContent
+            }
             val vm: ForumViewModel = viewModel()
             val settings by vm.settings.collectAsStateWithLifecycle()
 
