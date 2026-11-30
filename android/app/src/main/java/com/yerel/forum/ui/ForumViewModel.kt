@@ -17,6 +17,8 @@ import com.yerel.forum.data.DemoBackend
 import com.yerel.forum.data.ForumApi
 import com.yerel.forum.data.ForumBackend
 import com.yerel.forum.data.ForumPage
+import com.yerel.forum.data.Post
+import com.yerel.forum.data.SearchResult
 import com.yerel.forum.data.ServerInfo
 import com.yerel.forum.data.Session
 import com.yerel.forum.data.SettingsStore
@@ -40,6 +42,8 @@ sealed interface Screen {
     data class NewThread(val fid: Int) : Screen
     data class Login(val register: Boolean = false) : Screen
     data class Profile(val uid: Int) : Screen
+    data object Search : Screen
+    data class EditPost(val pid: Int) : Screen
     data object Settings : Screen
 }
 
@@ -220,6 +224,87 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 creating = false; go(Screen.Login())
             } catch (e: Exception) {
                 creating = false; createError = e.niceMessage()
+            }
+        }
+    }
+
+    // ---------------- arama ----------------
+    var search by mutableStateOf(Load<List<SearchResult>>()); private set
+    var searchQuery by mutableStateOf(""); private set
+
+    fun doSearch(q: String) {
+        searchQuery = q
+        if (q.trim().length < 3) { search = Load(error = "En az 3 karakter yaz"); return }
+        load({ search = it }, Load()) { it.search(q.trim()) }
+    }
+
+    // ---------------- düzenle / sil / moderasyon ----------------
+    var editing by mutableStateOf<Post?>(null); private set
+    var editBusy by mutableStateOf(false); private set
+    var editError by mutableStateOf<String?>(null); private set
+    /** Konu ekranında kısa bilgi/hata mesajı */
+    var notice by mutableStateOf<String?>(null); private set
+    var modBusy by mutableStateOf(false); private set
+
+    fun clearNotice() { notice = null }
+
+    fun startEdit(p: Post) { editing = p; editError = null; go(Screen.EditPost(p.pid)) }
+
+    fun saveEdit(message: String) {
+        val api = api() ?: return
+        val p = editing ?: return
+        editBusy = true; editError = null
+        viewModelScope.launch {
+            try {
+                api.editPost(p.pid, message.trim())
+                editBusy = false; editing = null
+                back()
+                loadThread(p.tid, thread.data?.page ?: 1)
+                notice = "Mesaj güncellendi"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                editBusy = false; editError = e.niceMessage()
+            }
+        }
+    }
+
+    fun deletePost(p: Post) {
+        val api = api() ?: return
+        modBusy = true
+        viewModelScope.launch {
+            try {
+                val r = api.deletePost(p.pid)
+                modBusy = false
+                if (r.deletedThread) { replace(Screen.Forum(r.fid)); notice = "Konu silindi" }
+                else { loadThread(p.tid, thread.data?.page ?: 1); notice = "Mesaj silindi" }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                modBusy = false; notice = e.niceMessage()
+            }
+        }
+    }
+
+    fun moderate(tid: Int, action: String) {
+        val api = api() ?: return
+        modBusy = true
+        viewModelScope.launch {
+            try {
+                val r = api.moderate(tid, action)
+                modBusy = false
+                if (r.deletedThread) { replace(Screen.Forum(r.fid)); notice = "Konu silindi" }
+                else {
+                    loadThread(tid, thread.data?.page ?: 1)
+                    notice = when (action) {
+                        "stick" -> "Konu sabitlendi"; "unstick" -> "Sabitleme kaldırıldı"
+                        "close" -> "Konu kilitlendi"; "open" -> "Konunun kilidi açıldı"; else -> null
+                    }
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                modBusy = false; notice = e.niceMessage()
             }
         }
     }

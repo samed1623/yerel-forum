@@ -42,9 +42,10 @@ class DemoBackend : ForumBackend {
     )
 
     private data class T(val tid: Int, val fid: Int, val subject: String, val uid: Int,
-                         var views: Int, val sticky: Boolean = false, val closed: Boolean = false)
+                         var views: Int, var sticky: Boolean = false, var closed: Boolean = false)
 
-    private data class P(val pid: Int, val tid: Int, val uid: Int, val message: String, val date: Long)
+    private data class P(val pid: Int, val tid: Int, val uid: Int, var message: String, val date: Long,
+                         var editDate: Long = 0, var editUser: String? = null)
 
     private val threads = mutableListOf(
         T(1, 2, "Forum kuralları — okumadan konu açmayın", 1, 812, sticky = true, closed = true),
@@ -114,7 +115,7 @@ class DemoBackend : ForumBackend {
         }
         return User(u.uid, u.name, title, stars, postnum, u.reg, gname, gcolor,
             threadnum = if (full) threads.count { it.uid == u.uid } else 0,
-            lastactive = u.last, online = System.currentTimeMillis() - u.last < 15 * min)
+            lastactive = u.last, online = System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3)
     }
 
     private fun userBy(uid: Int) = users.first { it.uid == uid }
@@ -160,6 +161,8 @@ class DemoBackend : ForumBackend {
             categories = forums.filter { it.cat }.map { c -> Category(c.fid, c.name, forums.filter { it.pid == c.fid }.map { it.out() }) },
             stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
             online = users.filter { now - it.last < 15 * min }.map { userOut(it) },
+            latest = threads.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
+                .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) },
         )
     }
 
@@ -181,11 +184,13 @@ class DemoBackend : ForumBackend {
         val all = posts.filter { it.tid == tid }.sortedBy { it.date }
         val pages = maxOf(1, (all.size + perPage - 1) / perPage)
         val p = page.coerceIn(1, pages)
+        val mod = (me?.group ?: 0) >= 3
         val out = all.drop((p - 1) * perPage).take(perPage).map {
             val u = userBy(it.uid)
-            Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u))
+            Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u),
+                canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser)
         }
-        return ThreadPage(t.out(), crumb(t.fid), out, p, pages)
+        return ThreadPage(t.out().copy(canModerate = mod, canReply = me != null && (!t.closed || mod)), crumb(t.fid), out, p, pages)
     }
 
     override suspend fun newThread(fid: Int, subject: String, message: String): ForumThread {
@@ -226,6 +231,69 @@ class DemoBackend : ForumBackend {
     }
 
     override suspend fun user(uid: Int): User { lag(); return userOut(users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı"), true) }
+
+    override suspend fun search(query: String): List<SearchResult> {
+        lag()
+        val q = query.trim().lowercase()
+        if (q.length < 3) throw IOException("Arama en az 3 karakter olmalı")
+        return threads.sortedByDescending { it.tid }.mapNotNull { t ->
+            val ps = posts.filter { it.tid == t.tid }
+            val hit = ps.firstOrNull { it.message.lowercase().contains(q) }
+            if (!t.subject.lowercase().contains(q) && hit == null) return@mapNotNull null
+            val x = hit ?: ps.first()
+            val plain = x.message.replace(Regex("""\[[^\]]*\]"""), "")
+            val i = plain.lowercase().indexOf(q).coerceAtLeast(0)
+            val start = (i - 40).coerceAtLeast(0)
+            SearchResult(t.tid, x.pid, t.subject, t.fid, forums.first { it.fid == t.fid }.name, x.uid, userBy(x.uid).name,
+                x.date, (if (start > 0) "…" else "") + plain.drop(start).take(160))
+        }.take(50)
+    }
+
+    private fun canTouch(p: P): U {
+        val u = requireMe()
+        if (p.uid != u.uid && u.group < 3) throw IOException("Bu mesajı değiştirme iznin yok")
+        return u
+    }
+
+    override suspend fun editPost(pid: Int, message: String): Post {
+        lag()
+        val p = posts.find { it.pid == pid } ?: throw IOException("Mesaj bulunamadı")
+        val u = canTouch(p)
+        if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
+        p.message = message.trim(); p.editDate = System.currentTimeMillis(); p.editUser = u.name
+        val a = userBy(p.uid)
+        return Post(p.pid, p.tid, a.uid, a.name, p.message, p.date, userOut(a), true, p.editDate, p.editUser)
+    }
+
+    override suspend fun deletePost(pid: Int): DeleteResult {
+        lag()
+        val p = posts.find { it.pid == pid } ?: throw IOException("Mesaj bulunamadı")
+        canTouch(p)
+        val t = threads.first { it.tid == p.tid }
+        val first = posts.filter { it.tid == t.tid }.minBy { it.date }
+        return if (first.pid == p.pid) {
+            posts.removeAll { it.tid == t.tid }; threads.remove(t)
+            DeleteResult(true, t.tid, t.fid)
+        } else {
+            posts.remove(p)
+            DeleteResult(false, t.tid, t.fid)
+        }
+    }
+
+    override suspend fun moderate(tid: Int, action: String): DeleteResult {
+        lag()
+        if ((requireMe().group) < 3) throw IOException("Bu işlem için moderatör olmalısın")
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        when (action) {
+            "stick" -> t.sticky = true
+            "unstick" -> t.sticky = false
+            "close" -> t.closed = true
+            "open" -> t.closed = false
+            "delete" -> { posts.removeAll { it.tid == tid }; threads.remove(t); return DeleteResult(true, tid, t.fid) }
+            else -> throw IOException("Geçersiz işlem")
+        }
+        return DeleteResult(false, tid, t.fid)
+    }
 
     /** Kayıtlı demo oturumunu geri yükle */
     fun restore(token: String?) {

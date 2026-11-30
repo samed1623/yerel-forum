@@ -30,7 +30,22 @@ data class Category(val fid: Int, val name: String, val forums: List<Forum>)
 
 data class Stats(val members: Int, val threads: Int, val posts: Int, val newestMember: ForumRef?)
 
-data class BoardIndex(val categories: List<Category>, val stats: Stats, val online: List<User>)
+data class BoardIndex(
+    val categories: List<Category>,
+    val stats: Stats,
+    val online: List<User>,
+    val latest: List<LatestThread> = emptyList(),
+)
+
+data class LatestThread(val thread: ForumThread, val forumName: String)
+
+data class SearchResult(
+    val tid: Int, val pid: Int, val subject: String, val fid: Int, val forumName: String,
+    val uid: Int, val username: String, val dateline: Long, val snippet: String,
+)
+
+/** Mesaj silindiğinde: konu da gittiyse foruma dönülür */
+data class DeleteResult(val deletedThread: Boolean, val tid: Int, val fid: Int)
 
 data class User(
     val uid: Int,
@@ -44,6 +59,7 @@ data class User(
     val threadnum: Int = 0,
     val lastactive: Long = 0,
     val online: Boolean = false,
+    val isMod: Boolean = false,
 )
 
 data class ThreadLast(val uid: Int, val username: String, val dateline: Long)
@@ -60,6 +76,8 @@ data class ForumThread(
     val sticky: Boolean,
     val closed: Boolean,
     val lastpost: ThreadLast,
+    val canModerate: Boolean = false,
+    val canReply: Boolean = true,
 )
 
 data class ForumPage(
@@ -81,6 +99,9 @@ data class Post(
     val message: String,
     val dateline: Long,
     val author: User?,
+    val canEdit: Boolean = false,
+    val editdateline: Long = 0,
+    val edituser: String? = null,
 )
 
 data class ThreadPage(
@@ -133,6 +154,7 @@ internal fun JSONObject.toUser() = User(
     threadnum = optInt("threadnum"),
     lastactive = optLong("lastactive"),
     online = optBoolean("online"),
+    isMod = optBoolean("isMod"),
 )
 
 internal fun JSONObject.toIndex(): BoardIndex {
@@ -146,6 +168,7 @@ internal fun JSONObject.toIndex(): BoardIndex {
             newestMember = s.optJSONObject("newestMember")?.let { ForumRef(it.optInt("uid"), it.str("username")) },
         ),
         online = optJSONArray("online").list { it.toUser() },
+        latest = optJSONArray("latest").list { LatestThread(it.toThread(), it.str("forumName")) },
     )
 }
 
@@ -157,6 +180,8 @@ internal fun JSONObject.toThread(): ForumThread {
         replies = optInt("replies"), views = optInt("views"),
         sticky = optBoolean("sticky"), closed = optBoolean("closed"),
         lastpost = ThreadLast(lp?.optInt("uid") ?: 0, lp?.str("username", "Misafir") ?: "", lp?.optLong("dateline") ?: 0),
+        canModerate = optBoolean("canModerate"),
+        canReply = optBoolean("canReply", true),
     )
 }
 
@@ -175,7 +200,17 @@ internal fun JSONObject.toPost() = Post(
     pid = getInt("pid"), tid = optInt("tid"), uid = optInt("uid"), username = str("username", "Misafir"),
     message = str("message"), dateline = optLong("dateline"),
     author = optJSONObject("author")?.toUser(),
+    canEdit = optBoolean("canEdit"),
+    editdateline = optLong("editdateline"),
+    edituser = strOrNull("edituser"),
 )
+
+internal fun JSONObject.toSearch() = optJSONArray("results").list {
+    SearchResult(it.getInt("tid"), it.optInt("pid"), it.str("subject"), it.optInt("fid"), it.str("forumName"),
+        it.optInt("uid"), it.str("username", "Misafir"), it.optLong("dateline"), it.str("snippet"))
+}
+
+internal fun JSONObject.toDelete() = DeleteResult(optBoolean("deletedThread") || optBoolean("deleted"), optInt("tid"), optInt("fid"))
 
 internal fun JSONObject.toThreadPage(): ThreadPage {
     val t = getJSONObject("thread")

@@ -20,6 +20,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -175,6 +176,7 @@ fun BoardHeader(vm: ForumViewModel) {
                     color = b.onHeader.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1,
                 )
             }
+            IconButton(onClick = { vm.go(Screen.Search) }) { Icon(Icons.Default.Search, "Ara", tint = b.onHeader) }
             IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Ayarlar", tint = b.onHeader) }
         }
         // kullanıcı paneli (MyBB "panel")

@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
@@ -39,6 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yerel.forum.ui.ForumViewModel
 import com.yerel.forum.ui.Screen
+import com.yerel.forum.ui.theme.board
 
 @Composable
 private fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
@@ -181,5 +185,73 @@ private fun InfoRow(label: String, value: String, i: Int) {
     Row(Modifier.fillMaxWidth().background(rowColor(i)).padding(horizontal = 14.dp, vertical = 9.dp)) {
         Text(label, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
         Text(value, fontSize = 13.sp)
+    }
+}
+
+// ---------------- Arama (search.php) ----------------
+@Composable
+fun SearchScreen(vm: ForumViewModel) {
+    var q by rememberSaveable { mutableStateOf(vm.searchQuery) }
+    val s = vm.search
+    FormPage(vm) {
+        TableBox("Forumda Ara") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                OutlinedTextField(
+                    q, { q = it.take(100) }, label = { Text("Aranacak kelime") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(onSearch = { vm.doSearch(q) }),
+                    shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+                )
+                Button(onClick = { vm.doSearch(q) }, enabled = q.trim().length >= 3 && !s.loading,
+                    shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) { Text("Ara") }
+                Text("Konu başlıklarında ve mesajlarda arar.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        val list = s.data
+        when {
+            s.loading -> LoadingBox()
+            s.error != null -> Text(s.error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
+            list == null -> Unit
+            list.isEmpty() -> Text("\"${vm.searchQuery}\" için sonuç bulunamadı.", fontSize = 14.sp)
+            else -> TableBox("Sonuçlar", subtitle = "${list.size} konu") {
+                list.forEachIndexed { i, r ->
+                    if (i > 0) RowDivider()
+                    Column(
+                        Modifier.fillMaxWidth().background(rowColor(i))
+                            .clickable { vm.go(Screen.Thread(r.tid)) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                    ) {
+                        Text(r.subject, color = board.link, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(r.snippet, fontSize = 13.sp, maxLines = 3)
+                        Text("${r.forumName} · ${r.username} · ${mybbDate(r.dateline)}", fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Mesaj düzenle (editpost.php) ----------------
+@Composable
+fun EditPostScreen(vm: ForumViewModel) {
+    val p = vm.editing
+    var message by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(p?.message ?: "")) }
+    FormPage(vm) {
+        if (p == null) ErrorBox("Düzenlenecek mesaj bulunamadı.") { vm.back() }
+        else TableBox("Mesajı Düzenle", subtitle = "${p.username} · ${mybbDate(p.dateline)}") {
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                BBEditor(message, { message = it }, "Mesaj…", minLines = 8)
+                vm.editError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(onClick = vm::back, shape = MaterialTheme.shapes.small) { Text("Vazgeç") }
+                    Button(onClick = { vm.saveEdit(message.text) }, enabled = !vm.editBusy && message.text.isNotBlank(),
+                        shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f)) {
+                        if (vm.editBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        else Text("Kaydet")
+                    }
+                }
+            }
+        }
     }
 }

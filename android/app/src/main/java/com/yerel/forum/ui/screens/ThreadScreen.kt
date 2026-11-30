@@ -3,6 +3,8 @@ package com.yerel.forum.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -16,7 +18,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
@@ -25,6 +29,10 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
@@ -73,12 +81,13 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                             TableBox(d.thread.subject,
                                 subtitle = "${d.thread.replies} yanıt · ${d.thread.views} gösterim" + if (d.thread.closed) " · 🔒 Kilitli" else "") {}
                         }
+                        if (d.thread.canModerate) item { ModBar(vm, d.thread) }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         itemsIndexed(d.posts, key = { _, p -> p.pid }) { i, p ->
                             PostBit(vm, p, number = (d.page - 1) * 20 + i + 1)
                         }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
-                        item { QuickReply(vm, closed = d.thread.closed) }
+                        item { QuickReply(vm, canReply = d.thread.canReply, closed = d.thread.closed) }
                     }
                 }
             }
@@ -115,17 +124,33 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         }
         RowDivider()
         // mesaj
-        BBText(p.message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp))
+        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp)) {
+            BBText(p.message)
+            if (p.editdateline > 0) Text(
+                "Son düzenleme: ${mybbDate(p.editdateline)}" + (p.edituser?.let { " · $it" } ?: ""),
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp),
+            )
+        }
         // düğmeler
+        var askDelete by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().background(b.trow1).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+            if (p.canEdit) {
+                TextButton(onClick = { askDelete = true }) { Text("Sil", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
+                TextButton(onClick = { vm.startEdit(p) }) { Text("✎ Düzenle", fontSize = 13.sp) }
+            }
             if (p.uid > 0) TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("Profil", fontSize = 13.sp) }
             TextButton(onClick = { vm.quote(p.username, p.message) }) { Text("❝ Alıntı", fontSize = 13.sp) }
         }
+        if (askDelete) Confirm(
+            title = if (number == 1) "Konuyu sil?" else "Mesajı sil?",
+            text = if (number == 1) "Bu ilk mesaj; silinirse konunun tamamı silinir." else "Bu mesaj kalıcı olarak silinecek.",
+            onYes = { askDelete = false; vm.deletePost(p) }, onNo = { askDelete = false },
+        )
     }
 }
 
 @Composable
-private fun QuickReply(vm: ForumViewModel, closed: Boolean) {
+private fun QuickReply(vm: ForumViewModel, canReply: Boolean, closed: Boolean) {
     TableBox("Hızlı Yanıt") {
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
@@ -133,7 +158,7 @@ private fun QuickReply(vm: ForumViewModel, closed: Boolean) {
                     Text("Yanıt yazmak için giriş yapmalısın.", fontSize = 13.sp)
                     Button(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.small) { Text("Giriş Yap") }
                 }
-                closed -> Text("🔒 Bu konu kilitli, yeni yanıt yazılamaz.", fontSize = 13.sp)
+                !canReply -> Text(if (closed) "🔒 Bu konu kilitli, yeni yanıt yazılamaz." else "Bu konuya yanıt yazma iznin yok.", fontSize = 13.sp)
                 else -> {
                     BBEditor(vm.composer, vm::updateComposer, "Mesajını yaz… (MyCode / BBCode kullanabilirsin)")
                     vm.sendError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
@@ -149,4 +174,39 @@ private fun QuickReply(vm: ForumViewModel, closed: Boolean) {
             }
         }
     }
+}
+
+/** Moderatör araçları (MyBB "Moderasyon Seçenekleri") */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModBar(vm: ForumViewModel, t: com.yerel.forum.data.ForumThread) {
+    var askDelete by remember { mutableStateOf(false) }
+    TableBox(null) {
+        Tcat("🛡 Moderasyon")
+        FlowRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val busy = vm.modBusy
+            OutlinedButton(enabled = !busy, onClick = { vm.moderate(t.tid, if (t.sticky) "unstick" else "stick") }, shape = MaterialTheme.shapes.small) {
+                Text(if (t.sticky) "📌 Sabitlemeyi kaldır" else "📌 Sabitle", fontSize = 13.sp)
+            }
+            OutlinedButton(enabled = !busy, onClick = { vm.moderate(t.tid, if (t.closed) "open" else "close") }, shape = MaterialTheme.shapes.small) {
+                Text(if (t.closed) "🔓 Kilidi aç" else "🔒 Kilitle", fontSize = 13.sp)
+            }
+            OutlinedButton(enabled = !busy, onClick = { askDelete = true }, shape = MaterialTheme.shapes.small) {
+                Text("🗑 Konuyu sil", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+            }
+        }
+    }
+    if (askDelete) Confirm("Konuyu sil?", "\"${t.subject}\" ve tüm yanıtları kalıcı olarak silinecek.",
+        onYes = { askDelete = false; vm.moderate(t.tid, "delete") }, onNo = { askDelete = false })
+}
+
+@Composable
+fun Confirm(title: String, text: String, onYes: () -> Unit, onNo: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onNo,
+        title = { Text(title) },
+        text = { Text(text) },
+        confirmButton = { TextButton(onClick = onYes) { Text("Sil", color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = onNo) { Text("Vazgeç") } },
+    )
 }

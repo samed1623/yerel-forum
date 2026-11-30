@@ -11,8 +11,12 @@ sleep 10
 # Ekrandaki bir yazıya dokun (Compose metinleri uiautomator dökümünde görünür)
 tap_text() {
   local which="${2:-first}"
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+  local out
+  out=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || adb exec-out cat /sdcard/ui.xml > /tmp/ui.xml
+  if [ ! -s /tmp/ui.xml ] || ! grep -q "text=" /tmp/ui.xml; then
+    echo "::warning::uiautomator dökümü boş: $out"
+  fi
   local b
   b=$(python3 - "$1" "$which" <<'EOF'
 import re, sys
@@ -33,6 +37,10 @@ EOF
 }
 type_text() { adb shell input text "$1"; sleep 1; }
 back() { adb shell input keyevent 4; sleep 2; }
+
+# Tanı: ilk ekrandaki metinlerden birkaçı
+adb shell uiautomator dump /sdcard/ui.xml; adb pull /sdcard/ui.xml /tmp/ui.xml
+echo "::notice title=DUMP::$(grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | head -15 | tr '\n' ' ')"
 
 tap_text "Sohbet"
 tap_text "Kendinizi tanıtın"

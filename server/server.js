@@ -88,7 +88,7 @@ function publicUser(u, full = false) {
   if (!u) return null;
   const r = rankOf(u);
   const o = { uid: u.uid, username: u.username, usertitle: r.usertitle, stars: r.stars, postnum: r.postnum,
-    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color };
+    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u) };
   if (full) {
     o.threadnum = db.threads.filter((t) => t.uid === u.uid).length;
     o.lastactive = u.lastactive;
@@ -159,6 +159,9 @@ function currentUser(req) {
   if (u) { u.lastactive = now(); save(); }
   return u || null;
 }
+const isMod = (u) => !!u && (u.usergroup === 3 || u.usergroup === 4);
+const lower = (x) => String(x).toLocaleLowerCase('tr-TR');
+const forumName = (fid) => (db.forums.find((f) => f.fid === fid) || {}).name || '';
 const requireUser = (req) => currentUser(req) || fail(401, 'Bu işlem için giriş yapmalısın');
 const clean = (v, max) => String(v ?? '').trim().slice(0, max);
 
@@ -185,6 +188,8 @@ async function api(req, url) {
       stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
         newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
       online,
+      latest: db.threads.map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
+        .map((t) => ({ ...t, forumName: forumName(t.fid) })),
     };
   }
 
@@ -199,11 +204,12 @@ async function api(req, url) {
 
   if (M === 'GET' && (m = p.match(/^\/api\/thread\/(\d+)$/))) {
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
-    currentUser(req);
+    const u = currentUser(req), mod = isMod(u);
     t.views++; save();
     const pg = pageOf(postsOf(t.tid), page);
-    return { thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid) },
-      posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)) })), page: pg.page, pages: pg.pages };
+    return { thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod) },
+      posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod) })),
+      page: pg.page, pages: pg.pages };
   }
 
   if (M === 'POST' && (m = p.match(/^\/api\/forum\/(\d+)\/newthread$/))) {
@@ -228,6 +234,66 @@ async function api(req, url) {
     const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message };
     db.posts.push(post); save();
     return { ...post, author: publicUser(u) };
+  }
+
+  if (M === 'GET' && p === '/api/search') {
+    const q = lower(clean(url.searchParams.get('q'), 100));
+    if (q.length < 3) fail(400, 'Arama en az 3 karakter olmalı');
+    const results = [];
+    for (const t of [...db.threads].sort((a, b) => b.dateline - a.dateline)) {
+      const ps = postsOf(t.tid);
+      const hitPost = ps.find((x) => lower(x.message).includes(q));
+      if (!lower(t.subject).includes(q) && !hitPost) continue;
+      const x = hitPost || ps[0];
+      const i = lower(x.message).indexOf(q);
+      const snippet = (i > 40 ? '…' : '') + x.message.slice(Math.max(0, i - 40), Math.max(0, i - 40) + 160).replace(/\[[^\]]*\]/g, '');
+      results.push({ tid: t.tid, pid: x.pid, subject: t.subject, fid: t.fid, forumName: forumName(t.fid),
+        uid: x.uid, username: x.username, dateline: x.dateline, snippet });
+      if (results.length >= 50) break;
+    }
+    return { query: q, results };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/post\/(\d+)\/(edit|delete)$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const post = db.posts.find((x) => x.pid === Number(m[1])) || fail(404, 'Mesaj bulunamadı');
+    if (post.uid !== u.uid && !isMod(u)) fail(403, 'Bu mesajı değiştirme iznin yok');
+    const t = db.threads.find((x) => x.tid === post.tid);
+    if (m[2] === 'edit') {
+      const message = clean(b.message, 20000);
+      if (message.length < 2) fail(400, 'Mesaj çok kısa');
+      post.message = message; post.editdateline = now(); post.edituser = u.username; save();
+      return { ...post, author: publicUser(userById(post.uid)), canEdit: true };
+    }
+    const first = postsOf(t.tid)[0];
+    if (first.pid === post.pid) {
+      db.posts = db.posts.filter((x) => x.tid !== t.tid);
+      db.threads = db.threads.filter((x) => x.tid !== t.tid);
+      save();
+      return { deletedThread: true, tid: t.tid, fid: t.fid };
+    }
+    db.posts = db.posts.filter((x) => x.pid !== post.pid); save();
+    return { deletedThread: false, tid: t.tid, fid: t.fid };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/moderate$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    if (!isMod(u)) fail(403, 'Bu işlem için moderatör olmalısın');
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    switch (b.action) {
+      case 'stick': t.sticky = 1; break;
+      case 'unstick': t.sticky = 0; break;
+      case 'close': t.closed = 1; break;
+      case 'open': t.closed = 0; break;
+      case 'delete':
+        db.posts = db.posts.filter((x) => x.tid !== t.tid);
+        db.threads = db.threads.filter((x) => x.tid !== t.tid);
+        save();
+        return { deleted: true, fid: t.fid };
+      default: fail(400, 'Geçersiz işlem');
+    }
+    save();
+    return { deleted: false, ...threadOut(t) };
   }
 
   if (M === 'POST' && p === '/api/register') {

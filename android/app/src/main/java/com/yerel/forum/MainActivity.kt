@@ -11,7 +11,13 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.getValue
@@ -28,6 +34,8 @@ import com.yerel.forum.ui.screens.ForumScreen
 import com.yerel.forum.ui.screens.IndexScreen
 import com.yerel.forum.ui.screens.LoginScreen
 import com.yerel.forum.ui.screens.ProfileScreen
+import com.yerel.forum.ui.screens.SearchScreen
+import com.yerel.forum.ui.screens.EditPostScreen
 import com.yerel.forum.ui.screens.NewThreadScreen
 import com.yerel.forum.ui.screens.SettingsScreen
 import com.yerel.forum.ui.screens.ThreadScreen
@@ -63,6 +71,13 @@ class MainActivity : ComponentActivity() {
 
                     BackHandler(enabled = vm.canGoBack) { vm.back() }
 
+                    // Kısa bilgi mesajları (silindi, kilitlendi…)
+                    val snack = remember { SnackbarHostState() }
+                    LaunchedEffect(vm.notice) {
+                        vm.notice?.let { snack.showSnackbar(it); vm.clearNotice() }
+                    }
+
+                    Box(Modifier.fillMaxSize()) {
                     AnimatedContent(
                         targetState = vm.screen,
                         transitionSpec = { (slideInHorizontally { it / 6 } + fadeIn()) togetherWith fadeOut() },
@@ -75,8 +90,12 @@ class MainActivity : ComponentActivity() {
                             is Screen.NewThread -> NewThreadScreen(vm, screen.fid)
                             is Screen.Login -> LoginScreen(vm, screen.register)
                             is Screen.Profile -> ProfileScreen(vm, screen.uid)
+                            Screen.Search -> SearchScreen(vm)
+                            is Screen.EditPost -> EditPostScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
                         }
+                    }
+                    SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
                     }
                 }
             }

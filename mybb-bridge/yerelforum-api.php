@@ -88,6 +88,7 @@ function yf_user($u, $full = false) {
         'uid' => (int)$u['uid'], 'username' => $u['username'], 'usertitle' => $title ?: 'Üye',
         'stars' => max(0, min(10, $stars)), 'postnum' => (int)$u['postnum'], 'regdate' => yf_ms($u['regdate']),
         'groupName' => $g['title'] ?? 'Üye', 'groupColor' => yf_group_color($gid),
+        'isMod' => !empty($g['cancp']) || !empty($g['issupermod']) || !empty($g['canmodcp']),
     ];
     if ($full) {
         $o['threadnum'] = (int)($u['threadnum'] ?? 0);
@@ -175,7 +176,17 @@ if ($method === 'GET' && $route === '/api/index') {
     $q = $db->query("SELECT DISTINCT u.* FROM " . TABLE_PREFIX . "sessions s JOIN " . TABLE_PREFIX . "users u ON u.uid=s.uid
                      WHERE s.uid>0 AND s.time>" . (TIME_NOW - 900) . " AND u.invisible=0 ORDER BY u.username LIMIT 50");
     while ($o = $db->fetch_array($q)) $online[] = yf_user($o);
-    yf_out(['categories' => $cats,
+    // Son konular (görülebilen forumlardan)
+    $visible = [];
+    foreach ($all as $f) if ($f['type'] === 'f' && yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')
+        && empty($perms[$f['fid']]['canonlyviewownthreads'])) $visible[] = (int)$f['fid'];
+    $latest = [];
+    if ($visible) {
+        $q = $db->simple_select('threads', '*', 'visible=1 AND fid IN (' . implode(',', $visible) . ") AND closed NOT LIKE 'moved|%'",
+                                ['order_by' => 'lastpost', 'order_dir' => 'DESC', 'limit' => 5]);
+        while ($t = $db->fetch_array($q)) $latest[] = yf_thread_out($t) + ['forumName' => $all[$t['fid']]['name'] ?? ''];
+    }
+    yf_out(['latest' => $latest, 'categories' => $cats,
             'stats' => ['members' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'],
                         'newestMember' => $stats['lastuid'] ? ['uid' => (int)$stats['lastuid'], 'username' => $stats['lastusername']] : null],
             'online' => $online]);
@@ -220,12 +231,17 @@ if ($method === 'GET' && preg_match('#^/api/thread/(\d+)$#', $route, $m)) {
                             ['order_by' => 'dateline', 'order_dir' => 'ASC', 'limit' => YF_PER_PAGE, 'limit_start' => ($page - 1) * YF_PER_PAGE]);
     while ($p = $db->fetch_array($q)) $rows[] = $p;
     $users = yf_users_by_id(array_column($rows, 'uid'));
-    $posts = array_map(function ($p) use ($users) {
+    $fid = (int)$t['fid'];
+    $mod = $u && is_moderator($fid, '', $u['uid']);
+    $canEditOwn = yf_can($perms, $fid, 'caneditposts');
+    $posts = array_map(function ($p) use ($users, $u, $mod, $canEditOwn) {
         return ['pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'uid' => (int)$p['uid'], 'username' => $p['username'],
-                'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user($users[(int)$p['uid']] ?? null)];
+                'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user($users[(int)$p['uid']] ?? null),
+                'canEdit' => $u && ($mod || ($canEditOwn && (int)$p['uid'] === (int)$u['uid']))];
     }, $rows);
     $all = yf_forums();
-    yf_out(['thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid'])],
+    $canReply = $u && yf_can($perms, $fid, 'canpostreplys') && ($t['closed'] !== '1' || $mod);
+    yf_out(['thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid']), 'canModerate' => (bool)$mod, 'canReply' => (bool)$canReply],
             'posts' => $posts, 'page' => $page, 'pages' => $pages]);
 }
 
@@ -236,6 +252,96 @@ if ($method === 'POST' && $route === '/api/login') {
     $u = get_user($u['uid']);
     if (empty($u['loginkey'])) { $u['loginkey'] = generate_loginkey(); $db->update_query('users', ['loginkey' => $u['loginkey']], 'uid=' . (int)$u['uid']); }
     yf_out(['token' => $u['uid'] . '_' . $u['loginkey'], 'user' => yf_user($u, true)]);
+}
+
+if ($method === 'GET' && $route === '/api/search') {
+    $u = yf_auth_user();
+    $perms = yf_perms($u);
+    $q = trim((string)($_GET['q'] ?? ''));
+    if (my_strlen($q) < 3) yf_fail(400, 'Arama en az 3 karakter olmalı');
+    $fids = [];
+    foreach (yf_forums() as $f) if ($f['type'] === 'f' && yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')
+        && empty($perms[$f['fid']]['canonlyviewownthreads']) && (int)$f['active'] === 1) $fids[(int)$f['fid']] = $f['name'];
+    if (!$fids) yf_out(['query' => $q, 'results' => []]);
+    $like = $db->escape_string_like($q);
+    $in = implode(',', array_keys($fids));
+    $sql = "SELECT p.pid, p.tid, p.uid, p.username, p.message, p.dateline, t.subject, t.fid FROM " . TABLE_PREFIX . "posts p
+            JOIN " . TABLE_PREFIX . "threads t ON t.tid=p.tid
+            WHERE p.visible=1 AND t.visible=1 AND t.fid IN ($in) AND (p.message LIKE '%$like%' OR (t.subject LIKE '%$like%' AND p.pid=t.firstpost))
+            ORDER BY p.dateline DESC LIMIT 100";
+    $res = $db->query($sql);
+    $seen = []; $out = [];
+    while ($r = $db->fetch_array($res)) {
+        if (isset($seen[$r['tid']])) continue;
+        $seen[$r['tid']] = 1;
+        $plain = preg_replace('/\[[^\]]*\]/', '', $r['message']);
+        $i = function_exists('mb_stripos') ? mb_stripos($plain, $q, 0, 'UTF-8') : stripos($plain, $q);
+        $start = $i === false ? 0 : max(0, $i - 40);
+        $out[] = ['tid' => (int)$r['tid'], 'pid' => (int)$r['pid'], 'subject' => $r['subject'], 'fid' => (int)$r['fid'],
+                  'forumName' => $fids[(int)$r['fid']], 'uid' => (int)$r['uid'], 'username' => $r['username'],
+                  'dateline' => yf_ms($r['dateline']), 'snippet' => ($start > 0 ? '…' : '') . my_substr($plain, $start, 160)];
+        if (count($out) >= 50) break;
+    }
+    yf_out(['query' => $q, 'results' => $out]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/post/(\d+)/(edit|delete)$#', $route, $m)) {
+    $u = yf_require_user();
+    $p = get_post((int)$m[1]);
+    if (!$p || (int)$p['visible'] !== 1) yf_fail(404, 'Mesaj bulunamadı');
+    $t = get_thread($p['tid']);
+    $fid = (int)$t['fid'];
+    $perms = yf_perms($u);
+    $mod = is_moderator($fid, $m[2] === 'edit' ? 'caneditposts' : 'candeleteposts', $u['uid']);
+    $own = (int)$p['uid'] === (int)$u['uid'] && yf_can($perms, $fid, $m[2] === 'edit' ? 'caneditposts' : 'candeleteposts');
+    if (!$mod && !$own) yf_fail(403, 'Bu mesajı değiştirme iznin yok');
+    if (!$mod && $t['closed'] === '1') yf_fail(403, 'Bu konu kilitli');
+    yf_as_user($u);
+    if ($m[2] === 'edit') {
+        require_once MYBB_ROOT . 'inc/datahandlers/post.php';
+        $ph = new PostDataHandler('update');
+        $ph->action = 'post';
+        $ph->set_data(['pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'fid' => $fid, 'subject' => $p['subject'],
+                       'message' => (string)(yf_body()['message'] ?? ''), 'edit_uid' => (int)$u['uid']]);
+        if (!$ph->validate_post()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
+        $ph->update_post();
+        $p = get_post($p['pid']);
+        yf_out(['pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'uid' => (int)$p['uid'], 'username' => $p['username'],
+                'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user(get_user($p['uid'])), 'canEdit' => true]);
+    }
+    require_once MYBB_ROOT . 'inc/class_moderation.php';
+    $moderation = new Moderation;
+    if ((int)$t['firstpost'] === (int)$p['pid']) {
+        if (!$mod && !yf_can($perms, $fid, 'candeletethreads')) yf_fail(403, 'Konuyu silme iznin yok');
+        $moderation->delete_thread((int)$t['tid']);
+        yf_out(['deletedThread' => true, 'tid' => (int)$t['tid'], 'fid' => $fid]);
+    }
+    $moderation->delete_post((int)$p['pid']);
+    yf_out(['deletedThread' => false, 'tid' => (int)$t['tid'], 'fid' => $fid]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/moderate$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    $tid = (int)$t['tid']; $fid = (int)$t['fid'];
+    $action = (string)(yf_body()['action'] ?? '');
+    $need = ['stick' => 'canstickunstickthreads', 'unstick' => 'canstickunstickthreads',
+             'close' => 'canopenclosethreads', 'open' => 'canopenclosethreads', 'delete' => 'candeletethreads'][$action] ?? null;
+    if (!$need) yf_fail(400, 'Geçersiz işlem');
+    if (!is_moderator($fid, $need, $u['uid'])) yf_fail(403, 'Bu işlem için moderatör olmalısın');
+    yf_as_user($u);
+    require_once MYBB_ROOT . 'inc/class_moderation.php';
+    $moderation = new Moderation;
+    switch ($action) {
+        case 'stick': $moderation->stick_threads($tid); break;
+        case 'unstick': $moderation->unstick_threads($tid); break;
+        case 'close': $moderation->close_threads($tid); break;
+        case 'open': $moderation->open_threads($tid); break;
+        case 'delete': $moderation->delete_thread($tid); yf_out(['deleted' => true, 'fid' => $fid]);
+    }
+    log_moderator_action(['fid' => $fid, 'tid' => $tid], 'Yerel Forum uygulaması: ' . $action);
+    yf_out(['deleted' => false] + yf_thread_out(get_thread($tid, true)));
 }
 
 if ($method === 'POST' && $route === '/api/register') {

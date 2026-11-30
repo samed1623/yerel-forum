@@ -64,6 +64,7 @@ fun IndexScreen(vm: ForumViewModel) {
                                 }
                             }
                         }
+                        if (d.latest.isNotEmpty()) item { LatestBox(vm) }
                         item { StatsBox(vm) }
                     }
                 }
@@ -107,6 +108,31 @@ fun ForumRow(vm: ForumViewModel, f: Forum, i: Int) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${mybbDate(lp.dateline)} · ", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     UserName(lp.username, null, size = 11) { if (lp.uid > 0) vm.go(Screen.Profile(lp.uid)) }
+                }
+            }
+        }
+    }
+}
+
+/** MyBB portalındaki "Son Konular" kutusu */
+@Composable
+private fun LatestBox(vm: ForumViewModel) {
+    val d = vm.index.data ?: return
+    TableBox("Son Konular") {
+        d.latest.forEachIndexed { i, lt ->
+            if (i > 0) RowDivider()
+            val t = lt.thread
+            Column(
+                Modifier.fillMaxWidth().background(rowColor(i))
+                    .clickable { vm.go(Screen.Thread(t.tid, lastPage = true)) }
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+            ) {
+                Text((if (t.sticky) "📌 " else "") + t.subject, color = board.link, fontWeight = FontWeight.SemiBold,
+                    fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text("${lt.forumName} · ${t.replies} yanıt · ${mybbDate(t.lastpost.dateline)} · ", fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    UserName(t.lastpost.username, null, size = 11)
                 }
             }
         }

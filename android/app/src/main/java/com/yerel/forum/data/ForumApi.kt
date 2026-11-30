@@ -22,6 +22,11 @@ interface ForumBackend {
     suspend fun login(username: String, password: String): Session
     suspend fun register(username: String, password: String, email: String): Session
     suspend fun user(uid: Int): User
+    suspend fun search(query: String): List<SearchResult>
+    suspend fun editPost(pid: Int, message: String): Post
+    suspend fun deletePost(pid: Int): DeleteResult
+    /** action: stick | unstick | close | open | delete */
+    suspend fun moderate(tid: Int, action: String): DeleteResult
 }
 
 /**
@@ -48,6 +53,17 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun register(username: String, password: String, email: String) =
         obj("/api/register", JSONObject().put("username", username).put("password", password).put("email", email)).toSession()
+
+    override suspend fun search(query: String) =
+        obj("/api/search?q=" + URLEncoder.encode(query, "UTF-8")).toSearch()
+
+    override suspend fun editPost(pid: Int, message: String) =
+        obj("/api/post/$pid/edit", JSONObject().put("message", message)).toPost()
+
+    override suspend fun deletePost(pid: Int) = obj("/api/post/$pid/delete", JSONObject()).toDelete()
+
+    override suspend fun moderate(tid: Int, action: String) =
+        obj("/api/thread/$tid/moderate", JSONObject().put("action", action)).toDelete().copy(tid = tid)
 
     private fun urlFor(path: String): String {
         val base = baseUrl.trimEnd('/')
