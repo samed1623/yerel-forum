@@ -8,19 +8,29 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Uygulamanın veri kaynağı: gerçek sunucu (ForumApi) ya da sahte demo (DemoBackend). */
+interface ForumBackend {
+    suspend fun info(): ServerInfo
+    suspend fun categories(): List<Category>
+    suspend fun threads(categoryId: Int?): List<ThreadSummary>
+    suspend fun thread(id: Int): ThreadDetail
+    suspend fun createThread(title: String, body: String, author: String, categoryId: Int): ThreadSummary
+    suspend fun reply(threadId: Int, body: String, author: String): Post
+}
+
 /** Sunucuyla konuşan sınıf. baseUrl ayarlardan gelir, ör. http://192.168.1.20:3000 */
-class ForumApi(private val baseUrl: String) {
+class ForumApi(private val baseUrl: String) : ForumBackend {
 
-    suspend fun info() = JSONObject(request("/api/info")).toInfo()
+    override suspend fun info() = JSONObject(request("/api/info")).toInfo()
 
-    suspend fun categories() = JSONArray(request("/api/categories")).mapObjects { it.toCategory() }
+    override suspend fun categories() = JSONArray(request("/api/categories")).mapObjects { it.toCategory() }
 
-    suspend fun threads(categoryId: Int?): List<ThreadSummary> {
+    override suspend fun threads(categoryId: Int?): List<ThreadSummary> {
         val q = if (categoryId != null) "?category=$categoryId" else ""
         return JSONArray(request("/api/threads$q")).mapObjects { it.toThread() }
     }
 
-    suspend fun thread(id: Int): ThreadDetail {
+    override suspend fun thread(id: Int): ThreadDetail {
         val o = JSONObject(request("/api/threads/$id"))
         return ThreadDetail(
             thread = o.getJSONObject("thread").toThread(),
@@ -28,14 +38,14 @@ class ForumApi(private val baseUrl: String) {
         )
     }
 
-    suspend fun createThread(title: String, body: String, author: String, categoryId: Int): ThreadSummary {
+    override suspend fun createThread(title: String, body: String, author: String, categoryId: Int): ThreadSummary {
         val payload = JSONObject()
             .put("title", title).put("body", body)
             .put("author", author).put("categoryId", categoryId)
         return JSONObject(request("/api/threads", "POST", payload)).toThread()
     }
 
-    suspend fun reply(threadId: Int, body: String, author: String): Post {
+    override suspend fun reply(threadId: Int, body: String, author: String): Post {
         val payload = JSONObject().put("body", body).put("author", author)
         return JSONObject(request("/api/threads/$threadId/posts", "POST", payload)).toPost()
     }

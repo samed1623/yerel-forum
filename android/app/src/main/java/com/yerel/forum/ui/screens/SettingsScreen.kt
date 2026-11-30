@@ -74,6 +74,10 @@ fun SettingsScreen(vm: ForumViewModel) {
             verticalArrangement = Arrangement.spacedBy(16.dp),
         ) {
             Text(if (saved.isConfigured) "Sunucu" else "Hadi bağlanalım", style = MaterialTheme.typography.headlineLarge)
+            Text(
+                if (saved.isConfigured) "Bağlı: ${saved.baseUrl}" else "Şu an demo modundasın (sahte veriler). Adres girince gerçek foruma geçersin.",
+                style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
 
             // ---- Domain / adres ----
             Section("SUNUCU ADRESİ") {
@@ -121,6 +125,12 @@ fun SettingsScreen(vm: ForumViewModel) {
             ) {
                 Text(if (vm.test == TestResult.Running) "deneniyor…" else "Kaydet ve bağlan",
                     fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleMedium)
+            }
+
+            if (saved.isConfigured) {
+                OutlinedButton(onClick = vm::useDemo, shape = LeafShape, modifier = Modifier.fillMaxWidth()) {
+                    Text("Sunucuyu kaldır, demo moduna dön")
+                }
             }
 
             when (val t = vm.test) {

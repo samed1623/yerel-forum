@@ -9,7 +9,9 @@ import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.yerel.forum.data.AppSettings
 import com.yerel.forum.data.Category
+import com.yerel.forum.data.DemoBackend
 import com.yerel.forum.data.ForumApi
+import com.yerel.forum.data.ForumBackend
 import com.yerel.forum.data.ServerInfo
 import com.yerel.forum.data.SettingsStore
 import com.yerel.forum.data.ThreadDetail
@@ -81,18 +83,21 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var detail by mutableStateOf(DetailState()); private set
     var test by mutableStateOf<TestResult?>(null); private set
 
-    private fun api(): ForumApi? = settings.value?.takeIf { it.isConfigured }?.let { ForumApi(it.baseUrl) }
+    /** Adres yoksa demo (sahte) veriler, varsa gerçek sunucu. */
+    private val demo = DemoBackend()
+    val isDemo get() = settings.value?.isConfigured != true
+    private fun api(): ForumBackend? {
+        val s = settings.value ?: return null
+        return if (s.isConfigured) ForumApi(s.baseUrl) else demo
+    }
 
     init {
-        // Adres değişince ana sayfayı yeniden yükle; adres yoksa ayarlara yönlendir.
+        // Adres değişince ana sayfayı baştan yükle (boş adres = demo modu).
         viewModelScope.launch {
-            settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect { url ->
-                if (url.isBlank()) {
-                    if (screen != Screen.Settings) { backStack.clear(); screen = Screen.Settings }
-                } else {
-                    home = HomeState()
-                    refreshHome()
-                }
+            settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
+                home = HomeState()
+                detail = DetailState()
+                refreshHome()
             }
         }
     }
@@ -178,6 +183,14 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearTest() { test = null }
+
+    /** Sunucu adresini sil → demo moduna dön */
+    fun useDemo() {
+        val s = settings.value ?: return
+        test = null
+        viewModelScope.launch { store.save(s.copy(address = "")) }
+        resetTo(Screen.Home)
+    }
 
     fun saveQuiet(s: AppSettings) { viewModelScope.launch { store.save(s) } }
 }

@@ -54,7 +54,7 @@ import com.yerel.forum.ui.theme.Pill
 @Composable
 fun HomeScreen(vm: ForumViewModel) {
     val s = vm.home
-    val address = vm.settings.value?.address.orEmpty()
+    val address = if (vm.isDemo) "demo modu · sahte veri" else vm.settings.value?.address.orEmpty()
 
     Scaffold(
         floatingActionButton = {
@@ -79,6 +79,8 @@ fun HomeScreen(vm: ForumViewModel) {
                 modifier = Modifier.fillMaxSize(),
             ) {
                 item { Header(name = s.info?.name ?: "forum", address = address, online = s.info != null && s.error == null, onSettings = { vm.go(Screen.Settings) }) }
+
+                if (vm.isDemo) item { DemoBanner { vm.go(Screen.Settings) } }
 
                 if (s.categories.isNotEmpty()) item {
                     CategoryStrip(s.categories, s.selectedCategory, vm::selectCategory)
@@ -131,6 +133,27 @@ private fun Header(name: String, address: String, online: Boolean, onSettings: (
             Text(name.lowercase(), style = MaterialTheme.typography.displayLarge,
                 modifier = Modifier.weight(1f, fill = false), maxLines = 2, overflow = TextOverflow.Ellipsis)
             Text(".", style = MaterialTheme.typography.displayLarge, color = MaterialTheme.colorScheme.primary)
+        }
+    }
+}
+
+@Composable
+private fun DemoBanner(onConnect: () -> Unit) {
+    Surface(
+        onClick = onConnect,
+        shape = LeafShapeFlip,
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text("🧪", style = MaterialTheme.typography.headlineMedium)
+            Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f)) {
+                Text("Demo modundasın", style = MaterialTheme.typography.titleMedium,
+                    color = MaterialTheme.colorScheme.onSecondaryContainer)
+                Text("Veriler sahte ve sadece bu cihazda. Sunucu bağlamak için dokun →",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSecondaryContainer)
+            }
         }
     }
 }
