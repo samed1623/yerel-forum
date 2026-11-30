@@ -11,3 +11,8 @@ android/.kotlin/
 server/data.json
 server/data.json.tmp
 node_modules/
+
+# İmza anahtarı asla depoya girmez
+android/keystore/
+*.jks
+*.keystore

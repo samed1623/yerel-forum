@@ -16,11 +16,27 @@ android {
         versionName = "1.0"
     }
 
+    // Sabit imza. Anahtar depoda DEĞİL: GitHub Actions onu Secrets'tan oluşturur.
+    // Yerelde derlemek için android/keystore/release.jks dosyasını koyup
+    // KEYSTORE_PASSWORD ortam değişkenini ayarla. Yoksa debug imzasıyla derlenir.
+    val ksFile = rootProject.file("keystore/release.jks")
+    val ksPass = System.getenv("KEYSTORE_PASSWORD")
+    val hasKey = ksFile.exists() && !ksPass.isNullOrBlank()
+
+    signingConfigs {
+        if (hasKey) create("release") {
+            storeFile = ksFile
+            storePassword = ksPass
+            keyAlias = System.getenv("KEY_ALIAS") ?: "yerelforum"
+            keyPassword = System.getenv("KEY_PASSWORD") ?: ksPass
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            signingConfig = signingConfigs.getByName("debug") // örnek için; yayında kendi anahtarını kullan
+            signingConfig = signingConfigs.getByName(if (hasKey) "release" else "debug")
         }
     }
     compileOptions {

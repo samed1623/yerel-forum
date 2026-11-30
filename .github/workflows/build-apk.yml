@@ -24,7 +24,19 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v5
 
+      - name: İmza anahtarını Secrets'tan oluştur
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::KEYSTORE_BASE64 secret yok, APK geçici debug imzasıyla derlenecek."
+          else
+            mkdir -p keystore && echo "$KEYSTORE_BASE64" | base64 -d > keystore/release.jks
+          fi
+
       - name: APK derle
+        env:
+          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon
 
       - name: APK'yı yeniden adlandır
