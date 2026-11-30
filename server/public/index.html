@@ -3,70 +3,90 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Yerel Forum</title>
+<title>Forum</title>
 <style>
-  :root { --bg:#0F0E17; --card:#1B1A26; --line:#2C2A3A; --text:#F2F0FF; --muted:#9B97B5; --acid:#C6F432; }
-  * { box-sizing: border-box; }
-  body { margin:0; background:var(--bg); color:var(--text); font-family: system-ui, sans-serif; }
-  main { max-width: 720px; margin: 0 auto; padding: 32px 16px 80px; }
-  h1 { font-size: 56px; letter-spacing: -3px; margin: 0 0 4px; }
-  h1 span { color: var(--acid); }
-  .muted { color: var(--muted); }
-  .card { background: var(--card); border: 1px solid var(--line); padding: 16px 18px; margin: 12px 0;
-          border-radius: 28px 8px 28px 8px; cursor: pointer; }
-  .card:hover { border-color: var(--acid); }
-  .post { cursor: default; }
-  .tag { font-size: 12px; padding: 3px 10px; border-radius: 99px; color: #0F0E17; font-weight: 700; }
-  input, textarea, select { width:100%; background:var(--card); color:var(--text); border:1px solid var(--line);
-          border-radius: 14px; padding: 12px; font: inherit; margin: 6px 0; }
-  button { background: var(--acid); color: #0F0E17; border: 0; border-radius: 99px; padding: 12px 22px;
-           font-weight: 800; font-size: 15px; cursor: pointer; }
-  a { color: var(--acid); }
+  body { margin:0; background:#e9e9e9; color:#333; font: 14px Tahoma, Verdana, Arial, sans-serif; }
+  a { color:#0072BC; text-decoration:none; } a:hover { text-decoration:underline; }
+  #header { background:linear-gradient(#0F5C8E,#0B4A72); color:#fff; padding:18px 16px; }
+  #header h1 { margin:0; font-size:24px; } #header small { opacity:.8 }
+  main { max-width: 960px; margin: 0 auto; padding: 12px; }
+  .nav { margin: 8px 0 12px; font-size: 13px; }
+  table.tborder { width:100%; border-collapse:collapse; border:1px solid #ccc; background:#fff; margin-bottom:14px; border-radius:6px; overflow:hidden; }
+  .thead { background:linear-gradient(#0066A2,#0F5C8E); color:#fff; font-weight:bold; padding:9px 12px; text-align:left; }
+  .tcat { background:#ddd; font-weight:bold; font-size:12px; padding:5px 12px; }
+  td { padding:10px 12px; border-top:1px solid #ddd; vertical-align:top; }
+  tr:nth-child(odd) td { background:#f5f5f5 } tr:nth-child(even) td { background:#efefef }
+  .desc, .small { font-size:12px; color:#666; }
+  .post .author { background:#efefef; font-size:12px; }
+  blockquote { background:#fff; border:1px solid #ccc; margin:6px 0; padding:8px; border-radius:4px; }
+  blockquote cite { display:block; font-weight:bold; font-size:12px; font-style:normal; }
+  pre { background:#f7f7f7; border:1px solid #ccc; padding:8px; overflow:auto; }
+  .note { background:#fff6bf; border:1px solid #e6d27a; padding:10px; border-radius:6px; font-size:13px; }
 </style>
 </head>
 <body>
+<div id="header"><h1 id="bbname">Forum</h1><small>Yerel Forum · MyBB yapısı</small></div>
 <main id="app"></main>
 <script>
 const app = document.getElementById('app');
-const nick = () => localStorage.getItem('nick') || '';
-const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const ago = t => { const m = Math.floor((Date.now()-t)/60000); return m<1?'şimdi':m<60?m+' dk':m<1440?Math.floor(m/60)+' sa':Math.floor(m/1440)+' gün'; };
-const api = (p, body) => fetch('/api'+p, body ? {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)} : {})
-  .then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; });
+const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const date = t => t ? new Date(t).toLocaleString('tr-TR', {dateStyle:'short', timeStyle:'short'}) : '-';
+const api = p => fetch('/api' + p).then(async r => { const j = await r.json(); if (!r.ok) throw new Error(j.error); return j; });
+const name = (u, c) => `<a href="#" style="${c ? `color:${c};font-weight:bold` : ''}">${esc(u)}</a>`;
 
-let cats = [];
-async function home() {
-  const [info, c, threads] = await Promise.all([api('/info'), api('/categories'), api('/threads')]);
-  cats = c;
-  const cat = id => cats.find(x => x.id === id) || {};
-  app.innerHTML = `<h1>${esc(info.name)}<span>.</span></h1><p class="muted">${info.threadCount} konu · Android uygulamasıyla da bağlanabilirsin</p>
-    <div class="card post"><b>Yeni konu</b>
-      <input id="n" placeholder="Takma ad" value="${esc(nick())}">
-      <select id="c">${cats.map(x=>`<option value="${x.id}">${x.emoji} ${esc(x.name)}</option>`).join('')}</select>
-      <input id="t" placeholder="Başlık"><textarea id="b" rows="3" placeholder="Ne düşünüyorsun?"></textarea>
-      <button id="go">Paylaş</button></div>
-    ${threads.map(t => `<div class="card" onclick="thread(${t.id})">
-      <span class="tag" style="background:${cat(t.categoryId).color}">${cat(t.categoryId).emoji} ${esc(cat(t.categoryId).name)}</span>
-      <h3 style="margin:10px 0 4px">${esc(t.title)}</h3>
-      <div class="muted">${esc(t.author)} · ${t.replyCount} yanıt · ${ago(t.lastActivity)}</div></div>`).join('')}`;
-  document.getElementById('go').onclick = async () => {
-    localStorage.setItem('nick', n.value);
-    try { const r = await api('/threads', {author:n.value, categoryId:+c.value, title:t.value, body:b.value}); thread(r.id); }
-    catch (e) { alert(e.message); }
-  };
+// Basit MyCode (BBCode) → HTML
+function bb(s) {
+  s = esc(s);
+  for (let i = 0; i < 5; i++) s = s.replace(/\[quote(?:=(?:&quot;)?([^\]&]*?)(?:&quot;)?)?(?: [^\]]*)?\]([\s\S]*?)\[\/quote\]/i,
+    (_, a, b) => `<blockquote>${a ? `<cite>${a} yazdı:</cite>` : ''}${b}</blockquote>`);
+  return s.replace(/\[code\]([\s\S]*?)\[\/code\]/gi, '<pre>$1</pre>')
+    .replace(/\[(b|i|u|s)\]([\s\S]*?)\[\/\1\]/gi, '<$1>$2</$1>')
+    .replace(/\[url=([^\]]+)\]([\s\S]*?)\[\/url\]/gi, '<a href="$1" rel="nofollow">$2</a>')
+    .replace(/\[url\]([\s\S]*?)\[\/url\]/gi, '<a href="$1" rel="nofollow">$1</a>')
+    .replace(/\[color=([#\w]+)\]([\s\S]*?)\[\/color\]/gi, '<span style="color:$1">$2</span>')
+    .replace(/\[img\]([\s\S]*?)\[\/img\]/gi, '<a href="$1">🖼 resim</a>')
+    .replace(/\[\*\]/g, '<br>• ').replace(/\[\/?list\]/gi, '')
+    .replace(/\n/g, '<br>');
 }
-async function thread(id) {
-  const d = await api('/threads/'+id);
-  app.innerHTML = `<p><a href="#" onclick="home();return false">← Konular</a></p><h1 style="font-size:36px;letter-spacing:-1px">${esc(d.thread.title)}</h1>
-    ${d.posts.map(p => `<div class="card post"><b>${esc(p.author)}</b> <span class="muted">· ${ago(p.createdAt)}</span>
-      <p style="white-space:pre-wrap;margin:8px 0 0">${esc(p.body)}</p></div>`).join('')}
-    <div class="card post"><input id="n" placeholder="Takma ad" value="${esc(nick())}"><textarea id="b" rows="3" placeholder="Yanıt yaz"></textarea><button id="go">Gönder</button></div>`;
-  document.getElementById('go').onclick = async () => {
-    localStorage.setItem('nick', n.value);
-    try { await api('/threads/'+id+'/posts', {author:n.value, body:b.value}); thread(id); } catch (e) { alert(e.message); }
-  };
+
+async function index() {
+  const [info, d] = await Promise.all([api('/info'), api('/index')]);
+  document.getElementById('bbname').textContent = info.name;
+  app.innerHTML = `<p class="note">Bu, forumun basit web görünümüdür. Yazmak için Android uygulamasını kullan.</p>` +
+    d.categories.map(c => `<table class="tborder"><tr><th class="thead" colspan="2">${esc(c.name)}</th></tr>
+      <tr><td class="tcat">Forum</td><td class="tcat">Son Mesaj</td></tr>
+      ${c.forums.map(f => `<tr><td><a href="#" onclick="forum(${f.fid});return false"><b>${esc(f.name)}</b></a>
+        <div class="desc">${esc(f.description)}</div>
+        ${f.subforums.length ? `<div class="small">Alt Forumlar: ${f.subforums.map(s => `<a href="#" onclick="forum(${s.fid});return false">${esc(s.name)}</a>`).join(', ')}</div>` : ''}
+        <div class="small">Konular: ${f.threads} · Mesajlar: ${f.posts}</div></td>
+        <td class="small">${f.lastpost ? `<a href="#" onclick="thread(${f.lastpost.tid});return false">${esc(f.lastpost.subject)}</a><br>${date(f.lastpost.dateline)}<br>${esc(f.lastpost.username)}` : 'Hiç mesaj yok'}</td></tr>`).join('')}
+      </table>`).join('') +
+    `<table class="tborder"><tr><th class="thead">Forum Bilgileri</th></tr>
+      <tr><td class="tcat">Kimler Çevrimiçi</td></tr><tr><td>${d.online.map(u => name(u.username, u.groupColor)).join(', ') || 'Kimse yok'}</td></tr>
+      <tr><td class="tcat">İstatistikler</td></tr><tr><td>Toplam ${d.stats.posts} mesaj, ${d.stats.threads} konu, ${d.stats.members} üye.
+      ${d.stats.newestMember ? `En yeni üyemiz: <b>${esc(d.stats.newestMember.username)}</b>` : ''}</td></tr></table>`;
 }
-home();
+
+const crumb = items => `<div class="nav"><a href="#" onclick="index();return false">Forum</a>${items.map(i => ` › <a href="#" onclick="forum(${i.fid});return false">${esc(i.name)}</a>`).join('')}</div>`;
+
+async function forum(fid, page = 1) {
+  const d = await api(`/forum/${fid}?page=${page}`);
+  app.innerHTML = crumb(d.forum.breadcrumb) + `<table class="tborder"><tr><th class="thead" colspan="2">${esc(d.forum.name)}</th></tr>
+    <tr><td class="tcat">Konu</td><td class="tcat">Yanıt / Gösterim</td></tr>
+    ${d.threads.map(t => `<tr><td>${t.sticky ? '📌 ' : ''}${t.closed ? '🔒 ' : ''}<a href="#" onclick="thread(${t.tid});return false"><b>${esc(t.subject)}</b></a>
+      <div class="small">Başlatan: ${esc(t.username)} · Son: ${date(t.lastpost.dateline)} ${esc(t.lastpost.username)}</div></td>
+      <td class="small">${t.replies} / ${t.views}</td></tr>`).join('') || '<tr><td colspan="2">Konu yok.</td></tr>'}</table>`;
+}
+
+async function thread(tid, page = 1) {
+  const d = await api(`/thread/${tid}?page=${page}`);
+  app.innerHTML = crumb(d.thread.breadcrumb) + `<table class="tborder"><tr><th class="thead">${esc(d.thread.subject)}</th></tr></table>` +
+    d.posts.map((p, i) => `<table class="tborder post"><tr><td class="author">${name(p.username, p.author && p.author.groupColor)}
+      ${p.author ? ` · ${esc(p.author.usertitle)} · Mesaj: ${p.author.postnum}` : ''} <span style="float:right">${date(p.dateline)} · #${(d.page - 1) * 20 + i + 1}</span></td></tr>
+      <tr><td style="background:#fff">${bb(p.message)}</td></tr></table>`).join('');
+}
+
+index().catch(e => app.innerHTML = `<p class="note">Hata: ${esc(e.message)}</p>`);
 </script>
 </body>
 </html>
