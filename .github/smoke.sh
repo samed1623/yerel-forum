@@ -12,6 +12,11 @@ adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 10
 VISITED=""
+read W H < <(adb shell wm size | grep -o '[0-9]*x[0-9]*' | tail -1 | tr 'x' ' ')
+echo "ekran: ${W}x${H}"
+swipe_up() { adb shell input swipe $((W / 2)) $((H * 3 / 4)) $((W / 2)) $((H / 3)) 300; sleep 1; }
+# Klavye açıksa kapat (açık değilse geri tuşuna basmaz → ekrandan çıkmaz)
+hide_kb() { if adb shell dumpsys input_method | grep -q 'mInputShown=true'; then adb shell input keyevent 4; sleep 1; fi; }
 
 dump() {
   local i out
@@ -49,7 +54,7 @@ EOF
       echo "dokun: $1 ($b)"; adb shell input tap $b; sleep 3
       VISITED="$VISITED · $1"; return 0
     fi
-    adb shell input swipe 540 1500 540 700 250; sleep 1
+    swipe_up
   done
   echo "::warning::bulunamadı: $1 (ekranda: $(grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | sed -n '7,30p' | tr '\n' ' '))"
   return 1
@@ -68,8 +73,9 @@ front
 # Giriş (demo: her ad/şifre kabul)
 if tap_text "Giriş Yap"; then
   tap_text "Kullanıcı adı" && type_text "testci"
+  hide_kb
   tap_text "Şifre" && type_text "123456"
-  adb shell input keyevent 4; sleep 1     # klavyeyi kapat
+  hide_kb
   tap_text "Giriş Yap" last
   sleep 2
 fi
@@ -83,7 +89,7 @@ front
 # Konuya yanıt → demo otomatik yanıt → bildirim
 if tap_text "Sohbet"; then
   if tap_text "Kendinizi tanıtın"; then
-    tap_text "Mesajını yaz… (MyCode / BBCode kullanabilirsin)" && type_text "Merhaba%sben%stestci" && adb shell input keyevent 4 && sleep 1
+    tap_text "Mesajını yaz… (MyCode / BBCode kullanabilirsin)" && type_text "Merhaba%sben%stestci" && hide_kb
     tap_text "Yanıtı Gönder"; sleep 3; back
   fi
   back
@@ -132,10 +138,10 @@ if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back;
 front
 # Parti 3: ÖM klasörleri/okundu bilgisi, yönetici olarak moderatör paneli, taşı, toplu, uyarı
 if tap_text "✉ Özel Mesajlar"; then
-  if tap_text "📁 Klasörler"; then tap_text "Yeni klasör adı" && type_text "Arsiv"; adb shell input keyevent 4; sleep 1; tap_text "+ Klasör ekle"; sleep 2; tap_text "Kapat"; fi
+  if tap_text "📁 Klasörler"; then tap_text "Yeni klasör adı" && type_text "Arsiv"; hide_kb; tap_text "+ Klasör ekle"; sleep 2; tap_text "Kapat"; fi
   if tap_text "✉ Yeni Mesaj"; then
-    tap_text "Alıcılar (virgülle ayır, en fazla 5)" && type_text "mert,ece"
-    tap_text "Mesajın…" && type_text "Toplanti%syarin"; adb shell input keyevent 4; sleep 1
+    tap_text "Alıcılar (virgülle ayır, en fazla 5)" && type_text "mert,ece"; hide_kb
+    tap_text "Mesajın…" && type_text "Toplanti%syarin"; hide_kb
     tap_text "Okundu bilgisi iste"; tap_text "Mesajı Gönder"; sleep 3
   fi
   tap_text "📤 Gönderilmiş"; tap_text "🗑 Çöp Kutusu"; back
@@ -144,8 +150,9 @@ front
 tap_text "Çıkış"; sleep 2
 if tap_text "Giriş Yap"; then
   tap_text "Kullanıcı adı" && type_text "admin"
+  hide_kb
   tap_text "Şifre" && type_text "123456"
-  adb shell input keyevent 4; sleep 1
+  hide_kb
   tap_text "Giriş Yap" last
   sleep 3
 fi
