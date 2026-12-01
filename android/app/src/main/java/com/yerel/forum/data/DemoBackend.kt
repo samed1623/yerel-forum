@@ -296,7 +296,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0, prefix = prefix)
         val first = P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
         if (draftId > 0) drafts.removeAll { it.did == draftId }
-        if !u.isModU && (warnPoints(u.uid) >= 5 || forumF(fid)?.let { it.modposts || it.modthreads } == true)) {
+        if (!u.isModU && (warnPoints(u.uid) >= 5 || forumF(fid)?.let { it.modposts || it.modthreads } == true)) {
             queue.add(Entry(nextEntry++, "thread", t, listOf(first), t.tid, "", "", first.date))
             return ForumThread(t.tid, fid, t.subject, u.uid, u.name, first.date, 0, 0, false, false, ThreadLast(u.uid, u.name, first.date), pending = true)
         }
@@ -394,7 +394,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         if (message.trim().length < minMsg) throw IOException("Mesaj en az $minMsg karakter olmalı")
         val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
         if (draftId > 0) drafts.removeAll { it.did == draftId }
-        if !u.isModU && (warnPoints(u.uid) >= 5 || forumF(t.fid)?.modposts == true)) {
+        if (!u.isModU && (warnPoints(u.uid) >= 5 || forumF(t.fid)?.modposts == true)) {
             queue.add(Entry(nextEntry++, "post", null, listOf(p), tid, "", "", p.date))
             return Post(p.pid, tid, u.uid, u.name, p.message, p.date, userOut(u), pending = true)
         }
@@ -459,7 +459,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val n = username.trim()
         if (!Regex("^[\\p{L}\\p{N}_.-]{3,20}$").matches(n)) throw IOException("Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir")
         if (users.any { it !== u && it.name.equals(n, true) }) throw IOException("Bu kullanıcı adı alınmış")
-        if !u.isModU && System.currentTimeMillis() - u.nameChanged < 30 * day) throw IOException("Kullanıcı adını 30 günde bir değiştirebilirsin")
+        if (!u.isModU && System.currentTimeMillis() - u.nameChanged < (nameDays ?: 30) * day) throw IOException("Kullanıcı adını ${nameDays ?: 30} günde bir değiştirebilirsin")
         u.name = n; u.nameChanged = System.currentTimeMillis()
         return userOut(u, true)
     }
@@ -862,7 +862,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         if (b.until in 1..System.currentTimeMillis()) { bans.remove(uid); return false }
         return true
     }
-    private fun requireMod(): U { val u = requireMe(); if !u.isModU) throw IOException("Bu işlem için moderatör olmalısın"); return u }
+    private fun requireMod(): U { val u = requireMe(); if (!u.isModU) throw IOException("Bu işlem için moderatör olmalısın"); return u }
     private fun log(u: U, action: String, tid: Int = 0, info: String = "") {
         modlog.add(0, ModLogEntry(modlog.size + 1, u.name, action, tid, threads.find { it.tid == tid }?.fid ?: 0, 0, info.take(200), System.currentTimeMillis()))
     }
