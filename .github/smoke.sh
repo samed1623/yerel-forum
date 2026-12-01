@@ -20,12 +20,12 @@ tap_text() {
   for try in 1 2 3 4; do
     dump
     b=$(python3 - "$1" "$which" <<'EOF'
-import re, sys
+import re, sys, html
 t, which = sys.argv[1], sys.argv[2]
 xml = open('/tmp/ui.xml', encoding='utf-8').read()
 hits = []
 for m in re.finditer(r'<node [^>]*>', xml):
-    n = m.group(0)
+    n = html.unescape(m.group(0))      # emojiler dökümde &#128101; olarak gelir
     if f'text="{t}"' in n or f'content-desc="{t}"' in n:
         x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups())
         hits.append(((x1 + x2) // 2, (y1 + y2) // 2))
@@ -62,6 +62,23 @@ if tap_text "Giriş Yap"; then
   tap_text "Giriş Yap" last
   sleep 2
 fi
+front
+# Anket: oy ver
+if tap_text "Sohbet"; then
+  if tap_text "Bu akşam ne izliyorsunuz?"; then tap_text "Bilim kurgu" && tap_text "Oy Ver"; sleep 2; back; fi
+  back
+fi
+front
+# Konuya yanıt → demo otomatik yanıt → bildirim
+if tap_text "Sohbet"; then
+  if tap_text "Kendinizi tanıtın"; then
+    tap_text "Mesajını yaz… (MyCode / BBCode kullanabilirsin)" && type_text "Merhaba%sben%stestci" && adb shell input keyevent 4 && sleep 1
+    tap_text "Yanıtı Gönder"; sleep 3; back
+  fi
+  back
+fi
+front
+tap_text "🔔 Bildirimler" && { tap_text "Takip ettiğim konular" && back; back; }
 front
 # Özel mesajlar (demo hoş geldin mesajı)
 if tap_text "✉ Özel Mesajlar"; then tap_text "Hoş geldin testci! 👋" && back; back; fi
