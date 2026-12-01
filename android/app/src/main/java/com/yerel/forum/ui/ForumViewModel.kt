@@ -54,6 +54,8 @@ sealed interface Screen {
     data object UserCP : Screen
     data object Notices : Screen
     data object Subscriptions : Screen
+    data class UserContent(val uid: Int, val kind: String, val name: String) : Screen
+    data object LostPassword : Screen
     data object Settings : Screen
 }
 
@@ -94,13 +96,14 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             Screen.Index -> loadIndex()
             is Screen.Forum -> if (refresh || forum.data?.fid != s.fid) loadForum(s.fid, s.page)
             is Screen.Thread -> if (refresh || thread.data?.thread?.tid != s.tid) loadThread(s.tid, s.page, s.lastPage)
-            is Screen.Profile -> loadProfile(s.uid)
+            is Screen.Profile -> { loadProfile(s.uid); if (me != null) loadAccount() }
             Screen.Members -> loadMembers()
             is Screen.PmList -> loadPms(s.folder)
             is Screen.PmRead -> loadPm(s.pmid)
-            Screen.UserCP -> loadMyProfile()
+            Screen.UserCP -> { loadMyProfile(); loadAccount() }
             Screen.Notices -> loadNotices()
             Screen.Subscriptions -> loadSubscriptions()
+            is Screen.UserContent -> loadUserContent(s.uid, s.kind, 1)
             else -> Unit
         }
     }
@@ -162,7 +165,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadIndex() {
-        load({ index = it; if (it.data != null) refreshNoticeCount() }, index) { it.index() }
+        load({ index = it; if (it.data != null) { refreshNoticeCount(); loadAccount() } }, index) { it.index() }
     }
 
     fun loadForum(fid: Int, page: Int = 1) =
@@ -431,6 +434,107 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ================= Parti 1: hesap ve güvenlik =================
+    /** Kayıt güvenlik sorusu */
+    var captcha by mutableStateOf<com.yerel.forum.data.Captcha?>(null); private set
+    fun loadCaptcha() {
+        val api = api() ?: return
+        viewModelScope.launch { captcha = try { api.captcha() } catch (e: CancellationException) { throw e } catch (e: Exception) { null } }
+    }
+
+    /** KP: arkadaş/engel listeleri, tercihler, e-posta durumu */
+    var account by mutableStateOf<com.yerel.forum.data.AccountInfo?>(null); private set
+    fun loadAccount() {
+        if (me == null) { account = null; return }
+        val api = api() ?: return
+        viewModelScope.launch { account = try { api.account() } catch (e: CancellationException) { throw e } catch (e: Exception) { account } }
+    }
+
+    /** Hesap işlemleri için ortak çalıştırıcı: meşgul/hata durumu + başarı mesajı */
+    var accBusy by mutableStateOf(false); private set
+    var accError by mutableStateOf<String?>(null); private set
+    fun clearAccError() { accError = null }
+    private fun accAction(success: String?, block: suspend (ForumBackend) -> Unit) {
+        val api = api() ?: return
+        accBusy = true; accError = null
+        viewModelScope.launch {
+            try {
+                block(api)
+                if (success != null) notice = success
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                go(Screen.Login())
+            } catch (e: Exception) {
+                accError = e.niceMessage()
+            } finally {
+                accBusy = false
+            }
+        }
+    }
+
+    fun changePassword(current: String, password: String, onDone: () -> Unit) = accAction("Şifren değiştirildi") { api ->
+        val newToken = api.changePassword(current, password)
+        if (newToken != null) store.replaceToken(newToken)
+        onDone()
+    }
+
+    fun changeUsername(name: String, password: String) = accAction("Kullanıcı adın değiştirildi") { api ->
+        val u = api.changeUsername(name, password)
+        myProfile = u
+        val s = settings.value
+        if (s != null && s.isConfigured) s.session?.let { (tok, _) -> store.saveSession(s.baseUrl, com.yerel.forum.data.Session(tok, u)) }
+        else demoMe = u.uid to u.username
+    }
+
+    fun uploadAvatar(uri: android.net.Uri) {
+        val ctx = getApplication<Application>()
+        accAction("Avatar güncellendi") { api ->
+            val (bytes, mime, name) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ImageShrinker.prepare(ctx, uri) }
+            myProfile = api.uploadAvatar(bytes, mime, name)
+        }
+    }
+
+    fun savePrefs(ppp: Int? = null, tpp: Int? = null, invisible: Boolean? = null) = accAction("Tercihler kaydedildi") { api ->
+        api.savePrefs(ppp, tpp, invisible)
+        account = api.account()
+    }
+
+    fun setBuddy(uid: Int, on: Boolean) = accAction(if (on) "Arkadaş listene eklendi" else "Arkadaş listenden çıkarıldı") { api ->
+        api.setBuddy(uid, on); account = api.account()
+    }
+
+    fun setIgnore(uid: Int, on: Boolean) = accAction(if (on) "Engellendi: mesajları gizlenecek, sana ÖM gönderemeyecek" else "Engel kaldırıldı") { api ->
+        api.setIgnore(uid, on); account = api.account()
+        thread.data?.let { loadThread(it.thread.tid, it.page) }
+    }
+
+    fun sendVerify(email: String?) = accAction("Doğrulama kodu e-postana gönderildi") { api -> api.sendVerify(email?.trim()?.ifBlank { null }) }
+    fun verify(code: String) = accAction("E-posta adresin doğrulandı ✓") { api -> api.verify(code.trim()); account = api.account() }
+
+    fun setRelativeDates(on: Boolean) { viewModelScope.launch { store.setRelativeDates(on) } }
+
+    // ---- üyenin mesajları / konuları ----
+    var userContent by mutableStateOf(Load<com.yerel.forum.data.ResultPage>()); private set
+    fun loadUserContent(uid: Int, kind: String, page: Int) = load({ userContent = it }, Load()) { it.userContent(uid, kind, page) }
+
+    // ---- şifremi unuttum ----
+    var lostStep by mutableStateOf(0); private set          // 0: kullanıcı adı, 1: kod + yeni şifre
+    var lostMessage by mutableStateOf<String?>(null); private set
+    fun lostPassword(username: String) = accAction(null) { api ->
+        lostMessage = api.lostPassword(username.trim()); lostStep = 1
+    }
+    fun resetPassword(username: String, code: String, password: String) {
+        val s = settings.value ?: return
+        accAction("Şifren sıfırlandı, giriş yapıldı") { api ->
+            val session = api.resetPassword(username.trim(), code.trim(), password)
+            if (s.isConfigured) store.saveSession(s.baseUrl, session)
+            lostStep = 0; lostMessage = null
+            resetTo(Screen.Index)
+        }
+    }
+    fun resetLost() { lostStep = 0; lostMessage = null; accError = null }
+
     // ---------------- üye listesi ----------------
     var members by mutableStateOf(Load<MemberPage>()); private set
     var memberSort by mutableStateOf("regdate"); private set
@@ -523,12 +627,12 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun saveProfile(signature: String, avatar: String) {
+    fun saveProfile(signature: String, avatar: String, customTitle: String? = null, profile: com.yerel.forum.data.ProfileFields? = null) {
         val api = api() ?: return
         ucpBusy = true; ucpError = null
         viewModelScope.launch {
             try {
-                myProfile = api.updateProfile(signature, avatar.trim())
+                myProfile = api.updateProfile(signature, avatar.trim(), customTitle?.trim(), profile)
                 ucpBusy = false
                 notice = "Profil güncellendi"
             } catch (e: CancellationException) {
@@ -543,7 +647,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- üyelik ----------------
     fun login(username: String, password: String) = auth { it.login(username.trim(), password) }
-    fun register(username: String, password: String, email: String) = auth { it.register(username.trim(), password, email.trim()) }
+    fun register(username: String, password: String, email: String, captchaId: String = "", captchaAnswer: String = "") =
+        auth { it.register(username.trim(), password, email.trim(), captchaId, captchaAnswer) }
 
     private fun auth(block: suspend (ForumBackend) -> Session) {
         val api = api() ?: return
@@ -632,6 +737,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 info = null; index = Load(); forum = Load(); thread = Load(); profile = Load()
                 members = Load(); pmList = Load(); pmRead = Load(); rep = Load(); myProfile = null
                 notices = Load(); subscriptions = Load(); unreadNotices = 0
+                account = null; captcha = null; userContent = Load()
                 composer = TextFieldValue("")
                 if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
                 loadInfo()

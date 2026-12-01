@@ -1,6 +1,11 @@
 package com.yerel.forum.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -17,6 +22,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ScrollableTabRow
+import androidx.compose.material3.Switch
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -34,6 +41,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -211,8 +220,7 @@ fun PmComposeScreen(vm: ForumViewModel, to0: String, subject0: String, body0: St
 @Composable
 fun UserCPScreen(vm: ForumViewModel) {
     val p = vm.myProfile
-    var sig by rememberSaveable(p?.uid, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(p?.signature ?: "")) }
-    var avatar by rememberSaveable(p?.uid) { mutableStateOf(p?.avatar ?: "") }
+    var tab by rememberSaveable { mutableStateOf(0) }
     FormPage(vm) {
         if (vm.me == null) {
             InfoBar("Kontrol paneli için giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
@@ -221,47 +229,206 @@ fun UserCPScreen(vm: ForumViewModel) {
         } else {
             TableBox("Kullanıcı Kontrol Paneli", subtitle = p.username) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Avatar(p.username, p.groupColor, size = 64, url = avatar)
+                    Avatar(p.username, p.groupColor, size = 56, url = p.avatar)
                     Column(Modifier.padding(start = 12.dp)) {
                         UserName(p.username, p.groupColor, size = 17)
-                        Text("${p.usertitle} · ${p.postnum} mesaj · İtibar ${p.reputation}", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("${p.usertitle} · ${p.postnum} mesaj · İtibar ${p.reputation}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text("Profilimi gör", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Profile(p.uid)) })
                     }
                 }
-                Tcat("Avatar")
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    OutlinedTextField(avatar, { avatar = it.trim() }, label = { Text("Avatar resim adresi (URL)") },
-                        placeholder = { Text("https://…/resim.png") }, singleLine = true,
-                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
-                    Text("Boş bırakırsan baş harfin gösterilir.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                Tcat("İmza")
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    BBEditor(sig, { sig = it }, "Mesajlarının altında görünecek imza…", minLines = 3)
-                    if (sig.text.isNotBlank()) {
-                        Text("Önizleme:", fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                        BBText(sig.text)
+                ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
+                    listOf("Profil", "Hesap", "Listeler", "Tercihler").forEachIndexed { i, t ->
+                        Tab(selected = tab == i, onClick = { tab = i; vm.clearAccError() }, text = { Text(t) })
                     }
                 }
-                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    vm.ucpError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                    Button(onClick = { vm.saveProfile(sig.text, avatar) }, enabled = !vm.ucpBusy,
-                        shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
-                        if (vm.ucpBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                        else Text("Değişiklikleri Kaydet")
-                    }
+                when (tab) {
+                    0 -> UcpProfile(vm, p)
+                    1 -> UcpAccount(vm, p)
+                    2 -> UcpLists(vm)
+                    else -> UcpPrefs(vm)
                 }
+                vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(12.dp)) }
             }
             TableBox("Hızlı Bağlantılar") {
                 Column(Modifier.padding(4.dp)) {
                     TextButton(onClick = { vm.go(Screen.PmList()) }) { Text("✉ Özel Mesajlar" + if (vm.unreadPms > 0) " (${vm.unreadPms} yeni)" else "") }
                     TextButton(onClick = { vm.go(Screen.Notices) }) { Text("🔔 Bildirimler") }
                     TextButton(onClick = { vm.go(Screen.Subscriptions) }) { Text("📌 Takip ettiğim konular") }
+                    TextButton(onClick = { vm.go(Screen.UserContent(p.uid, "posts", p.username)) }) { Text("📝 Mesajlarım") }
                     TextButton(onClick = { vm.go(Screen.Settings) }) { Text("⚙ Uygulama Ayarları") }
                     OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("Çıkış Yap") }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun UcpProfile(vm: ForumViewModel, p: com.yerel.forum.data.User) {
+    var sig by rememberSaveable(p.uid, stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(p.signature)) }
+    var avatar by rememberSaveable(p.uid, p.avatar) { mutableStateOf(p.avatar) }
+    var title by rememberSaveable(p.uid) { mutableStateOf(p.usertitle) }
+    var location by rememberSaveable(p.uid) { mutableStateOf(p.profile.location) }
+    var birthday by rememberSaveable(p.uid) { mutableStateOf(p.profile.birthday) }
+    var website by rememberSaveable(p.uid) { mutableStateOf(p.profile.website) }
+    var bio by rememberSaveable(p.uid) { mutableStateOf(p.profile.bio) }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri -> if (uri != null) vm.uploadAvatar(uri) }
+    Tcat("Avatar")
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Avatar(p.username, p.groupColor, size = 64, url = avatar)
+            Button(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = !vm.accBusy,
+                shape = MaterialTheme.shapes.small) { Text(if (vm.accBusy) "Yükleniyor…" else "📷 Galeriden yükle") }
+        }
+        OutlinedTextField(avatar, { avatar = it.trim() }, label = { Text("veya resim adresi (URL)") }, singleLine = true,
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+    }
+    Tcat("Profil Bilgileri")
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        OutlinedTextField(title, { title = it.take(40) }, label = { Text("Özel unvan (50+ mesaj)") }, singleLine = true,
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(location, { location = it.take(60) }, label = { Text("Konum") }, singleLine = true,
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(birthday, { birthday = formatBirthday(it) }, label = { Text("Doğum tarihi (YYYY-AA-GG)") }, singleLine = true,
+            placeholder = { Text("2000-05-17") }, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(website, { website = it.trim().take(200) }, label = { Text("Web sitesi") }, singleLine = true,
+            placeholder = { Text("https://…") }, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(bio, { bio = it.take(1000) }, label = { Text("Hakkımda") }, minLines = 3,
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+    }
+    Tcat("İmza")
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        BBEditor(sig, { sig = it }, "Mesajlarının altında görünecek imza…", minLines = 3)
+        if (sig.text.isNotBlank()) { Text("Önizleme:", fontSize = 12.sp, fontWeight = FontWeight.Bold); BBText(sig.text) }
+        vm.ucpError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+        Button(onClick = {
+            // Unvan değişmediyse gönderme (50 mesaj kuralına takılmasın)
+            val t = title.trim().takeIf { it != p.usertitle }
+            vm.saveProfile(sig.text, avatar, t, com.yerel.forum.data.ProfileFields(location.trim(), birthday.trim(), website.trim(), bio.trim()))
+        }, enabled = !vm.ucpBusy, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
+            if (vm.ucpBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+            else Text("Profili Kaydet")
+        }
+    }
+}
+
+/** Yazarken 20000517 → 2000-05-17 */
+private fun formatBirthday(raw: String): String {
+    val d = raw.filter(Char::isDigit).take(8)
+    return buildString {
+        d.forEachIndexed { i, c -> if (i == 4 || i == 6) append('-'); append(c) }
+    }
+}
+
+@Composable
+private fun UcpAccount(vm: ForumViewModel, p: com.yerel.forum.data.User) {
+    val acc = vm.account
+    // E-posta doğrulama
+    if (acc != null && (!acc.emailVerified || vm.info?.email == true)) {
+        var email by rememberSaveable { mutableStateOf(acc.email) }
+        var code by rememberSaveable { mutableStateOf("") }
+        Tcat(if (acc.emailVerified) "E-posta" else "⚠ E-posta doğrulaması gerekli")
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (!acc.emailVerified) Text("Doğrulayana kadar konu açamaz, yanıt ve özel mesaj yazamazsın.", fontSize = 13.sp)
+            OutlinedTextField(email, { email = it.trim() }, label = { Text("E-posta adresi") }, singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+            OutlinedButton(onClick = { vm.sendVerify(email) }, enabled = !vm.accBusy && email.contains('@'), shape = MaterialTheme.shapes.small) {
+                Text(if (acc.emailVerified) "Değiştir ve doğrulama kodu gönder" else "Doğrulama kodu gönder")
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Kod") }, singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
+                Button(onClick = { vm.verify(code) }, enabled = code.length == 6 && !vm.accBusy, shape = MaterialTheme.shapes.small) { Text("Doğrula") }
+            }
+        }
+    }
+    // Şifre değiştir
+    var cur by rememberSaveable { mutableStateOf("") }
+    var np by rememberSaveable { mutableStateOf("") }
+    var np2 by rememberSaveable { mutableStateOf("") }
+    Tcat("Şifre Değiştir")
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(Triple("Mevcut şifre", cur) { v: String -> cur = v }, Triple("Yeni şifre (en az 6)", np) { v: String -> np = v },
+            Triple("Yeni şifre (tekrar)", np2) { v: String -> np2 = v }).forEach { (label, value, set) ->
+            OutlinedTextField(value, set, label = { Text(label) }, singleLine = true, visualTransformation = PasswordVisualTransformation(),
+                isError = label.endsWith("(tekrar)") && np2.isNotEmpty() && np2 != np,
+                shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        }
+        Text("Şifre değişince diğer cihazlardaki oturumların kapanır.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Button(onClick = { vm.changePassword(cur, np) { cur = ""; np = ""; np2 = "" } },
+            enabled = !vm.accBusy && cur.isNotEmpty() && np.length >= 6 && np == np2, shape = MaterialTheme.shapes.small) { Text("Şifreyi Değiştir") }
+    }
+    // Kullanıcı adı değiştir
+    var newName by rememberSaveable { mutableStateOf("") }
+    var namePass by rememberSaveable { mutableStateOf("") }
+    Tcat("Kullanıcı Adını Değiştir")
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Şu anki: ${p.username}. Eski mesajların yeni adla görünür. 30 günde bir değiştirilebilir.", fontSize = 12.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        OutlinedTextField(newName, { newName = it.take(20) }, label = { Text("Yeni kullanıcı adı") }, singleLine = true,
+            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(namePass, { namePass = it }, label = { Text("Şifren (onay için)") }, singleLine = true,
+            visualTransformation = PasswordVisualTransformation(), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+        Button(onClick = { vm.changeUsername(newName, namePass); namePass = "" },
+            enabled = !vm.accBusy && newName.trim().length >= 3 && namePass.isNotEmpty(), shape = MaterialTheme.shapes.small) { Text("Kullanıcı Adını Değiştir") }
+    }
+}
+
+@Composable
+private fun UcpLists(vm: ForumViewModel) {
+    val acc = vm.account
+    if (acc == null) { LoadingBox(); return }
+    Tcat("👥 Arkadaşlar (${acc.buddies.size})")
+    if (acc.buddies.isEmpty()) Text("Arkadaş eklemek için bir üyenin profilinde \"Arkadaş ekle\"ye dokun.", Modifier.padding(12.dp), fontSize = 13.sp)
+    acc.buddies.forEachIndexed { i, u -> ListUserRow(vm, u, i, "Çıkar") { vm.setBuddy(u.uid, false) } }
+    Tcat("🚫 Engellenenler (${acc.ignored.size})")
+    if (acc.ignored.isEmpty()) Text("Engellediğin üyelerin mesajları gizlenir ve sana özel mesaj gönderemezler.", Modifier.padding(12.dp), fontSize = 13.sp)
+    acc.ignored.forEachIndexed { i, u -> ListUserRow(vm, u, i, "Engeli kaldır") { vm.setIgnore(u.uid, false) } }
+}
+
+@Composable
+private fun ListUserRow(vm: ForumViewModel, u: com.yerel.forum.data.User, i: Int, action: String, onAction: () -> Unit) {
+    Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Profile(u.uid)) }.padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        Avatar(u.username, u.groupColor, size = 32, url = u.avatar)
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f)) {
+            UserName(u.username, u.groupColor, size = 14)
+            Text(if (u.online) "● Çevrimiçi" else "○ Çevrimdışı", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        TextButton(onClick = onAction, enabled = !vm.accBusy) { Text(action) }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun UcpPrefs(vm: ForumViewModel) {
+    val acc = vm.account
+    val s = vm.settings.value
+    if (acc == null) { LoadingBox(); return }
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("👻 Görünmez mod", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("\"Kimler çevrimiçi\"de görünmezsin, son ziyaret tarihin gizlenir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = acc.invisible, onCheckedChange = { vm.savePrefs(invisible = it) }, enabled = !vm.accBusy)
+        }
+        Text("Konu içinde sayfa başına mesaj", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(10, 15, 20, 25, 30, 50).forEach { n -> FilterChip(selected = acc.ppp == n, onClick = { vm.savePrefs(ppp = n) }, label = { Text("$n") }) }
+        }
+        Text("Forumda sayfa başına konu", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            listOf(10, 15, 20, 25, 30, 50).forEach { n -> FilterChip(selected = acc.tpp == n, onClick = { vm.savePrefs(tpp = n) }, label = { Text("$n") }) }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("🕐 Göreli tarihler", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                Text("\"5 dk önce\" (kapalıyken: \"Bugün, 14:05\")", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            Switch(checked = s?.relativeDates == true, onCheckedChange = { vm.setRelativeDates(it) })
         }
     }
 }

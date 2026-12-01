@@ -56,9 +56,23 @@ import java.util.Locale
 
 private val tr = Locale("tr", "TR")
 
-/** MyBB biçimi: "Bugün, 14:05" · "Dün, 09:12" · "12-03-2025, 18:40" */
+/** Tarih görünümü tercihi (KP → Tercihler). MainActivity ayarlardan günceller. */
+object DateStyle { @Volatile var relative = false }
+
+/** MyBB biçimi: "Bugün, 14:05" · "Dün, 09:12" · "12-03-2025, 18:40" — ya da göreli: "5 dk önce" */
 fun mybbDate(ms: Long): String {
     if (ms <= 0) return "-"
+    if (DateStyle.relative) {
+        val sec = (System.currentTimeMillis() - ms) / 1000
+        return when {
+            sec < 60 -> "az önce"
+            sec < 3600 -> "${sec / 60} dk önce"
+            sec < 86400 -> "${sec / 3600} saat önce"
+            sec < 30 * 86400 -> "${sec / 86400} gün önce"
+            sec < 365 * 86400 -> "${sec / (30 * 86400)} ay önce"
+            else -> "${sec / (365 * 86400)} yıl önce"
+        }
+    }
     val c = Calendar.getInstance(); val today = c.get(Calendar.DAY_OF_YEAR) to c.get(Calendar.YEAR)
     c.add(Calendar.DAY_OF_YEAR, -1); val yesterday = c.get(Calendar.DAY_OF_YEAR) to c.get(Calendar.YEAR)
     c.timeInMillis = ms; val d = c.get(Calendar.DAY_OF_YEAR) to c.get(Calendar.YEAR)

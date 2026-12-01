@@ -20,7 +20,7 @@ interface ForumBackend {
     suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft? = null, posthash: String = ""): ForumThread
     suspend fun reply(tid: Int, message: String, posthash: String = ""): Post
     suspend fun login(username: String, password: String): Session
-    suspend fun register(username: String, password: String, email: String): Session
+    suspend fun register(username: String, password: String, email: String, captchaId: String = "", captchaAnswer: String = ""): Session
     suspend fun user(uid: Int): User
     suspend fun search(query: String): List<SearchResult>
     suspend fun editPost(pid: Int, message: String): Post
@@ -28,7 +28,7 @@ interface ForumBackend {
     /** action: stick | unstick | close | open | delete */
     suspend fun moderate(tid: Int, action: String): DeleteResult
     suspend fun members(page: Int, sort: String, query: String): MemberPage
-    suspend fun updateProfile(signature: String?, avatar: String?): User
+    suspend fun updateProfile(signature: String?, avatar: String?, customTitle: String? = null, profile: ProfileFields? = null): User
     suspend fun reputation(uid: Int): RepInfo
     /** value: 1 olumlu, -1 olumsuz, 0 geri al */
     suspend fun giveRep(uid: Int, value: Int, comment: String): Int
@@ -41,6 +41,23 @@ interface ForumBackend {
     suspend fun subscriptions(): List<LatestThread>
     suspend fun notifications(since: Long): NoticePage
     suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult
+
+    // ---- Parti 1: hesap ve güvenlik ----
+    suspend fun captcha(): Captcha
+    /** Yeni oturum anahtarı döndürebilir (MyBB şifre değişince loginkey yenilenir) */
+    suspend fun changePassword(current: String, password: String): String?
+    suspend fun changeUsername(username: String, password: String): User
+    suspend fun uploadAvatar(bytes: ByteArray, mime: String, filename: String): User
+    suspend fun savePrefs(ppp: Int?, tpp: Int?, invisible: Boolean?)
+    suspend fun account(): AccountInfo
+    suspend fun setBuddy(uid: Int, on: Boolean)
+    suspend fun setIgnore(uid: Int, on: Boolean)
+    /** kind: "posts" | "threads" */
+    suspend fun userContent(uid: Int, kind: String, page: Int): ResultPage
+    suspend fun sendVerify(email: String?): String
+    suspend fun verify(code: String)
+    suspend fun lostPassword(username: String): String
+    suspend fun resetPassword(username: String, code: String, password: String): Session
 }
 
 /**
@@ -77,7 +94,12 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
     override suspend fun notifications(since: Long) = obj("/api/notifications?since=$since").toNotices()
 
     /** multipart/form-data ile resim gönderir (Node sunucusu ve MyBB köprüsü aynı biçimi bekler) */
-    override suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult =
+    override suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult {
+        val o = JSONObject(multipart("/api/upload", bytes, mime, filename, posthash))
+        return UploadResult(o.optString("url"), o.optString("bbcode"))
+    }
+
+    private suspend fun multipart(path: String, bytes: ByteArray, mime: String, filename: String, posthash: String): String =
         withContext(Dispatchers.IO) {
             val boundary = "----YerelForum" + System.nanoTime()
             // Gövdeyi önce bellekte kur → sabit uzunlukla gönder (bazı PHP sunucuları parçalı gövdeyi sevmez)
@@ -95,7 +117,7 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
                 line("")
                 line("--$boundary--")
             }.toByteArray()
-            val conn = (URL(urlFor("/api/upload")).openConnection() as HttpURLConnection).apply {
+            val conn = (URL(urlFor(path)).openConnection() as HttpURLConnection).apply {
                 requestMethod = "POST"; doOutput = true
                 connectTimeout = 10_000; readTimeout = 60_000
                 setRequestProperty("Accept", "application/json")
@@ -112,51 +134,11 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
                     if (code == 401) throw AuthRequiredException(msg ?: "Giriş yapmalısın")
                     throw IOException(msg ?: "Yükleme hatası ($code)")
                 }
-                val o = JSONObject(text)
-                UploadResult(o.optString("url"), o.optString("bbcode"))
+                text
             } finally {
                 conn.disconnect()
             }
         }
-
-    override suspend fun login(username: String, password: String) =
-        obj("/api/login", JSONObject().put("username", username).put("password", password)).toSession()
-
-    override suspend fun register(username: String, password: String, email: String) =
-        obj("/api/register", JSONObject().put("username", username).put("password", password).put("email", email)).toSession()
-
-    override suspend fun search(query: String) =
-        obj("/api/search?q=" + URLEncoder.encode(query, "UTF-8")).toSearch()
-
-    override suspend fun editPost(pid: Int, message: String) =
-        obj("/api/post/$pid/edit", JSONObject().put("message", message)).toPost()
-
-    override suspend fun deletePost(pid: Int) = obj("/api/post/$pid/delete", JSONObject()).toDelete()
-
-    override suspend fun moderate(tid: Int, action: String) =
-        obj("/api/thread/$tid/moderate", JSONObject().put("action", action)).toDelete().copy(tid = tid)
-
-    override suspend fun members(page: Int, sort: String, query: String) =
-        obj("/api/members?page=$page&sort=$sort&q=" + URLEncoder.encode(query, "UTF-8")).toMembers()
-
-    override suspend fun updateProfile(signature: String?, avatar: String?) = obj("/api/ucp/profile", JSONObject().apply {
-        if (signature != null) put("signature", signature)
-        if (avatar != null) put("avatar", avatar)
-    }).toUser()
-
-    override suspend fun reputation(uid: Int) = obj("/api/user/$uid/rep").toRep()
-
-    override suspend fun giveRep(uid: Int, value: Int, comment: String) =
-        obj("/api/user/$uid/rep", JSONObject().put("value", value).put("comment", comment)).optInt("reputation")
-
-    override suspend fun pms(folder: String, page: Int) = obj("/api/pm?folder=$folder&page=$page").toPmPage()
-    override suspend fun pm(pmid: Int) = obj("/api/pm/$pmid").toPm()
-
-    override suspend fun sendPm(to: String, subject: String, message: String) {
-        obj("/api/pm/send", JSONObject().put("to", to).put("subject", subject).put("message", message))
-    }
-
-    override suspend fun deletePm(pmid: Int) { obj("/api/pm/$pmid/delete", JSONObject()) }
 
     private fun urlFor(path: String): String {
         val base = baseUrl.trimEnd('/')

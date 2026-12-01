@@ -99,6 +99,7 @@ class MainActivity : ComponentActivity() {
             ) {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (settings == null) return@Surface // ayarlar okunuyor (birkaç ms)
+                    com.yerel.forum.ui.screens.DateStyle.relative = settings?.relativeDates == true
 
                     BackHandler(enabled = vm.canGoBack) { vm.back() }
 
@@ -152,6 +153,8 @@ class MainActivity : ComponentActivity() {
                             Screen.UserCP -> UserCPScreen(vm)
                             Screen.Notices -> NoticesScreen(vm)
                             Screen.Subscriptions -> SubscriptionsScreen(vm)
+                            is Screen.UserContent -> com.yerel.forum.ui.screens.UserContentScreen(vm, screen.uid, screen.kind, screen.name)
+                            Screen.LostPassword -> com.yerel.forum.ui.screens.LostPasswordScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
                         }
                     }

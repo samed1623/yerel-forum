@@ -116,6 +116,17 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
 private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
     val b = board
     val a = p.author
+    // Engellenen üyenin mesajı: MyBB'deki gibi gizli, istenirse açılır
+    var reveal by remember(p.pid) { mutableStateOf(false) }
+    if (p.ignored && !reveal) {
+        Row(Modifier.fillMaxWidth().background(b.trow2, MaterialTheme.shapes.medium).padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Text("🚫 #$number · ${p.username} engel listende olduğu için bu mesaj gizlendi.", fontSize = 12.sp,
+                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+            TextButton(onClick = { reveal = true }) { Text("Göster", fontSize = 12.sp) }
+        }
+        return
+    }
     TableBox(null) {
         // tcat: tarih ve mesaj numarası
         Row(Modifier.fillMaxWidth().background(b.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {

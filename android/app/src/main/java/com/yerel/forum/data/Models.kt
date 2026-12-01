@@ -10,7 +10,26 @@ data class ServerInfo(
     val software: String,          // "yerel-forum" | "mybb" | "demo"
     val canRegister: Boolean,
     val registerUrl: String?,
+    val captcha: Boolean = false,
+    /** Sunucu e-posta gönderebiliyor mu (şifremi unuttum, doğrulama) */
+    val email: Boolean = false,
+    val requireEmail: Boolean = false,
+    /** MyBB: şifre sıfırlama sitede yapılır */
+    val lostpwUrl: String? = null,
 )
+
+data class Captcha(val id: String, val question: String)
+
+/** Profil alanları (konum, doğum tarihi YYYY-AA-GG, web sitesi, hakkımda) */
+data class ProfileFields(val location: String = "", val birthday: String = "", val website: String = "", val bio: String = "")
+
+/** KP: listeler, tercihler, e-posta durumu */
+data class AccountInfo(
+    val buddies: List<User>, val ignored: List<User>, val ppp: Int, val tpp: Int,
+    val invisible: Boolean, val emailVerified: Boolean, val email: String,
+)
+
+data class ResultPage(val results: List<SearchResult>, val page: Int, val pages: Int, val total: Int)
 
 data class ForumRef(val fid: Int, val name: String)
 
@@ -36,6 +55,7 @@ data class BoardIndex(
     val online: List<User>,
     val latest: List<LatestThread> = emptyList(),
     val unreadPms: Int = 0,
+    val onlineBuddies: List<User> = emptyList(),
 )
 
 data class LatestThread(val thread: ForumThread, val forumName: String)
@@ -64,6 +84,7 @@ data class User(
     val avatar: String = "",
     val signature: String = "",
     val reputation: Int = 0,
+    val profile: ProfileFields = ProfileFields(),
 )
 
 data class MemberPage(val members: List<User>, val page: Int, val pages: Int, val total: Int)
@@ -119,6 +140,8 @@ data class Post(
     val editdateline: Long = 0,
     val edituser: String? = null,
     val attachments: List<Attachment> = emptyList(),
+    /** Yazar, okuyanın engel listesinde */
+    val ignored: Boolean = false,
 )
 
 /** MyBB ek dosyası */
@@ -168,7 +191,24 @@ internal fun JSONObject.toInfo() = ServerInfo(
     software = str("software", "yerel-forum"),
     canRegister = optBoolean("canRegister", true),
     registerUrl = strOrNull("registerUrl"),
+    captcha = optBoolean("captcha"),
+    email = optBoolean("email"),
+    requireEmail = optBoolean("requireEmail"),
+    lostpwUrl = strOrNull("lostpwUrl"),
 )
+
+internal fun JSONObject.toCaptcha() = Captcha(getString("id"), str("question"))
+
+internal fun JSONObject.toAccount(): AccountInfo {
+    val pr = optJSONObject("prefs")
+    return AccountInfo(
+        optJSONArray("buddies").list { it.toUser() }, optJSONArray("ignored").list { it.toUser() },
+        pr?.optInt("ppp", 20) ?: 20, pr?.optInt("tpp", 20) ?: 20,
+        optBoolean("invisible"), optBoolean("emailVerified", true), str("email"),
+    )
+}
+
+internal fun JSONObject.toResultPage() = ResultPage(toSearch(), optInt("page", 1), optInt("pages", 1), optInt("total"))
 
 internal fun JSONObject.toRef() = ForumRef(optInt("fid", optInt("uid")), str("name", str("username")))
 
@@ -200,6 +240,7 @@ internal fun JSONObject.toUser() = User(
     avatar = str("avatar"),
     signature = str("signature"),
     reputation = optInt("reputation"),
+    profile = optJSONObject("profile")?.let { ProfileFields(it.str("location"), it.str("birthday"), it.str("website"), it.str("bio")) } ?: ProfileFields(),
 )
 
 internal fun JSONObject.toMembers() = MemberPage(
@@ -231,6 +272,7 @@ internal fun JSONObject.toIndex(): BoardIndex {
         online = optJSONArray("online").list { it.toUser() },
         latest = optJSONArray("latest").list { LatestThread(it.toThread(), it.str("forumName")) },
         unreadPms = optInt("unreadPms"),
+        onlineBuddies = optJSONArray("onlineBuddies").list { it.toUser() },
     )
 }
 
@@ -269,6 +311,7 @@ internal fun JSONObject.toPost() = Post(
     attachments = optJSONArray("attachments").list {
         Attachment(it.optInt("aid"), it.str("filename"), it.str("url"), it.optBoolean("isImage"))
     },
+    ignored = optBoolean("ignored"),
 )
 
 internal fun JSONObject.toPoll(): Poll {

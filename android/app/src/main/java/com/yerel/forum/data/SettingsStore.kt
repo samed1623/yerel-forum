@@ -30,6 +30,8 @@ data class AppSettings(
     /** Telefona en son bildirim gönderilen zaman (ms) — arka plan işi kullanır */
     val noticePushed: Long = 0,
     val pushEnabled: Boolean = true,
+    /** Tarihleri "5 dk önce" biçiminde göster (kapalıysa MyBB: "Bugün, 14:05") */
+    val relativeDates: Boolean = false,
 ) {
     val isConfigured get() = address.isNotBlank()
 
@@ -58,6 +60,7 @@ class SettingsStore(private val context: Context) {
         val noticeSeen = longPreferencesKey("notice_seen")
         val noticePushed = longPreferencesKey("notice_pushed")
         val push = booleanPreferencesKey("push_enabled")
+        val relDates = booleanPreferencesKey("relative_dates")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -73,12 +76,16 @@ class SettingsStore(private val context: Context) {
             noticeSeen = p[K.noticeSeen] ?: 0L,
             noticePushed = p[K.noticePushed] ?: 0L,
             pushEnabled = p[K.push] ?: true,
+            relativeDates = p[K.relDates] ?: false,
         )
     }
 
     suspend fun markNoticesSeen(t: Long) = context.dataStore.edit { it[K.noticeSeen] = t }
     suspend fun markNoticesPushed(t: Long) = context.dataStore.edit { it[K.noticePushed] = t }
     suspend fun setPush(on: Boolean) = context.dataStore.edit { it[K.push] = on }
+    suspend fun setRelativeDates(on: Boolean) = context.dataStore.edit { it[K.relDates] = on }
+    /** Şifre değişince MyBB yeni oturum anahtarı verir */
+    suspend fun replaceToken(token: String) = context.dataStore.edit { it[K.token] = token }
 
     suspend fun saveServer(address: String, https: Boolean) = context.dataStore.edit {
         it[K.address] = address.trim(); it[K.https] = https

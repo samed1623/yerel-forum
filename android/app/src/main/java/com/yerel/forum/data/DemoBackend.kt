@@ -15,8 +15,12 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     private fun ago(ms: Long) = System.currentTimeMillis() - ms
 
     // ---- üyeler ----
-    private data class U(val uid: Int, val name: String, val group: Int, val reg: Long, var last: Long,
-                         var sig: String = "", var avatar: String = "")
+    private data class U(val uid: Int, var name: String, val group: Int, val reg: Long, var last: Long,
+                         var sig: String = "", var avatar: String = "",
+                         var title: String = "", var profile: ProfileFields = ProfileFields(),
+                         val buddies: MutableSet<Int> = mutableSetOf(), val ignored: MutableSet<Int> = mutableSetOf(),
+                         var invisible: Boolean = false, var ppp: Int = 20, var tpp: Int = 20,
+                         var pw: String? = null, var nameChanged: Long = 0)
 
     private val users = mutableListOf(
         U(1, "admin", 4, ago(400 * day), ago(5 * min), sig = "[b]Forum Yönetimi[/b] · Kurallar için [i]Duyurular[/i] forumuna bakın."),
@@ -138,10 +142,12 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             3 -> "Moderatör" to "#1E9E4A"
             else -> "Üye" to null
         }
-        return User(u.uid, u.name, title, stars, postnum, u.reg, gname, gcolor,
+        return User(u.uid, u.name, u.title.ifBlank { title }, stars, postnum, u.reg, gname, gcolor,
             threadnum = if (full) threads.count { it.uid == u.uid } else 0,
-            lastactive = u.last, online = System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3,
-            avatar = u.avatar, signature = u.sig, reputation = reps.filter { it.uid == u.uid }.sumOf { it.value })
+            lastactive = if (u.invisible) 0 else u.last,
+            online = !u.invisible && System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3,
+            avatar = u.avatar, signature = u.sig, reputation = reps.filter { it.uid == u.uid }.sumOf { it.value },
+            profile = u.profile)
     }
 
     private fun userBy(uid: Int) = users.first { it.uid == uid }
@@ -186,7 +192,8 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return BoardIndex(
             categories = forums.filter { it.cat }.map { c -> Category(c.fid, c.name, forums.filter { it.pid == c.fid }.map { it.out() }) },
             stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
-            online = users.filter { now - it.last < 15 * min }.map { userOut(it) },
+            online = users.filter { now - it.last < 15 * min && (!it.invisible || it == me) }.map { userOut(it) },
+            onlineBuddies = me?.let { m -> users.filter { it.uid in m.buddies && !it.invisible && now - it.last < 15 * min }.map { userOut(it) } } ?: emptyList(),
             unreadPms = me?.let { m -> pmsList.count { it.owner == m.uid && it.folder == 1 && !it.read } } ?: 0,
             latest = threads.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
                 .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) },
@@ -198,10 +205,11 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Forum bulunamadı")
         val list = threads.filter { it.fid == fid }.map { it.out() }
             .sortedWith(compareByDescending<ForumThread> { it.sticky }.thenByDescending { it.lastpost.dateline })
-        val pages = maxOf(1, (list.size + perPage - 1) / perPage)
+        val size = me?.tpp ?: perPage
+        val pages = maxOf(1, (list.size + size - 1) / size)
         val p = page.coerceIn(1, pages)
         return ForumPage(fid, f.name, f.desc, crumb(fid), forums.filter { it.pid == fid }.map { it.out() },
-            list.drop((p - 1) * perPage).take(perPage), p, pages)
+            list.drop((p - 1) * size).take(size), p, pages)
     }
 
     override suspend fun thread(tid: Int, page: Int): ThreadPage {
@@ -209,13 +217,15 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
         t.views++
         val all = posts.filter { it.tid == tid }.sortedBy { it.date }
-        val pages = maxOf(1, (all.size + perPage - 1) / perPage)
+        val size = me?.ppp ?: perPage
+        val pages = maxOf(1, (all.size + size - 1) / size)
         val p = page.coerceIn(1, pages)
         val mod = (me?.group ?: 0) >= 3
-        val out = all.drop((p - 1) * perPage).take(perPage).map {
+        val out = all.drop((p - 1) * size).take(size).map {
             val u = userBy(it.uid)
             Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u),
-                canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser)
+                canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser,
+                ignored = me?.ignored?.contains(it.uid) == true)
         }
         return ThreadPage(
             t.out().copy(canModerate = mod, canReply = me != null && (!t.closed || mod), subscribed = me?.let { (it.uid to tid) in subs } ?: false),
@@ -332,6 +342,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         if (username.isBlank() || password.isEmpty()) throw IOException("Kullanıcı adı ve şifre gir")
         val u = users.find { it.name.equals(username.trim(), true) }
             ?: U(users.maxOf { it.uid } + 1, username.trim(), 2, System.currentTimeMillis(), System.currentTimeMillis()).also { users.add(it) }
+        if (u.pw != null && u.pw != password) throw IOException("Kullanıcı adı veya şifre hatalı")
         u.last = System.currentTimeMillis()
         me = u
         if (u.uid != 1 && pmsList.none { it.owner == u.uid }) {
@@ -341,10 +352,99 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return Session("demo-${u.uid}", userOut(u, true))
     }
 
-    override suspend fun register(username: String, password: String, email: String): Session {
-        if (users.any { it.name.equals(username.trim(), true) }) { lag(); throw IOException("Bu kullanıcı adı alınmış") }
-        return login(username, password)
+    override suspend fun register(username: String, password: String, email: String, captchaId: String, captchaAnswer: String): Session {
+        lag()
+        if (captchaId.isNotEmpty() && (captchaId != lastCaptcha.first || captchaAnswer.trim() != lastCaptcha.second.toString()))
+            throw IOException("Güvenlik sorusunun cevabı yanlış")
+        if (users.any { it.name.equals(username.trim(), true) }) throw IOException("Bu kullanıcı adı alınmış")
+        if (password.length < 6) throw IOException("Şifre en az 6 karakter olmalı")
+        val s = login(username, password)
+        me?.pw = password
+        return s
     }
+
+    // ---- Parti 1: hesap ve güvenlik (demo) ----
+    private var lastCaptcha = "" to 0
+    override suspend fun captcha(): Captcha {
+        val a = (2..9).random(); val b = (2..9).random()
+        lastCaptcha = java.util.UUID.randomUUID().toString() to a + b
+        return Captcha(lastCaptcha.first, "$a + $b = ?")
+    }
+
+    override suspend fun changePassword(current: String, password: String): String? {
+        lag()
+        val u = requireMe()
+        if (u.pw != null && u.pw != current) throw IOException("Mevcut şifre yanlış")
+        if (password.length < 6) throw IOException("Yeni şifre en az 6 karakter olmalı")
+        u.pw = password
+        return null
+    }
+
+    override suspend fun changeUsername(username: String, password: String): User {
+        lag()
+        val u = requireMe()
+        if (u.pw != null && u.pw != password) throw IOException("Şifre yanlış")
+        val n = username.trim()
+        if (!Regex("^[\\p{L}\\p{N}_.-]{3,20}$").matches(n)) throw IOException("Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir")
+        if (users.any { it !== u && it.name.equals(n, true) }) throw IOException("Bu kullanıcı adı alınmış")
+        if (u.group < 3 && System.currentTimeMillis() - u.nameChanged < 30 * day) throw IOException("Kullanıcı adını 30 günde bir değiştirebilirsin")
+        u.name = n; u.nameChanged = System.currentTimeMillis()
+        return userOut(u, true)
+    }
+
+    override suspend fun uploadAvatar(bytes: ByteArray, mime: String, filename: String): User {
+        val r = upload(bytes, mime, filename, "")
+        val u = requireMe()
+        u.avatar = r.url
+        return userOut(u, true)
+    }
+
+    override suspend fun savePrefs(ppp: Int?, tpp: Int?, invisible: Boolean?) {
+        lag()
+        val u = requireMe()
+        val ok = setOf(10, 15, 20, 25, 30, 50)
+        if (ppp != null) { if (ppp !in ok) throw IOException("Geçersiz sayfa boyutu"); u.ppp = ppp }
+        if (tpp != null) { if (tpp !in ok) throw IOException("Geçersiz sayfa boyutu"); u.tpp = tpp }
+        if (invisible != null) u.invisible = invisible
+    }
+
+    override suspend fun account(): AccountInfo {
+        lag()
+        val u = requireMe()
+        return AccountInfo(users.filter { it.uid in u.buddies }.map { userOut(it, true) }, users.filter { it.uid in u.ignored }.map { userOut(it, true) },
+            u.ppp, u.tpp, u.invisible, true, "")
+    }
+
+    override suspend fun setBuddy(uid: Int, on: Boolean) {
+        lag(); val u = requireMe()
+        if (uid == u.uid) throw IOException("Kendini ekleyemezsin")
+        if (on) { u.buddies += uid; u.ignored -= uid } else u.buddies -= uid
+    }
+
+    override suspend fun setIgnore(uid: Int, on: Boolean) {
+        lag(); val u = requireMe()
+        if (uid == u.uid) throw IOException("Kendini engelleyemezsin")
+        if (on) { u.ignored += uid; u.buddies -= uid } else u.ignored -= uid
+    }
+
+    override suspend fun userContent(uid: Int, kind: String, page: Int): ResultPage {
+        lag()
+        val u = users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı")
+        fun plain(s: String) = s.replace(Regex("""\[[^\]]*\]"""), "").take(160)
+        val list = if (kind == "threads") threads.filter { it.uid == uid }.map { t ->
+            val first = posts.filter { it.tid == t.tid }.minBy { it.date }
+            SearchResult(t.tid, first.pid, t.subject, t.fid, forums.first { it.fid == t.fid }.name, uid, u.name, first.date, plain(first.message))
+        } else posts.filter { it.uid == uid }.map { x ->
+            val t = threads.first { it.tid == x.tid }
+            SearchResult(t.tid, x.pid, t.subject, t.fid, forums.first { it.fid == t.fid }.name, uid, u.name, x.date, plain(x.message))
+        }
+        return ResultPage(list.sortedByDescending { it.dateline }, 1, 1, list.size)
+    }
+
+    override suspend fun sendVerify(email: String?): String = throw IOException("Demo modunda e-posta yok")
+    override suspend fun verify(code: String) = throw IOException("Demo modunda e-posta yok")
+    override suspend fun lostPassword(username: String): String = throw IOException("Demo modunda e-posta yok; herhangi bir şifreyle giriş yapabilirsin")
+    override suspend fun resetPassword(username: String, code: String, password: String): Session = throw IOException("Demo modunda e-posta yok")
 
     override suspend fun user(uid: Int): User { lag(); return userOut(users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı"), true) }
 
@@ -425,9 +525,18 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return MemberPage(list, 1, 1, list.size)
     }
 
-    override suspend fun updateProfile(signature: String?, avatar: String?): User {
+    override suspend fun updateProfile(signature: String?, avatar: String?, customTitle: String?, profile: ProfileFields?): User {
         lag()
         val u = requireMe()
+        if (customTitle != null) {
+            if (customTitle.isNotBlank() && u.group < 3 && posts.count { it.uid == u.uid } < 50) throw IOException("Özel unvan için en az 50 mesaj gerekir")
+            u.title = customTitle.trim().take(40)
+        }
+        if (profile != null) {
+            if (profile.website.isNotBlank() && !Regex("^https?://\\S+$").matches(profile.website.trim())) throw IOException("Web sitesi http:// veya https:// ile başlamalı")
+            if (profile.birthday.isNotBlank() && !Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(profile.birthday)) throw IOException("Doğum tarihi YYYY-AA-GG biçiminde olmalı")
+            u.profile = profile.copy(location = profile.location.take(60), bio = profile.bio.take(1000))
+        }
         if (signature != null) u.sig = signature.take(500)
         if (avatar != null) {
             if (avatar.isNotBlank() && !Regex("^https?://\\S+$").matches(avatar.trim())) throw IOException("Avatar adresi http:// veya https:// ile başlamalı")
@@ -476,6 +585,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val m = requireMe()
         val t = users.find { it.name.equals(to.trim(), true) } ?: throw IOException("Alıcı bulunamadı")
         if (t.uid == m.uid) throw IOException("Kendine mesaj gönderemezsin")
+        if (m.uid in t.ignored) throw IOException("Bu üye senden özel mesaj almıyor")
         if (message.isBlank()) throw IOException("Mesaj boş olamaz")
         val now = System.currentTimeMillis()
         val subj = subject.ifBlank { "[Konusuz]" }

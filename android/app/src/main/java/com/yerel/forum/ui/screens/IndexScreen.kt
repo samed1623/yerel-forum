@@ -46,6 +46,9 @@ fun IndexScreen(vm: ForumViewModel) {
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             ) {
                 item { UpdateBanner(vm) }
+                if (vm.account?.emailVerified == false) item {
+                    InfoBar("📧 E-posta adresini doğrulaman gerekiyor; doğrulayana kadar yazamazsın.", "Doğrula") { vm.go(Screen.UserCP) }
+                }
                 if (vm.isDemo) item {
                     InfoBar("🧪 Demo modundasın. Veriler sahte ve sadece bu cihazda.", "Sunucu bağla") { vm.go(Screen.Settings) }
                 }
@@ -153,6 +156,10 @@ private fun StatsBox(vm: ForumViewModel) {
                     UserName(u.username, u.groupColor, size = 13) { vm.go(Screen.Profile(u.uid)) }
                     if (i < d.online.lastIndex) Text(",", fontSize = 13.sp)
                 }
+            }
+            if (d.onlineBuddies.isNotEmpty()) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("👥 Çevrimiçi arkadaşların: ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text(d.onlineBuddies.joinToString(", ") { it.username }, fontSize = 13.sp, color = board.link)
             }
             Text("Son 15 dakikadaki aktif üyeler.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }

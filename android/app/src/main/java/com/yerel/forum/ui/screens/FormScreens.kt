@@ -6,6 +6,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -141,7 +143,11 @@ fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
     var email by rememberSaveable { mutableStateOf("") }
     val uri = LocalUriHandler.current
     val info = vm.info
-    LaunchedEffect(tab) { vm.clearAuthError() }
+    var answer by rememberSaveable { mutableStateOf("") }
+    LaunchedEffect(tab) { vm.clearAuthError(); if (tab == 1) { answer = ""; vm.loadCaptcha() } }
+    // Hatalı denemeden sonra yeni soru al (sorular tek kullanımlık)
+    LaunchedEffect(vm.authError) { if (tab == 1 && vm.authError != null) { answer = ""; vm.loadCaptcha() } }
+    val needEmail = info?.requireEmail == true
 
     FormPage(vm) {
         TableBox(null) {
@@ -173,19 +179,37 @@ fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
                         isError = pass2.isNotEmpty() && pass2 != pass,
                         shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
-                    OutlinedTextField(email, { email = it.trim() }, label = { Text("E-posta (isteğe bağlı)") }, singleLine = true,
+                    OutlinedTextField(email, { email = it.trim() }, label = { Text(if (needEmail) "E-posta (doğrulama kodu gönderilir)" else "E-posta (şifre sıfırlamak için önerilir)") }, singleLine = true,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email),
                         shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    // Bot koruması
+                    val c = vm.captcha
+                    if (info?.captcha == true || vm.isDemo) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("🤖 Güvenlik sorusu: ${c?.question ?: "yükleniyor…"}", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            TextButton(onClick = { answer = ""; vm.loadCaptcha() }) { Text("Yenile") }
+                        }
+                        OutlinedTextField(answer, { answer = it.filter(Char::isDigit).take(3) }, label = { Text("Cevap") }, singleLine = true,
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    }
                 }
                 vm.authError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                val ok = user.isNotBlank() && pass.isNotEmpty() && (tab == 0 || pass == pass2)
+                val captchaOk = !(info?.captcha == true || vm.isDemo) || (vm.captcha != null && answer.isNotEmpty())
+                val ok = user.isNotBlank() && pass.isNotEmpty() &&
+                    (tab == 0 || (pass == pass2 && pass.length >= 6 && captchaOk && (!needEmail || email.contains('@'))))
+                if (tab == 1 && pass.isNotEmpty() && pass.length < 6) Text("Şifre en az 6 karakter olmalı", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
                 Button(
-                    onClick = { if (tab == 0) vm.login(user, pass) else vm.register(user, pass, email) },
+                    onClick = { if (tab == 0) vm.login(user, pass) else vm.register(user, pass, email, vm.captcha?.id ?: "", answer) },
                     enabled = ok && !vm.authBusy, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (vm.authBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     else Text(if (tab == 0) "Giriş Yap" else "Kayıt Ol")
                 }
+                if (tab == 0) TextButton(onClick = {
+                    val url = info?.lostpwUrl
+                    if (url != null) uri.openUri(url) else { vm.resetLost(); vm.go(Screen.LostPassword) }
+                }) { Text("Şifremi unuttum") }
                 }
             }
         }
@@ -193,6 +217,7 @@ fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
 }
 
 // ---------------- Profil (member.php?action=profile) ----------------
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(vm: ForumViewModel, uid: Int) {
     val s = vm.profile
@@ -215,8 +240,23 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                                 color = if (u.online) Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
-                    if (me != null && me.first != uid) Row(Modifier.padding(horizontal = 14.dp, vertical = 4.dp)) {
-                        Button(onClick = { vm.go(Screen.PmCompose(to = u.username)) }, shape = MaterialTheme.shapes.small) { Text("✉ Özel Mesaj Gönder") }
+                    if (me != null && me.first != uid) {
+                        val acc = vm.account
+                        val isBuddy = acc?.buddies?.any { it.uid == uid } == true
+                        val isIgnored = acc?.ignored?.any { it.uid == uid } == true
+                        FlowRow(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = { vm.go(Screen.PmCompose(to = u.username)) }, shape = MaterialTheme.shapes.small) { Text("✉ Özel Mesaj") }
+                            OutlinedButton(onClick = { vm.setBuddy(uid, !isBuddy) }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) {
+                                Text(if (isBuddy) "👥 Arkadaşlıktan çıkar" else "👥 Arkadaş ekle")
+                            }
+                            OutlinedButton(onClick = { vm.setIgnore(uid, !isIgnored) }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) {
+                                Text(if (isIgnored) "🚫 Engeli kaldır" else "🚫 Engelle", color = if (isIgnored) Color.Unspecified else MaterialTheme.colorScheme.error)
+                            }
+                        }
+                    }
+                    Row(Modifier.padding(horizontal = 6.dp)) {
+                        TextButton(onClick = { vm.go(Screen.UserContent(uid, "posts", u.username)) }) { Text("Tüm mesajları") }
+                        TextButton(onClick = { vm.go(Screen.UserContent(uid, "threads", u.username)) }) { Text("Tüm konuları") }
                     }
                     Tcat("Forum Bilgileri")
                     InfoRow("Grup", u.groupName, 0)
@@ -225,6 +265,22 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                     InfoRow("Toplam mesaj", "${u.postnum}", 3)
                     InfoRow("Toplam konu", "${u.threadnum}", 4)
                     InfoRow("İtibar", "${vm.rep.data?.reputation ?: u.reputation}", 5)
+                    val pf = u.profile
+                    if (pf.location.isNotBlank() || pf.birthday.isNotBlank() || pf.website.isNotBlank() || pf.bio.isNotBlank()) {
+                        Tcat("Hakkında")
+                        var row = 0
+                        if (pf.location.isNotBlank()) InfoRow("Konum", pf.location, row++)
+                        if (pf.birthday.isNotBlank()) InfoRow("Doğum günü", birthdayText(pf.birthday), row++)
+                        if (pf.website.isNotBlank()) {
+                            val uri = LocalUriHandler.current
+                            Row(Modifier.fillMaxWidth().background(rowColor(row++)).clickable { runCatching { uri.openUri(pf.website) } }
+                                .padding(horizontal = 14.dp, vertical = 9.dp)) {
+                                Text("Web sitesi", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+                                Text(pf.website, fontSize = 13.sp, color = board.link, maxLines = 1)
+                            }
+                        }
+                        if (pf.bio.isNotBlank()) Text(pf.bio, Modifier.fillMaxWidth().background(rowColor(row)).padding(14.dp), fontSize = 13.sp)
+                    }
                     if (u.signature.isNotBlank()) {
                         Tcat("İmza")
                         BBText(u.signature, Modifier.padding(14.dp))
@@ -343,3 +399,75 @@ fun EditPostScreen(vm: ForumViewModel) {
         }
     }
 }
+
+
+// ---------------- Şifremi unuttum (member.php?action=lostpw) ----------------
+@Composable
+fun LostPasswordScreen(vm: ForumViewModel) {
+    var user by rememberSaveable { mutableStateOf("") }
+    var code by rememberSaveable { mutableStateOf("") }
+    var pass by rememberSaveable { mutableStateOf("") }
+    var pass2 by rememberSaveable { mutableStateOf("") }
+    FormPage(vm) {
+        TableBox("Şifremi Unuttum", subtitle = if (vm.lostStep == 0) "1/2 · Kullanıcı adını gir" else "2/2 · E-postana gelen kod") {
+            Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (vm.info?.email == false && !vm.isDemo) InfoBar("Bu sunucuda e-posta ayarlı değil. Şifreni sıfırlamak için forum yöneticisine başvur.")
+                OutlinedTextField(user, { user = it.take(60) }, label = { Text("Kullanıcı adı veya e-posta") }, singleLine = true,
+                    enabled = vm.lostStep == 0, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                if (vm.lostStep == 0) {
+                    Button(onClick = { vm.lostPassword(user) }, enabled = user.isNotBlank() && !vm.accBusy,
+                        shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) { Text("Sıfırlama kodu gönder") }
+                } else {
+                    vm.lostMessage?.let { Text(it, fontSize = 13.sp) }
+                    OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("6 haneli kod") }, singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pass, { pass = it }, label = { Text("Yeni şifre (en az 6)") }, singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    OutlinedTextField(pass2, { pass2 = it }, label = { Text("Yeni şifre (tekrar)") }, singleLine = true, isError = pass2.isNotEmpty() && pass2 != pass,
+                        visualTransformation = PasswordVisualTransformation(), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    Button(onClick = { vm.resetPassword(user, code, pass) }, enabled = code.length == 6 && pass.length >= 6 && pass == pass2 && !vm.accBusy,
+                        shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) { Text("Şifreyi değiştir ve giriş yap") }
+                    TextButton(onClick = { vm.resetLost() }) { Text("Baştan başla") }
+                }
+                vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+// ---------------- Üyenin mesajları / konuları ----------------
+@Composable
+fun UserContentScreen(vm: ForumViewModel, uid: Int, kind: String, name: String) {
+    val s = vm.userContent
+    FormPage(vm) {
+        val d = s.data
+        TableBox(if (kind == "threads") "$name adlı üyenin konuları" else "$name adlı üyenin mesajları", subtitle = d?.let { "${it.total} sonuç" }) {
+            when {
+                d == null && s.error != null -> ErrorBox(s.error) { vm.loadUserContent(uid, kind, 1) }
+                d == null -> LoadingBox()
+                d.results.isEmpty() -> Text("Hiç yok.", Modifier.padding(16.dp), fontSize = 13.sp)
+                else -> d.results.forEachIndexed { i, r ->
+                    if (i > 0) RowDivider()
+                    Column(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Thread(r.tid)) }.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Text(r.subject, color = board.link, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        if (r.snippet.isNotBlank()) Text(r.snippet, fontSize = 13.sp, maxLines = 2)
+                        Text("${r.forumName} · ${mybbDate(r.dateline)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        s.data?.let { d -> Pager(d.page, d.pages) { vm.loadUserContent(uid, kind, it) } }
+    }
+}
+
+/** "2000-05-17" → "17 Mayıs 2000 (26 yaşında)" */
+fun birthdayText(iso: String): String = runCatching {
+    val (y, m, d) = iso.split("-").map { it.toInt() }
+    val months = listOf("Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran", "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık")
+    val now = java.util.Calendar.getInstance()
+    var age = now.get(java.util.Calendar.YEAR) - y
+    val nm = now.get(java.util.Calendar.MONTH) + 1; val nd = now.get(java.util.Calendar.DAY_OF_MONTH)
+    if (nm < m || (nm == m && nd < d)) age--
+    "$d ${months[m - 1]} $y ($age yaşında)"
+}.getOrDefault(iso)
