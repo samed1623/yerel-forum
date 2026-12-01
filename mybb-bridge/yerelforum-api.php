@@ -281,7 +281,8 @@ $page = max(1, (int)($_GET['page'] ?? 1));
 
 if ($method === 'GET' && $route === '/api/info') {
     yf_out(['name' => $mybb->settings['bbname'], 'software' => 'mybb', 'version' => $mybb->version,
-            'canRegister' => false, 'registerUrl' => $mybb->settings['bburl'] . '/member.php?action=register',
+            'canRegister' => false, 'registerUrl' => empty($mybb->settings['disableregs']) ? $mybb->settings['bburl'] . '/member.php?action=register' : null,
+            'closed' => !empty($mybb->settings['boardclosed']), 'closedMessage' => !empty($mybb->settings['boardclosed']) ? (string)$mybb->settings['boardclosed_reason'] : '',
             'lostpwUrl' => $mybb->settings['bburl'] . '/member.php?action=lostpw', 'captcha' => false, 'email' => false]);
 }
 
@@ -312,7 +313,7 @@ if ($method === 'GET' && $route === '/api/index') {
     }
     $buddyIds = $u ? array_filter(array_map('intval', explode(',', (string)$u['buddylist']))) : [];
     $onlineBuddies = array_values(array_filter($online, function ($x) use ($buddyIds) { return in_array($x['uid'], $buddyIds, true); }));
-    yf_out(['icons' => yf_icons(), 'onlineBuddies' => $onlineBuddies, 'unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
+    yf_out(['announcements' => yf_active_announcements(0), 'icons' => yf_icons(), 'onlineBuddies' => $onlineBuddies, 'unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
             'stats' => ['members' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'],
                         'newestMember' => $stats['lastuid'] ? ['uid' => (int)$stats['lastuid'], 'username' => $stats['lastusername']] : null],
             'online' => $online]);
@@ -340,7 +341,9 @@ if ($method === 'GET' && preg_match('#^/api/forum/(\d+)$#', $route, $m)) {
                                 'limit' => $tpp, 'limit_start' => ($page - 1) * $tpp]);
         while ($t = $db->fetch_array($q)) $threads[] = yf_thread_out($t, $u);
     }
-    yf_out(['prefixes' => yf_prefixes_for($fid, $u), 'forum' => ['fid' => $fid, 'name' => $f['name'], 'description' => strip_tags($f['description']), 'breadcrumb' => yf_breadcrumb($all, $fid)],
+    yf_out(['prefixes' => yf_prefixes_for($fid, $u), 'announcements' => yf_active_announcements($fid),
+            'forum' => ['fid' => $fid, 'name' => $f['name'], 'description' => strip_tags($f['description']), 'breadcrumb' => yf_breadcrumb($all, $fid),
+                        'canPostThreads' => $u && yf_can($perms, $fid, 'canpostthreads') && (int)$f['open'] === 1],
             'subforums' => $subs, 'threads' => $threads, 'page' => $page, 'pages' => $pages]);
 }
 
@@ -1148,19 +1151,6 @@ if ($method === 'POST' && preg_match('#^/api/modcp/(queue|trash)/(\d+)/(approve|
     yf_out(['ok' => true]);
 }
 
-if ($method === 'POST' && preg_match('#^/api/admin/forums/(\d+)/settings$#', $route, $m)) {
-    $u = yf_require_user(); yf_as_user($u);
-    if (empty($mybb->usergroup['cancp'])) yf_fail(403, 'Sadece yöneticiler');
-    $f = get_forum((int)$m[1]);
-    if (!$f) yf_fail(404, 'Forum bulunamadı');
-    $b = yf_body(); $upd = [];
-    if (isset($b['modposts'])) $upd['modposts'] = $b['modposts'] ? 1 : 0;
-    if (isset($b['modthreads'])) $upd['modthreads'] = $b['modthreads'] ? 1 : 0;
-    if ($upd) { $db->update_query('forums', $upd, 'fid=' . (int)$f['fid']); $cache->update_forums(); }
-    $f = array_merge($f, $upd);
-    yf_out(['fid' => (int)$f['fid'], 'modposts' => (bool)$f['modposts'], 'modthreads' => (bool)$f['modthreads']]);
-}
-
 // ---------- Uyarılar (warnings.php) ----------
 function yf_warn_max() { global $mybb; return max(1, (int)($mybb->settings['maxwarningpoints'] ?? 10)); }
 if ($method === 'GET' && preg_match('#^/api/user/(\d+)/warnings$#', $route, $m)) {
@@ -1257,6 +1247,297 @@ if ($method === 'POST' && preg_match('#^/api/user/(\d+)/(ban|unban)$#', $route, 
         log_moderator_action(['uid' => (int)$target['uid'], 'username' => $target['username']], 'Yerel Forum: yasak kaldırıldı');
     }
     yf_out(yf_user(get_user((int)$target['uid']), true));
+}
+
+// ================= Parti 4: Yönetim Paneli (MyBB ACP tabloları üzerinden) =================
+// Yetki: kullanıcının grubunda "cancp" (yönetim paneline erişim) açık olmalı.
+/** Yönetim kaydı: MyBB'nin "adminlog" tablosuna (ACP → Araçlar → Yönetici Kayıtları'nda görünür) */
+function yf_admin_log($text) {
+    global $db, $mybb;
+    $db->insert_query('adminlog', ['uid' => (int)$mybb->user['uid'], 'ipaddress' => $db->escape_binary(my_inet_pton(get_ip())), 'dateline' => TIME_NOW,
+        'module' => 'yerelforum', 'action' => 'app', 'data' => $db->escape_string(my_serialize([my_substr($text, 0, 200)]))]);
+}
+function yf_require_admin() {
+    global $mybb;
+    $u = yf_require_user();
+    yf_as_user($u);
+    if (empty($mybb->usergroup['cancp'])) yf_fail(403, 'Sadece yöneticiler');
+    return $u;
+}
+// Uygulamadaki izin adı → MyBB usergroups / forumpermissions sütunu
+const YF_PERM_MAP = ['canView' => 'canview', 'canPostThreads' => 'canpostthreads', 'canPostReplies' => 'canpostreplys', 'canPm' => 'cansendpms',
+    'canSearch' => 'cansearch', 'canUpload' => 'canpostattachments', 'canRate' => 'canratethreads', 'canGiveRep' => 'cangivereputations',
+    'canEditOwn' => 'caneditposts', 'canDeleteOwn' => 'candeleteposts'];
+const YF_FORUM_PERM_COLS = ['canview', 'canviewthreads', 'canonlyviewownthreads', 'candlattachments', 'canpostthreads', 'canpostreplys',
+    'canonlyreplyownthreads', 'canpostattachments', 'canratethreads', 'caneditposts', 'candeleteposts', 'candeletethreads', 'caneditattachments',
+    'canviewdeletionnotice', 'modposts', 'modthreads', 'mod_edit_posts', 'modattachments', 'canpostpolls', 'canvotepolls', 'cansearch'];
+function yf_group_out($g) {
+    global $db;
+    $o = ['gid' => (int)$g['gid'], 'name' => $g['title'], 'color' => (string)(yf_style_color($g['namestyle']) ?? ''),
+          'isMod' => !empty($g['canmodcp']), 'isAdmin' => !empty($g['cancp']), 'builtin' => (int)$g['type'] === 1,
+          'members' => (int)$db->fetch_field($db->simple_select('users', 'COUNT(*) AS c', 'usergroup=' . (int)$g['gid']), 'c')];
+    foreach (YF_PERM_MAP as $k => $col) $o[$k] = !empty($g[$col]);
+    return $o;
+}
+function yf_style_color($style) { return preg_match('/color:\s*(#[0-9a-fA-F]{3,6})/', (string)$style, $m) ? $m[1] : null; }
+function yf_forum_tree() {
+    global $db;
+    $rows = [];
+    $q = $db->simple_select('forums', '*', '', ['order_by' => 'disporder']);
+    while ($f = $db->fetch_array($q)) $rows[] = $f;
+    $perms = [];
+    $q = $db->simple_select('forumpermissions', 'fid,gid,canview,canpostthreads,canpostreplys');
+    while ($p = $db->fetch_array($q)) $perms[(int)$p['fid']][(int)$p['gid']] = ['canView' => !empty($p['canview']), 'canPostThreads' => !empty($p['canpostthreads']), 'canPostReplies' => !empty($p['canpostreplys'])];
+    $out = [];
+    $walk = function ($pid, $depth) use (&$walk, &$out, $rows, $perms, $db) {
+        foreach ($rows as $f) if ((int)$f['pid'] === $pid) {
+            $out[] = ['fid' => (int)$f['fid'], 'type' => $f['type'], 'pid' => (int)$f['pid'], 'name' => $f['name'], 'description' => strip_tags($f['description']),
+                'disporder' => (int)$f['disporder'], 'depth' => $depth, 'modposts' => !empty($f['modposts']), 'modthreads' => !empty($f['modthreads']),
+                'perms' => (object)($perms[(int)$f['fid']] ?? []), 'threads' => (int)$f['threads']];
+            $walk((int)$f['fid'], $depth + 1);
+        }
+    };
+    $walk(0, 0);
+    return $out;
+}
+function yf_ann_out($a) {
+    global $cache;
+    $forums = $cache->read('forums');
+    return ['aid' => (int)$a['aid'], 'fid' => (int)$a['fid'] > 0 ? (int)$a['fid'] : 0, 'forumName' => (int)$a['fid'] > 0 ? (string)($forums[$a['fid']]['name'] ?? '') : '',
+            'subject' => $a['subject'], 'message' => $a['message'], 'author' => yf_user(get_user($a['uid'])), 'dateline' => yf_ms($a['startdate']), 'end' => yf_ms($a['enddate'])];
+}
+/** Etkin duyurular: forumun kendisi + tüm forumlar (MyBB'de fid = -1) */
+function yf_active_announcements($fid) {
+    global $db;
+    $out = [];
+    $where = 'startdate<=' . TIME_NOW . ' AND (enddate=0 OR enddate>' . TIME_NOW . ') AND (fid=-1' . ($fid ? ' OR fid=' . (int)$fid : '') . ')';
+    $q = $db->simple_select('announcements', '*', $where, ['order_by' => 'startdate', 'order_dir' => 'DESC', 'limit' => 10]);
+    while ($a = $db->fetch_array($q)) $out[] = yf_ann_out($a);
+    return $out;
+}
+function yf_admin_settings() {
+    global $mybb;
+    $s = $mybb->settings;
+    return ['boardName' => $s['bbname'], 'description' => '', 'closed' => !empty($s['boardclosed']), 'closedMessage' => (string)$s['boardclosed_reason'],
+            'registration' => empty($s['disableregs']), 'floodSeconds' => (int)$s['postfloodsecs'], 'nameChangeDays' => null,
+            'minMessageLength' => (int)$s['minmessagelength'], 'floodSecondsEffective' => (int)$s['postfloodsecs'], 'nameChangeDaysEffective' => 0];
+}
+
+if ($method === 'GET' && $route === '/api/admin') {
+    yf_require_admin();
+    $stats = $cache->read('stats');
+    $groups = [];
+    foreach ((array)$cache->read('usergroups') as $g) $groups[] = yf_group_out($g);
+    $anns = [];
+    $q = $db->simple_select('announcements', '*', '', ['order_by' => 'startdate', 'order_dir' => 'DESC']);
+    while ($a = $db->fetch_array($q)) $anns[] = yf_ann_out($a);
+    $bw = [];
+    foreach ((array)$cache->read('badwords') as $w) $bw[] = ['id' => (int)$w['bid'], 'find' => $w['badword'], 'replace' => $w['replacement']];
+    yf_out(['stats' => ['users' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'], 'pms' => 0,
+                'queue' => (int)$stats['numunapprovedthreads'] + (int)$stats['numunapprovedposts'],
+                'reports' => (int)$db->fetch_field($db->simple_select('reportedcontent', 'COUNT(*) AS c', 'reportstatus=0'), 'c'),
+                'banned' => (int)$db->fetch_field($db->simple_select('banned', 'COUNT(*) AS c'), 'c'),
+                'online' => (int)$db->fetch_field($db->simple_select('sessions', 'COUNT(*) AS c', 'time>' . (TIME_NOW - 900)), 'c')],
+            'settings' => yf_admin_settings(), 'groups' => $groups, 'permKeys' => array_keys(YF_PERM_MAP),
+            'forumPermKeys' => ['canView', 'canPostThreads', 'canPostReplies'], 'forums' => yf_forum_tree(), 'announcements' => $anns, 'badwords' => $bw]);
+}
+
+if ($method === 'POST' && $route === '/api/admin/settings') {
+    $u = yf_require_admin();
+    $b = yf_body();
+    $map = [];
+    if (isset($b['boardName']) && trim($b['boardName']) !== '') $map['bbname'] = my_substr(trim($b['boardName']), 0, 60);
+    if (isset($b['closed'])) $map['boardclosed'] = $b['closed'] ? 1 : 0;
+    if (isset($b['closedMessage'])) $map['boardclosed_reason'] = my_substr((string)$b['closedMessage'], 0, 300);
+    if (isset($b['registration'])) $map['disableregs'] = $b['registration'] ? 0 : 1;
+    if (array_key_exists('floodSeconds', $b) && $b['floodSeconds'] !== null && $b['floodSeconds'] !== '') $map['postfloodsecs'] = max(0, min(600, (int)$b['floodSeconds']));
+    if (array_key_exists('minMessageLength', $b) && $b['minMessageLength'] !== null && $b['minMessageLength'] !== '') $map['minmessagelength'] = max(1, (int)$b['minMessageLength']);
+    foreach ($map as $name => $value) $db->update_query('settings', ['value' => $db->escape_string((string)$value)], "name='" . $db->escape_string($name) . "'");
+    rebuild_settings();
+    yf_admin_log('Yerel Forum: ayarlar ' . implode(',', array_keys($map)));
+    yf_out(yf_admin_settings());
+}
+
+function yf_forum_caches() {
+    global $cache;
+    $cache->update_forums(); $cache->update_forumpermissions();
+}
+if ($method === 'POST' && $route === '/api/admin/forums') {
+    yf_require_admin();
+    $b = yf_body();
+    $type = ($b['type'] ?? '') === 'c' ? 'c' : 'f';
+    $name = my_substr(trim((string)($b['name'] ?? '')), 0, 80);
+    if (my_strlen($name) < 2) yf_fail(400, 'Forum adı en az 2 karakter olmalı');
+    $pid = $type === 'c' ? 0 : (int)($b['pid'] ?? 0);
+    $parent = $pid ? get_forum($pid) : null;
+    if ($type === 'f' && !$parent) yf_fail(400, 'Forum bir kategorinin ya da forumun altında olmalı');
+    $order = (int)$db->fetch_field($db->simple_select('forums', 'MAX(disporder) AS m', "pid=$pid"), 'm') + 1;
+    $fid = $db->insert_query('forums', ['name' => $db->escape_string($name), 'description' => $db->escape_string(my_substr((string)($b['description'] ?? ''), 0, 300)),
+        'linkto' => '', 'type' => $type, 'pid' => $pid, 'parentlist' => '', 'disporder' => $order, 'active' => 1, 'open' => 1,
+        'allowmycode' => 1, 'allowsmilies' => 1, 'allowimgcode' => 1, 'allowvideocode' => 1, 'allowpicons' => 1, 'allowtratings' => 1,
+        'usepostcounts' => 1, 'usethreadcounts' => 1, 'showinjump' => 1, 'style' => 0, 'overridestyle' => 0, 'rulestype' => 0, 'rulestitle' => '', 'rules' => '',
+        'defaultdatecut' => 0, 'defaultsortby' => '', 'defaultsortorder' => '', 'password' => '', 'requireprefix' => 0, 'modposts' => 0, 'modthreads' => 0, 'mod_edit_posts' => 0, 'modattachments' => 0]);
+    $db->update_query('forums', ['parentlist' => $db->escape_string(($parent ? $parent['parentlist'] . ',' : '') . $fid)], "fid=$fid");
+    yf_forum_caches();
+    yf_admin_log('Yerel Forum: forum eklendi #' . $fid);
+    yf_out(['forums' => yf_forum_tree(), 'fid' => (int)$fid]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/admin/forums/(\d+)/(edit|delete|up|down|perms|settings)$#', $route, $m)) {
+    yf_require_admin();
+    $f = get_forum((int)$m[1]);
+    if (!$f) yf_fail(404, 'Forum bulunamadı');
+    $fid = (int)$f['fid'];
+    $b = yf_body();
+    switch ($m[2]) {
+        case 'edit': case 'settings':
+            $upd = [];
+            if (isset($b['name'])) { $n = my_substr(trim($b['name']), 0, 80); if (my_strlen($n) < 2) yf_fail(400, 'Forum adı en az 2 karakter olmalı'); $upd['name'] = $db->escape_string($n); }
+            if (isset($b['description'])) $upd['description'] = $db->escape_string(my_substr((string)$b['description'], 0, 300));
+            if (isset($b['modposts'])) $upd['modposts'] = $b['modposts'] ? 1 : 0;
+            if (isset($b['modthreads'])) $upd['modthreads'] = $b['modthreads'] ? 1 : 0;
+            if (isset($b['pid']) && $f['type'] === 'f' && (int)$b['pid'] !== (int)$f['pid']) {
+                $np = get_forum((int)$b['pid']);
+                if (!$np) yf_fail(400, 'Üst forum bulunamadı');
+                if (in_array((string)$fid, explode(',', $np['parentlist']), true)) yf_fail(400, 'Forum kendi altına taşınamaz');
+                $upd['pid'] = (int)$np['fid'];
+                // Bu forumun ve altındakilerin parentlist'ini yeniden yaz
+                $old = $f['parentlist'];
+                $new = $np['parentlist'] . ',' . $fid;
+                $q = $db->simple_select('forums', 'fid,parentlist', "CONCAT(',',parentlist,',') LIKE '%," . $fid . ",%'");
+                while ($r = $db->fetch_array($q)) $db->update_query('forums', ['parentlist' => $db->escape_string($new . substr($r['parentlist'], strlen($old)))], 'fid=' . (int)$r['fid']);
+            }
+            if ($upd) $db->update_query('forums', $upd, "fid=$fid");
+            if ($m[2] === 'settings') { yf_forum_caches(); $f = get_forum($fid); yf_out(['fid' => $fid, 'modposts' => !empty($f['modposts']), 'modthreads' => !empty($f['modthreads'])]); }
+            break;
+        case 'delete':
+            if ((int)$db->fetch_field($db->simple_select('forums', 'COUNT(*) AS c', "pid=$fid"), 'c')) yf_fail(409, 'Önce alt forumları sil ya da taşı');
+            $n = (int)$db->fetch_field($db->simple_select('threads', 'COUNT(*) AS c', "fid=$fid"), 'c');
+            if ($n) yf_fail(409, "Bu forumda $n konu var; önce konuları başka foruma taşı ya da sil");
+            $db->delete_query('forums', "fid=$fid");
+            $db->delete_query('forumpermissions', "fid=$fid");
+            $db->delete_query('moderators', "fid=$fid");
+            $db->delete_query('announcements', "fid=$fid");
+            $cache->update_moderators();
+            break;
+        case 'up': case 'down':
+            $sib = [];
+            $q = $db->simple_select('forums', 'fid,disporder', 'pid=' . (int)$f['pid'], ['order_by' => 'disporder']);
+            while ($r = $db->fetch_array($q)) $sib[] = (int)$r['fid'];
+            $i = array_search($fid, $sib, true); $j = $m[2] === 'up' ? $i - 1 : $i + 1;
+            if ($j >= 0 && $j < count($sib)) { [$sib[$i], $sib[$j]] = [$sib[$j], $sib[$i]]; }
+            foreach ($sib as $k => $x) $db->update_query('forums', ['disporder' => $k + 1], "fid=$x");
+            break;
+        case 'perms':
+            $g = $cache->read('usergroups')[(int)($b['gid'] ?? 0)] ?? null;
+            if (!$g) yf_fail(400, 'Grup bulunamadı');
+            if (!empty($g['cancp'])) yf_fail(400, 'Yöneticiler her forumu görür; izinleri değiştirilemez');
+            $db->delete_query('forumpermissions', "fid=$fid AND gid=" . (int)$g['gid']);
+            if (empty($b['reset'])) {
+                $row = ['fid' => $fid, 'gid' => (int)$g['gid']];
+                foreach (YF_FORUM_PERM_COLS as $c) if (array_key_exists($c, $g)) $row[$c] = (int)$g[$c];
+                foreach (['canView' => 'canview', 'canPostThreads' => 'canpostthreads', 'canPostReplies' => 'canpostreplys'] as $k => $c)
+                    if (isset($b[$k])) { $row[$c] = $b[$k] ? 1 : 0; if ($c === 'canview') $row['canviewthreads'] = $row[$c]; }
+                $db->insert_query('forumpermissions', $row);
+            }
+            break;
+    }
+    yf_forum_caches();
+    yf_admin_log('Yerel Forum: forum ' . $m[2] . ' #' . $fid);
+    yf_out(['forums' => yf_forum_tree()]);
+}
+
+if ($method === 'POST' && ($route === '/api/admin/groups' || preg_match('#^/api/admin/groups/(\d+)/(edit|delete)$#', $route, $m))) {
+    yf_require_admin();
+    $b = yf_body();
+    $groups = (array)$cache->read('usergroups');
+    if ($route === '/api/admin/groups') {
+        $name = my_substr(trim((string)($b['name'] ?? '')), 0, 40);
+        if (my_strlen($name) < 2) yf_fail(400, 'Grup adı en az 2 karakter olmalı');
+        $base = $db->fetch_array($db->simple_select('usergroups', '*', 'gid=' . (int)($b['copyFrom'] ?? 2)));
+        if (!$base) yf_fail(400, 'Grup bulunamadı');
+        unset($base['gid']);
+        $base['type'] = 2; $base['title'] = $name; $base['cancp'] = 0; $base['issupermod'] = 0;
+        $color = preg_match('/^#[0-9a-fA-F]{6}$/', (string)($b['color'] ?? '')) ? $b['color'] : '';
+        $base['namestyle'] = $color ? '<span style="color: ' . $color . ';">{username}</span>' : '{username}';
+        $db->insert_query('usergroups', array_map(function ($v) use ($db) { return $db->escape_string((string)$v); }, $base));
+    } else {
+        $gid = (int)$m[1];
+        $g = $groups[$gid] ?? null;
+        if (!$g) yf_fail(404, 'Grup bulunamadı');
+        if ($m[2] === 'delete') {
+            if ((int)$g['type'] === 1) yf_fail(400, 'Hazır gruplar silinemez');
+            $db->update_query('users', ['usergroup' => 2, 'displaygroup' => 0], "usergroup=$gid");
+            $db->delete_query('usergroups', "gid=$gid");
+            $db->delete_query('forumpermissions', "gid=$gid");
+        } else {
+            $upd = [];
+            if (isset($b['name'])) { $n = my_substr(trim($b['name']), 0, 40); if (my_strlen($n) < 2) yf_fail(400, 'Grup adı en az 2 karakter olmalı'); $upd['title'] = $db->escape_string($n); }
+            if (isset($b['color'])) {
+                if ($b['color'] !== '' && !preg_match('/^#[0-9a-fA-F]{6}$/', $b['color'])) yf_fail(400, 'Renk #RRGGBB biçiminde olmalı');
+                $upd['namestyle'] = $db->escape_string($b['color'] ? '<span style="color: ' . $b['color'] . ';">{username}</span>' : '{username}');
+            }
+            if (isset($b['isMod']) && empty($g['cancp']) && $gid !== 1) $upd['canmodcp'] = $b['isMod'] ? 1 : 0;
+            foreach (YF_PERM_MAP as $k => $col) if (isset($b[$k])) {
+                if (!empty($g['cancp'])) yf_fail(400, 'Yönetici grubunun izinleri kısıtlanamaz');
+                $upd[$col] = $b[$k] ? 1 : 0;
+            }
+            if ($upd) $db->update_query('usergroups', $upd, "gid=$gid");
+        }
+    }
+    $cache->update_usergroups(); $cache->update_forumpermissions();
+    yf_admin_log('Yerel Forum: grup ' . ($m[2] ?? 'eklendi'));
+    $out = [];
+    foreach ((array)$cache->read('usergroups') as $g) $out[] = yf_group_out($g);
+    yf_out(['groups' => $out]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/admin/users/(\d+)/group$#', $route, $m)) {
+    $u = yf_require_admin();
+    $t = get_user((int)$m[1]);
+    if (!$t) yf_fail(404, 'Üye bulunamadı');
+    $gid = (int)(yf_body()['gid'] ?? 0);
+    $g = $cache->read('usergroups')[$gid] ?? null;
+    if (!$g) yf_fail(400, 'Grup bulunamadı');
+    if ($gid === 1) yf_fail(400, 'Üye misafir grubuna alınamaz');
+    if ((int)$t['uid'] === (int)$u['uid']) yf_fail(400, 'Kendi grubunu değiştiremezsin (en az bir yönetici kalmalı)');
+    if (is_super_admin($t['uid']) && !is_super_admin($u['uid'])) yf_fail(403, 'Süper yöneticinin grubunu değiştiremezsin');
+    $db->update_query('users', ['usergroup' => $gid, 'displaygroup' => 0], 'uid=' . (int)$t['uid']);
+    $cache->update_moderators();
+    yf_admin_log('Yerel Forum: ' . $t['username'] . ' grubu → ' . $g['title']);
+    yf_out(yf_user(get_user((int)$t['uid']), true));
+}
+
+if ($method === 'POST' && ($route === '/api/admin/announcements' || preg_match('#^/api/admin/announcements/(\d+)/delete$#', $route, $m))) {
+    $u = yf_require_admin();
+    $b = yf_body();
+    if ($route !== '/api/admin/announcements') {
+        $db->delete_query('announcements', 'aid=' . (int)$m[1]);
+    } else {
+        $subject = my_substr(trim((string)($b['subject'] ?? '')), 0, 120);
+        $message = trim((string)($b['message'] ?? ''));
+        if (my_strlen($subject) < 3) yf_fail(400, 'Duyuru başlığı en az 3 karakter olmalı');
+        if ($message === '') yf_fail(400, 'Duyuru metni boş olamaz');
+        $fid = (int)($b['fid'] ?? 0);
+        if ($fid && !get_forum($fid)) yf_fail(400, 'Forum bulunamadı');
+        $days = max(0, min(3650, (int)($b['days'] ?? 0)));
+        $row = ['fid' => $fid ?: -1, 'subject' => $db->escape_string($subject), 'message' => $db->escape_string($message),
+                'enddate' => $days ? TIME_NOW + $days * 86400 : 0, 'allowhtml' => 0, 'allowmycode' => 1, 'allowsmilies' => 1];
+        if (!empty($b['aid'])) $db->update_query('announcements', $row, 'aid=' . (int)$b['aid']);
+        else $db->insert_query('announcements', $row + ['uid' => (int)$u['uid'], 'startdate' => TIME_NOW]);
+    }
+    yf_admin_log('Yerel Forum: duyuru');
+    $anns = [];
+    $q = $db->simple_select('announcements', '*', '', ['order_by' => 'startdate', 'order_dir' => 'DESC']);
+    while ($a = $db->fetch_array($q)) $anns[] = yf_ann_out($a);
+    yf_out(['announcements' => $anns]);
+}
+
+if ($method === 'GET' && preg_match('#^/api/announcement/(\d+)$#', $route, $m)) {
+    $a = $db->fetch_array($db->simple_select('announcements', '*', 'aid=' . (int)$m[1]));
+    if (!$a) yf_fail(404, 'Duyuru bulunamadı');
+    if ((int)$a['fid'] > 0 && !yf_can(yf_perms(yf_auth_user()), $a['fid'], 'canview')) yf_fail(403, 'Bu duyuruyu görme iznin yok');
+    yf_out(yf_ann_out($a));
 }
 
 // ---------- Anket oyu ----------
