@@ -15,15 +15,17 @@ class AuthRequiredException(msg: String) : IOException(msg)
 interface ForumBackend {
     suspend fun info(): ServerInfo
     suspend fun index(): BoardIndex
-    suspend fun forum(fid: Int, page: Int): ForumPage
-    suspend fun thread(tid: Int, page: Int): ThreadPage
-    suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft? = null, posthash: String = ""): ForumThread
-    suspend fun reply(tid: Int, message: String, posthash: String = ""): Post
+    suspend fun forum(fid: Int, page: Int, prefix: Int = 0): ForumPage
+    /** goto: null | "unread" | "last" */
+    suspend fun thread(tid: Int, page: Int, goto: String? = null): ThreadPage
+    suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft? = null, posthash: String = "",
+                          prefix: Int = 0, icon: Int = 0, draftId: Int = 0): ForumThread
+    suspend fun reply(tid: Int, message: String, posthash: String = "", icon: Int = 0, draftId: Int = 0): Post
     suspend fun login(username: String, password: String): Session
     suspend fun register(username: String, password: String, email: String, captchaId: String = "", captchaAnswer: String = ""): Session
     suspend fun user(uid: Int): User
-    suspend fun search(query: String): List<SearchResult>
-    suspend fun editPost(pid: Int, message: String): Post
+    suspend fun search(filter: SearchFilter): ResultPage
+    suspend fun editPost(pid: Int, message: String, reason: String = ""): Post
     suspend fun deletePost(pid: Int): DeleteResult
     /** action: stick | unstick | close | open | delete */
     suspend fun moderate(tid: Int, action: String): DeleteResult
@@ -58,6 +60,19 @@ interface ForumBackend {
     suspend fun verify(code: String)
     suspend fun lostPassword(username: String): String
     suspend fun resetPassword(username: String, code: String, password: String): Session
+
+    // ---- Parti 2: konu ve mesaj ----
+    suspend fun prefixes(fid: Int): Pair<List<Prefix>, List<PostIcon>>
+    suspend fun setPrefix(tid: Int, prefix: Int): ForumThread
+    suspend fun rate(tid: Int, rating: Int): RatingResult
+    suspend fun markRead(fid: Int)
+    /** mode: "new" | "today" */
+    suspend fun latest(mode: String, page: Int): LatestPage
+    suspend fun drafts(): List<Draft>
+    suspend fun saveDraft(d: Draft): Draft
+    suspend fun deleteDraft(did: Int)
+    suspend fun history(pid: Int): EditHistory
+    suspend fun report(pid: Int, reason: String)
 }
 
 /**
@@ -69,18 +84,20 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun info() = obj("/api/info").toInfo()
     override suspend fun index() = obj("/api/index").toIndex()
-    override suspend fun forum(fid: Int, page: Int) = obj("/api/forum/$fid?page=$page").toForumPage()
-    override suspend fun thread(tid: Int, page: Int) = obj("/api/thread/$tid?page=$page").toThreadPage()
+    override suspend fun forum(fid: Int, page: Int, prefix: Int) = obj("/api/forum/$fid?page=$page" + if (prefix > 0) "&prefix=$prefix" else "").toForumPage()
+    override suspend fun thread(tid: Int, page: Int, goto: String?) =
+        obj("/api/thread/$tid?page=$page" + (goto?.let { "&goto=$it" } ?: "")).toThreadPage()
     override suspend fun user(uid: Int) = obj("/api/user/$uid").toUser()
 
-    override suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft?, posthash: String) =
-        obj("/api/forum/$fid/newthread", JSONObject().put("subject", subject).put("message", message).put("posthash", posthash).apply {
+    override suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft?, posthash: String, prefix: Int, icon: Int, draftId: Int) =
+        obj("/api/forum/$fid/newthread", JSONObject().put("subject", subject).put("message", message).put("posthash", posthash)
+            .put("prefix", prefix).put("icon", icon).put("draftId", draftId).apply {
             if (poll != null) put("poll", JSONObject().put("question", poll.question)
                 .put("options", org.json.JSONArray(poll.options)).put("multiple", poll.multiple))
         }).toThread()
 
-    override suspend fun reply(tid: Int, message: String, posthash: String) =
-        obj("/api/thread/$tid/reply", JSONObject().put("message", message).put("posthash", posthash)).toPost()
+    override suspend fun reply(tid: Int, message: String, posthash: String, icon: Int, draftId: Int) =
+        obj("/api/thread/$tid/reply", JSONObject().put("message", message).put("posthash", posthash).put("icon", icon).put("draftId", draftId)).toPost()
 
     override suspend fun vote(tid: Int, options: List<Int>) =
         obj("/api/thread/$tid/vote", JSONObject().put("options", org.json.JSONArray(options))).toPoll()
@@ -96,7 +113,7 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
     /** multipart/form-data ile resim gönderir (Node sunucusu ve MyBB köprüsü aynı biçimi bekler) */
     override suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult {
         val o = JSONObject(multipart("/api/upload", bytes, mime, filename, posthash))
-        return UploadResult(o.optString("url"), o.optString("bbcode"))
+        return UploadResult(o.optString("url"), o.optString("bbcode"), o.optBoolean("isImage", true))
     }
 
     private suspend fun multipart(path: String, bytes: ByteArray, mime: String, filename: String, posthash: String): String =
@@ -182,11 +199,57 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
     override suspend fun resetPassword(username: String, code: String, password: String) =
         obj("/api/resetpw", JSONObject().put("username", username).put("code", code).put("password", password)).toSession()
 
-    override suspend fun search(query: String) =
-        obj("/api/search?q=" + URLEncoder.encode(query, "UTF-8")).toSearch()
+    override suspend fun search(filter: SearchFilter): ResultPage {
+        val q = buildString {
+            append("/api/search?page=${filter.page}&q=").append(URLEncoder.encode(filter.q, "UTF-8"))
+            if (filter.author.isNotBlank()) append("&author=").append(URLEncoder.encode(filter.author, "UTF-8"))
+            if (filter.fid > 0) append("&fid=${filter.fid}")
+            if (filter.days > 0) append("&days=${filter.days}")
+            if (filter.titlesOnly) append("&titles=1")
+            if (filter.sort != "date") append("&sort=${filter.sort}")
+        }
+        return obj(q).toResultPage()
+    }
 
-    override suspend fun editPost(pid: Int, message: String) =
-        obj("/api/post/$pid/edit", JSONObject().put("message", message)).toPost()
+    override suspend fun editPost(pid: Int, message: String, reason: String) =
+        obj("/api/post/$pid/edit", JSONObject().put("message", message).put("reason", reason)).toPost()
+
+    override suspend fun prefixes(fid: Int): Pair<List<Prefix>, List<PostIcon>> {
+        val o = obj("/api/prefixes?fid=$fid")
+        return o.optJSONArray("prefixes").list { it.toPrefix() } to o.optJSONArray("icons").list { it.toIcon() }
+    }
+
+    override suspend fun setPrefix(tid: Int, prefix: Int) = obj("/api/thread/$tid/prefix", JSONObject().put("prefix", prefix)).toThread()
+
+    override suspend fun rate(tid: Int, rating: Int): RatingResult {
+        val o = obj("/api/thread/$tid/rate", JSONObject().put("rating", rating))
+        return RatingResult(o.optDouble("rating", 0.0), o.optInt("numratings"), o.optInt("myRating"))
+    }
+
+    override suspend fun markRead(fid: Int) { obj("/api/markread", JSONObject().put("fid", fid)) }
+
+    override suspend fun latest(mode: String, page: Int): LatestPage {
+        val o = obj("/api/latest?mode=$mode&page=$page")
+        return LatestPage(o.optJSONArray("threads").list { LatestThread(it.toThread(), it.optString("forumName")) },
+            o.optInt("page", 1), o.optInt("pages", 1), o.optInt("total"))
+    }
+
+    override suspend fun drafts() = obj("/api/drafts").optJSONArray("drafts").list { it.toDraft() }
+
+    override suspend fun saveDraft(d: Draft) = obj("/api/drafts", JSONObject().apply {
+        if (d.did > 0) put("did", d.did)
+        put("type", d.type); put("fid", d.fid); put("tid", d.tid); put("subject", d.subject); put("message", d.message)
+        put("icon", d.icon); put("prefix", d.prefix)
+    }).toDraft()
+
+    override suspend fun deleteDraft(did: Int) { obj("/api/drafts/$did/delete", JSONObject()) }
+
+    override suspend fun history(pid: Int): EditHistory {
+        val o = obj("/api/post/$pid/history")
+        return EditHistory(o.getJSONObject("current").toHist(), o.optJSONArray("history").list { it.toHist() })
+    }
+
+    override suspend fun report(pid: Int, reason: String) { obj("/api/post/$pid/report", JSONObject().put("reason", reason)) }
 
     override suspend fun deletePost(pid: Int) = obj("/api/post/$pid/delete", JSONObject()).toDelete()
 

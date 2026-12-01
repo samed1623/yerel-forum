@@ -2,6 +2,7 @@ package com.yerel.forum.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -13,10 +14,13 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -71,6 +75,17 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                                 }
                             }
                         }
+                        if (d.prefixes.isNotEmpty()) item {
+                            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                FilterChip(selected = vm.forumPrefix == 0, onClick = { vm.loadForum(fid, 1, 0) }, label = { Text("Tümü") })
+                                d.prefixes.forEach { px ->
+                                    FilterChip(selected = vm.forumPrefix == px.id, onClick = { vm.loadForum(fid, 1, if (vm.forumPrefix == px.id) 0 else px.id) },
+                                        label = { PrefixBadge(px) })
+                                }
+                                if (vm.me != null) TextButton(onClick = { vm.markRead(fid) }) { Text("✓ Okundu say", fontSize = 13.sp) }
+                            }
+                        }
                         item {
                             TableBox(d.name, subtitle = d.description) {
                                 Tcat("Konu / Başlatan", "Yanıt · Gösterim")
@@ -103,14 +118,20 @@ private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
     Row(
         Modifier.fillMaxWidth()
             .background(if (t.sticky) b.sticky else rowColor(i))
-            .clickable { vm.go(Screen.Thread(t.tid)) }
+            .clickable { vm.go(Screen.Thread(t.tid, unread = t.unread)) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
-        StatusIcon(active = fresh, locked = t.closed, sticky = t.sticky)
+        StatusIcon(active = t.unread || (vm.me == null && fresh), locked = t.closed, sticky = t.sticky)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            Text(t.subject, color = b.link, fontWeight = if (t.sticky) FontWeight.Bold else FontWeight.SemiBold, fontSize = 15.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (t.icon > 0) PostIconView(vm.icons.find { it.id == t.icon }, 15)
+                t.prefix?.let { PrefixBadge(it) }
+            }
+            Text(t.subject, color = b.link, fontWeight = if (t.sticky || t.unread) FontWeight.Bold else FontWeight.Normal, fontSize = 15.sp)
+            if (t.unread) Text("➜ ilk okunmamış mesaj", fontSize = 11.sp, color = b.link)
+            if (t.numratings > 0) RatingStars(t.rating, t.numratings)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Başlatan: ", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 UserName(t.username, null, size = 12) { if (t.uid > 0) vm.go(Screen.Profile(t.uid)) }
@@ -127,4 +148,20 @@ private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
             Text("gösterim", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
+}
+
+/** [Soru] gibi renkli ön ek rozeti */
+@Composable
+fun PrefixBadge(p: com.yerel.forum.data.Prefix) {
+    val c = groupColor(p.color) ?: board.link
+    Text(p.name, color = androidx.compose.ui.graphics.Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold,
+        modifier = Modifier.background(c, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
+}
+
+/** ★★★★☆ 4.2 (5) */
+@Composable
+fun RatingStars(rating: Double, count: Int, size: Int = 12) {
+    val full = rating.toInt(); val half = rating - full >= 0.5
+    Text("★".repeat(full) + (if (half) "⯪" else "") + "☆".repeat((5 - full - (if (half) 1 else 0)).coerceAtLeast(0)) + "  ${"%.1f".format(rating)} ($count)",
+        fontSize = size.sp, color = board.star)
 }

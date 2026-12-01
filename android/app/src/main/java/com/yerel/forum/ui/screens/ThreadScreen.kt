@@ -4,6 +4,9 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
@@ -60,6 +63,17 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
     val listState = rememberLazyListState()
 
     // Son sayfaya / yeni mesaja gidildiğinde aşağı kaydır
+    // "İlk okunmamış mesaja git": odak mesajına kaydır (başlık, anket vb. öğelerden sonra)
+    LaunchedEffect(d?.focusPid, d?.page) {
+        val dd = d ?: return@LaunchedEffect
+        if (dd.focusPid > 0 && !vm.jumpToEnd) {
+            val i = dd.posts.indexOfFirst { it.pid == dd.focusPid }
+            if (i >= 0) {
+                val before = 2 + (if (dd.poll != null) 1 else 0) + (if (dd.thread.canModerate) 1 else 0) + (if (dd.pages > 1) 1 else 0)
+                listState.animateScrollToItem(before + i)
+            }
+        }
+    }
     LaunchedEffect(d, vm.jumpToEnd) {
         if (d != null && vm.jumpToEnd && !s.loading) {
             listState.animateScrollToItem((listState.layoutInfo.totalItemsCount - 1).coerceAtLeast(0))
@@ -67,6 +81,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
         }
     }
 
+    HistoryDialog(vm)
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
         PullToRefreshBox(
@@ -88,6 +103,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         item {
                             TableBox(d.thread.subject,
                                 subtitle = "${d.thread.replies} yanıt · ${d.thread.views} gösterim" + if (d.thread.closed) " · 🔒 Kilitli" else "") {
+                                ThreadHeaderExtras(vm, d.thread)
                                 if (vm.me != null) Row(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp),
                                     horizontalArrangement = Arrangement.End) {
                                     TextButton(onClick = { vm.toggleSubscribe(tid, !d.thread.subscribed) }) {
@@ -130,6 +146,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
     TableBox(null) {
         // tcat: tarih ve mesaj numarası
         Row(Modifier.fillMaxWidth().background(b.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
+            if (p.icon > 0) { PostIconView(vm.icons.find { it.id == p.icon }, 14); Spacer(Modifier.width(6.dp)) }
             Text(mybbDate(p.dateline), fontSize = 12.sp, color = b.onTcat, modifier = Modifier.weight(1f))
             Text("#$number", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = b.link)
         }
@@ -169,14 +186,21 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
                     androidx.compose.material3.LocalContentColor provides MaterialTheme.colorScheme.onSurfaceVariant,
                 ) { BBText(sig) }
             }
-            if (p.editdateline > 0) Text(
-                "Son düzenleme: ${mybbDate(p.editdateline)}" + (p.edituser?.let { " · $it" } ?: ""),
-                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 10.dp),
-            )
+            if (p.editdateline > 0) Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Son düzenleme: ${mybbDate(p.editdateline)}" + (p.edituser?.let { " · $it" } ?: "") +
+                    (if (p.editreason.isNotBlank()) " · Neden: ${p.editreason}" else ""),
+                    fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f, fill = false))
+                if (p.hasHistory) Text("  Geçmiş", fontSize = 11.sp, color = b.link, modifier = Modifier.clickable { vm.loadHistory(p.pid) })
+            }
         }
         // düğmeler
         var askDelete by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().background(b.trow1).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+        var askReport by remember { mutableStateOf(false) }
+        Row(Modifier.fillMaxWidth().background(b.trow1).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+            if (vm.me != null && vm.me?.first != p.uid) TextButton(onClick = { if (!p.reported) askReport = true }) {
+                Text(if (p.reported) "⚑ Bildirildi" else "⚑ Bildir", fontSize = 13.sp,
+                    color = if (p.reported) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
+            }
             if (p.canEdit) {
                 TextButton(onClick = { askDelete = true }) { Text("Sil", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { vm.startEdit(p) }) { Text("✎ Düzenle", fontSize = 13.sp) }
@@ -184,8 +208,11 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
             if (p.uid > 0 && vm.me != null && vm.me?.first != p.uid)
                 TextButton(onClick = { vm.go(Screen.PmCompose(to = p.username)) }) { Text("✉ ÖM", fontSize = 13.sp) }
             if (p.uid > 0) TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("Profil", fontSize = 13.sp) }
+            val inMq = p.pid in vm.multiQuote
+            TextButton(onClick = { vm.toggleMultiQuote(p) }) { Text(if (inMq) "✓ Çoklu" else "+❝", fontSize = 13.sp) }
             TextButton(onClick = { vm.quote(p.username, p.message) }) { Text("❝ Alıntı", fontSize = 13.sp) }
         }
+        if (askReport) ReportDialog(onSend = { reason -> vm.reportPost(p.pid, reason) { askReport = false } }, onClose = { askReport = false }, busy = vm.accBusy, error = vm.accError)
         if (askDelete) Confirm(
             title = if (number == 1) "Konuyu sil?" else "Mesajı sil?",
             text = if (number == 1) "Bu ilk mesaj; silinirse konunun tamamı silinir." else "Bu mesaj kalıcı olarak silinecek.",
@@ -208,13 +235,22 @@ private fun QuickReply(vm: ForumViewModel, canReply: Boolean, closed: Boolean) {
                     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
                         if (uri != null) vm.upload(uri, vm.composerHash) { bb -> vm.updateComposer(vm.composer.insertAtCursor(bb)) }
                     }
+                    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+                        if (uri != null) vm.uploadFile(uri, vm.composerHash) { bb -> vm.updateComposer(vm.composer.insertAtCursor(bb)) }
+                    }
+                    if (vm.multiQuote.isNotEmpty()) OutlinedButton(onClick = vm::insertMultiQuote, shape = MaterialTheme.shapes.small) {
+                        Text("❝ Seçilen ${vm.multiQuote.size} mesajı alıntıla")
+                    }
+                    if (vm.replyDraftId > 0) Text("💾 Taslaktan devam ediyorsun", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     BBEditor(vm.composer, vm::updateComposer, "Mesajını yaz… (MyCode / BBCode kullanabilirsin)",
                         onImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                        uploading = vm.uploading)
+                        uploading = vm.uploading,
+                        onFile = { filePicker.launch(arrayOf("application/pdf", "application/zip", "text/plain", "application/*", "audio/*", "video/*")) },
+                        icons = vm.icons, icon = vm.replyIcon, onIcon = { vm.replyIcon = it })
                     vm.sendError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${vm.me?.second} olarak yazıyorsun", fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.weight(1f))
+                        TextButton(onClick = vm::saveReplyDraft, enabled = vm.composer.text.isNotBlank() && !vm.accBusy) { Text("💾 Taslak") }
+                        Spacer(Modifier.weight(1f))
                         Button(onClick = vm::reply, enabled = !vm.sending && vm.composer.text.isNotBlank(), shape = MaterialTheme.shapes.small) {
                             if (vm.sending) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                             else Text("Yanıtı Gönder")
@@ -303,4 +339,87 @@ private fun PollBox(vm: ForumViewModel, tid: Int, poll: com.yerel.forum.data.Pol
             }
         }
     }
+}
+
+/** Başlık altı: ön ek (değiştirilebilir) + puanlama */
+@Composable
+private fun ThreadHeaderExtras(vm: ForumViewModel, t: com.yerel.forum.data.ForumThread) {
+    var pickPrefix by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            t.prefix?.let { PrefixBadge(it) }
+            if (t.canEditPrefix && t.prefixes.isNotEmpty())
+                Text(if (t.prefix == null) "+ Ön ek ekle" else "değiştir", fontSize = 12.sp, color = board.link, modifier = Modifier.clickable { pickPrefix = true })
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (t.numratings > 0) RatingStars(t.rating, t.numratings, 13) else Text("Henüz puanlanmadı", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Spacer(Modifier.weight(1f))
+            val me = vm.me
+            if (me != null && me.first != t.uid) {
+                if (t.myRating > 0) Text("Puanın: ${"★".repeat(t.myRating)}", fontSize = 12.sp, color = board.star)
+                else Row { (1..5).forEach { r -> Text("☆", fontSize = 20.sp, color = board.star, modifier = Modifier.clickable { vm.rateThread(t.tid, r) }.padding(horizontal = 2.dp)) } }
+            }
+        }
+    }
+    if (pickPrefix) AlertDialog(
+        onDismissRequest = { pickPrefix = false },
+        title = { Text("Konu ön eki") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Yok", modifier = Modifier.fillMaxWidth().clickable { vm.setThreadPrefix(t.tid, 0); pickPrefix = false }.padding(6.dp))
+                t.prefixes.forEach { p -> Row(Modifier.fillMaxWidth().clickable { vm.setThreadPrefix(t.tid, p.id); pickPrefix = false }.padding(6.dp)) { PrefixBadge(p) } }
+            }
+        },
+        confirmButton = { TextButton(onClick = { pickPrefix = false }) { Text("Kapat") } },
+    )
+}
+
+@Composable
+private fun ReportDialog(onSend: (String) -> Unit, onClose: () -> Unit, busy: Boolean, error: String?) {
+    var reason by remember { mutableStateOf("") }
+    val presets = listOf("Spam / reklam", "Hakaret veya taciz", "Yanlış foruma açılmış", "Uygunsuz içerik")
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("Mesajı moderatöre bildir") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                presets.forEach { pr -> Text("• $pr", fontSize = 14.sp, modifier = Modifier.fillMaxWidth().clickable { reason = pr }.padding(4.dp),
+                    fontWeight = if (reason == pr) FontWeight.Bold else FontWeight.Normal) }
+                androidx.compose.material3.OutlinedTextField(reason, { reason = it.take(300) }, label = { Text("Neden") }, minLines = 2, modifier = Modifier.fillMaxWidth())
+                error?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = { TextButton(onClick = { onSend(reason) }, enabled = reason.trim().length >= 3 && !busy) { Text("Bildir") } },
+        dismissButton = { TextButton(onClick = onClose) { Text("Vazgeç") } },
+    )
+}
+
+/** Düzenleme geçmişi penceresi */
+@Composable
+fun HistoryDialog(vm: ForumViewModel) {
+    val h = vm.history
+    if (!h.loading && h.data == null && h.error == null) return
+    AlertDialog(
+        onDismissRequest = vm::clearHistory,
+        title = { Text("Düzenleme geçmişi") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                when {
+                    h.loading -> LoadingBox()
+                    h.error != null -> Text(h.error, color = MaterialTheme.colorScheme.error)
+                    else -> {
+                        val d = h.data!!
+                        Text("Şimdiki hali · ${mybbDate(d.current.dateline)} · ${d.current.username}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        BBText(d.current.message)
+                        d.history.forEach { e ->
+                            RowDivider()
+                            Text("${mybbDate(e.dateline)} · ${e.username}" + (if (e.reason.isNotBlank()) " · ${e.reason}" else ""), fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            BBText(e.message)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = vm::clearHistory) { Text("Kapat") } },
+    )
 }

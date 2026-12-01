@@ -68,6 +68,12 @@ fun IndexScreen(vm: ForumViewModel) {
                             }
                         }
                         if (d.latest.isNotEmpty()) item { LatestBox(vm) }
+                        if (vm.me != null) item {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Latest("new")) }, shape = MaterialTheme.shapes.small) { Text("🆕 Yeni mesajlar") }
+                                androidx.compose.material3.TextButton(onClick = { vm.markRead(0) }) { Text("✓ Tümünü okundu say") }
+                            }
+                        }
                         item { StatsBox(vm) }
                     }
                 }
@@ -81,7 +87,7 @@ fun IndexScreen(vm: ForumViewModel) {
 @Composable
 fun ForumRow(vm: ForumViewModel, f: Forum, i: Int) {
     val b = board
-    val fresh = f.lastpost != null && System.currentTimeMillis() - f.lastpost.dateline < 24 * 3600_000L
+    val fresh = if (vm.me != null) f.unread else f.lastpost != null && System.currentTimeMillis() - f.lastpost.dateline < 24 * 3600_000L
     Row(
         Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Forum(f.fid)) }.padding(12.dp),
         verticalAlignment = Alignment.Top,

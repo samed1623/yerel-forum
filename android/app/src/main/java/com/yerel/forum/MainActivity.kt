@@ -155,6 +155,8 @@ class MainActivity : ComponentActivity() {
                             Screen.Subscriptions -> SubscriptionsScreen(vm)
                             is Screen.UserContent -> com.yerel.forum.ui.screens.UserContentScreen(vm, screen.uid, screen.kind, screen.name)
                             Screen.LostPassword -> com.yerel.forum.ui.screens.LostPasswordScreen(vm)
+                            is Screen.Latest -> com.yerel.forum.ui.screens.LatestScreen(vm, screen.mode)
+                            Screen.Drafts -> com.yerel.forum.ui.screens.DraftsScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
                         }
                     }

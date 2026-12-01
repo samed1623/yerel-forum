@@ -43,6 +43,7 @@ data class Forum(
     val posts: Int,
     val lastpost: LastPost?,
     val subforums: List<ForumRef>,
+    val unread: Boolean = false,
 )
 
 data class Category(val fid: Int, val name: String, val forums: List<Forum>)
@@ -56,6 +57,7 @@ data class BoardIndex(
     val latest: List<LatestThread> = emptyList(),
     val unreadPms: Int = 0,
     val onlineBuddies: List<User> = emptyList(),
+    val icons: List<PostIcon> = emptyList(),
 )
 
 data class LatestThread(val thread: ForumThread, val forumName: String)
@@ -63,6 +65,7 @@ data class LatestThread(val thread: ForumThread, val forumName: String)
 data class SearchResult(
     val tid: Int, val pid: Int, val subject: String, val fid: Int, val forumName: String,
     val uid: Int, val username: String, val dateline: Long, val snippet: String,
+    val replies: Int = 0, val prefix: Prefix? = null,
 )
 
 /** Mesaj silindiğinde: konu da gittiyse foruma dönülür */
@@ -115,7 +118,38 @@ data class ForumThread(
     val canModerate: Boolean = false,
     val canReply: Boolean = true,
     val subscribed: Boolean = false,
+    val prefix: Prefix? = null,
+    val icon: Int = 0,
+    val rating: Double = 0.0,
+    val numratings: Int = 0,
+    val unread: Boolean = false,
+    val myRating: Int = 0,
+    val canEditPrefix: Boolean = false,
+    val prefixes: List<Prefix> = emptyList(),
 )
+
+/** Konu ön eki: [Soru], [Çözüldü] … */
+data class Prefix(val id: Int, val name: String, val color: String)
+
+/** Mesaj ikonu: Node sunucusunda emoji, MyBB'de resim adresi */
+data class PostIcon(val id: Int, val emoji: String?, val url: String?)
+
+data class Draft(
+    val did: Int, val type: String, val fid: Int, val tid: Int, val subject: String, val message: String,
+    val icon: Int, val prefix: Int, val dateline: Long, val forumName: String, val threadSubject: String,
+)
+
+data class HistEntry(val message: String, val dateline: Long, val username: String, val reason: String)
+data class EditHistory(val current: HistEntry, val history: List<HistEntry>)
+
+/** Gelişmiş arama ölçütleri */
+data class SearchFilter(
+    val q: String = "", val author: String = "", val fid: Int = 0, val days: Int = 0,
+    val titlesOnly: Boolean = false, val sort: String = "date", val page: Int = 1,
+)
+
+data class LatestPage(val threads: List<LatestThread>, val page: Int, val pages: Int, val total: Int)
+data class RatingResult(val rating: Double, val numratings: Int, val myRating: Int)
 
 data class ForumPage(
     val fid: Int,
@@ -126,6 +160,7 @@ data class ForumPage(
     val threads: List<ForumThread>,
     val page: Int,
     val pages: Int,
+    val prefixes: List<Prefix> = emptyList(),
 )
 
 data class Post(
@@ -142,6 +177,10 @@ data class Post(
     val attachments: List<Attachment> = emptyList(),
     /** Yazar, okuyanın engel listesinde */
     val ignored: Boolean = false,
+    val icon: Int = 0,
+    val editreason: String = "",
+    val hasHistory: Boolean = false,
+    val reported: Boolean = false,
 )
 
 /** MyBB ek dosyası */
@@ -166,7 +205,7 @@ data class Notice(
 )
 data class NoticePage(val now: Long, val items: List<Notice>)
 
-data class UploadResult(val url: String, val bbcode: String)
+data class UploadResult(val url: String, val bbcode: String, val isImage: Boolean = true)
 
 data class ThreadPage(
     val thread: ForumThread,
@@ -175,6 +214,8 @@ data class ThreadPage(
     val page: Int,
     val pages: Int,
     val poll: Poll? = null,
+    /** "İlk okunmamış mesaja git" ile gelinen mesaj */
+    val focusPid: Int = 0,
 )
 
 data class Session(val token: String, val user: User)
@@ -222,7 +263,14 @@ internal fun JSONObject.toForum() = Forum(
         LastPost(it.optInt("tid"), it.str("subject"), it.optInt("uid"), it.str("username", "Misafir"), it.optLong("dateline"))
     },
     subforums = optJSONArray("subforums").list { it.toRef() },
+    unread = optBoolean("unread"),
 )
+
+internal fun JSONObject.toPrefix() = Prefix(optInt("id"), str("name"), str("color", "#1E88E5"))
+internal fun JSONObject.toIcon() = PostIcon(optInt("id"), strOrNull("emoji"), strOrNull("url"))
+internal fun JSONObject.toDraft() = Draft(optInt("did"), str("type", "thread"), optInt("fid"), optInt("tid"), str("subject"), str("message"),
+    optInt("icon"), optInt("prefix"), optLong("dateline"), str("forumName"), str("threadSubject"))
+internal fun JSONObject.toHist() = HistEntry(str("message"), optLong("dateline"), str("username"), str("reason"))
 
 internal fun JSONObject.toUser() = User(
     uid = optInt("uid"),
@@ -273,6 +321,7 @@ internal fun JSONObject.toIndex(): BoardIndex {
         latest = optJSONArray("latest").list { LatestThread(it.toThread(), it.str("forumName")) },
         unreadPms = optInt("unreadPms"),
         onlineBuddies = optJSONArray("onlineBuddies").list { it.toUser() },
+        icons = optJSONArray("icons").list { it.toIcon() },
     )
 }
 
@@ -287,6 +336,14 @@ internal fun JSONObject.toThread(): ForumThread {
         canModerate = optBoolean("canModerate"),
         canReply = optBoolean("canReply", true),
         subscribed = optBoolean("subscribed"),
+        prefix = optJSONObject("prefix")?.toPrefix(),
+        icon = optInt("icon"),
+        rating = optDouble("rating", 0.0).let { if (it.isNaN()) 0.0 else it },
+        numratings = optInt("numratings"),
+        unread = optBoolean("unread"),
+        myRating = optInt("myRating"),
+        canEditPrefix = optBoolean("canEditPrefix"),
+        prefixes = optJSONArray("prefixes").list { it.toPrefix() },
     )
 }
 
@@ -298,6 +355,7 @@ internal fun JSONObject.toForumPage(): ForumPage {
         subforums = optJSONArray("subforums").list { it.toForum() },
         threads = optJSONArray("threads").list { it.toThread() },
         page = optInt("page", 1), pages = optInt("pages", 1),
+        prefixes = optJSONArray("prefixes").list { it.toPrefix() },
     )
 }
 
@@ -312,6 +370,10 @@ internal fun JSONObject.toPost() = Post(
         Attachment(it.optInt("aid"), it.str("filename"), it.str("url"), it.optBoolean("isImage"))
     },
     ignored = optBoolean("ignored"),
+    icon = optInt("icon"),
+    editreason = str("editreason"),
+    hasHistory = optBoolean("hasHistory"),
+    reported = optBoolean("reported"),
 )
 
 internal fun JSONObject.toPoll(): Poll {
@@ -331,7 +393,8 @@ internal fun JSONObject.toNotices() = NoticePage(
 
 internal fun JSONObject.toSearch() = optJSONArray("results").list {
     SearchResult(it.getInt("tid"), it.optInt("pid"), it.str("subject"), it.optInt("fid"), it.str("forumName"),
-        it.optInt("uid"), it.str("username", "Misafir"), it.optLong("dateline"), it.str("snippet"))
+        it.optInt("uid"), it.str("username", "Misafir"), it.optLong("dateline"), it.str("snippet"),
+        it.optInt("replies"), it.optJSONObject("prefix")?.toPrefix())
 }
 
 internal fun JSONObject.toDelete() = DeleteResult(optBoolean("deletedThread") || optBoolean("deleted"), optInt("tid"), optInt("fid"))
@@ -344,6 +407,7 @@ internal fun JSONObject.toThreadPage(): ThreadPage {
         posts = getJSONArray("posts").list { it.toPost() },
         page = optInt("page", 1), pages = optInt("pages", 1),
         poll = optJSONObject("poll")?.toPoll(),
+        focusPid = optInt("focusPid"),
     )
 }
 

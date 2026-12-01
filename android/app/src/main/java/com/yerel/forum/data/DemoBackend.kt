@@ -47,10 +47,23 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     )
 
     private data class T(val tid: Int, val fid: Int, val subject: String, val uid: Int,
-                         var views: Int, var sticky: Boolean = false, var closed: Boolean = false)
+                         var views: Int, var sticky: Boolean = false, var closed: Boolean = false, var prefix: Int = 0)
 
     private data class P(val pid: Int, val tid: Int, val uid: Int, var message: String, val date: Long,
-                         var editDate: Long = 0, var editUser: String? = null)
+                         var editDate: Long = 0, var editUser: String? = null, var icon: Int = 0, var reason: String = "",
+                         val history: MutableList<HistEntry> = mutableListOf())
+
+    // ---- Parti 2 verileri ----
+    private val prefixList = listOf(Prefix(1, "Soru", "#1E88E5"), Prefix(2, "Çözüldü", "#2E9E4A"), Prefix(3, "Rehber", "#8E24AA"), Prefix(4, "Duyuru", "#CC0000"))
+    private fun prefixesFor(fid: Int) = prefixList.filter { it.id != 4 || fid == 2 }
+    private val iconList = listOf("💡", "❓", "❗", "😀", "😢", "😡", "👍", "👎", "❤️", "🔥").mapIndexed { i, e -> PostIcon(i + 1, e, null) }
+    private val ratings = mutableMapOf<Int, MutableMap<Int, Int>>(6 to mutableMapOf(2 to 5, 4 to 4, 6 to 5), 10 to mutableMapOf(4 to 4))
+    private val drafts = mutableListOf<Draft>()
+    private var nextDraft = 1
+    private val reads = mutableMapOf<Int, MutableMap<Int, Long>>()      // uid → (tid → zaman)
+    private var readAllAt = 0L
+    private val reported = mutableSetOf<Pair<Int, Int>>()                // (uid, pid)
+    private fun readTime(tid: Int): Long = me?.let { m -> maxOf(reads[m.uid]?.get(tid) ?: 0L, readAllAt, m.reg) } ?: Long.MAX_VALUE
 
     private val threads = mutableListOf(
         T(1, 2, "Forum kuralları — okumadan konu açmayın", 1, 812, sticky = true, closed = true),
@@ -155,8 +168,13 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     private fun T.out(): ForumThread {
         val ps = posts.filter { it.tid == tid }
         val last = ps.maxByOrNull { it.date }
+        val rs = ratings[tid].orEmpty()
+        val first = ps.minByOrNull { it.date }
         return ForumThread(tid, fid, subject, uid, userBy(uid).name, ps.minOf { it.date }, ps.size - 1, views, sticky, closed,
-            ThreadLast(last?.uid ?: uid, last?.let { userBy(it.uid).name } ?: "", last?.date ?: 0))
+            ThreadLast(last?.uid ?: uid, last?.let { userBy(it.uid).name } ?: "", last?.date ?: 0),
+            prefix = prefixList.find { it.id == prefix }, icon = first?.icon ?: 0,
+            rating = if (rs.isEmpty()) 0.0 else Math.round(rs.values.average() * 10) / 10.0, numratings = rs.size,
+            unread = me != null && last != null && last.uid != me?.uid && last.date > readTime(tid))
     }
 
     private fun descendants(fid: Int): List<Int> = forums.filter { it.pid == fid }.flatMap { listOf(it.fid) + descendants(it.fid) }
@@ -170,7 +188,8 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val lt = last?.let { l -> threads.first { it.tid == l.tid } }
         return Forum(fid, name, desc, ts.size, ps.size,
             last?.let { LastPost(lt!!.tid, lt.subject, it.uid, userBy(it.uid).name, it.date) },
-            forums.filter { it.pid == fid }.map { ForumRef(it.fid, it.name) })
+            forums.filter { it.pid == fid }.map { ForumRef(it.fid, it.name) },
+            unread = ts.any { it.out().unread })
     }
 
     private fun crumb(fid: Int): List<ForumRef> {
@@ -195,45 +214,61 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             online = users.filter { now - it.last < 15 * min && (!it.invisible || it == me) }.map { userOut(it) },
             onlineBuddies = me?.let { m -> users.filter { it.uid in m.buddies && !it.invisible && now - it.last < 15 * min }.map { userOut(it) } } ?: emptyList(),
             unreadPms = me?.let { m -> pmsList.count { it.owner == m.uid && it.folder == 1 && !it.read } } ?: 0,
+            icons = iconList,
             latest = threads.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
                 .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) },
         )
     }
 
-    override suspend fun forum(fid: Int, page: Int): ForumPage {
+    override suspend fun forum(fid: Int, page: Int, prefix: Int): ForumPage {
         lag()
         val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Forum bulunamadı")
-        val list = threads.filter { it.fid == fid }.map { it.out() }
+        val list = threads.filter { it.fid == fid && (prefix == 0 || it.prefix == prefix) }.map { it.out() }
             .sortedWith(compareByDescending<ForumThread> { it.sticky }.thenByDescending { it.lastpost.dateline })
         val size = me?.tpp ?: perPage
         val pages = maxOf(1, (list.size + size - 1) / size)
         val p = page.coerceIn(1, pages)
         return ForumPage(fid, f.name, f.desc, crumb(fid), forums.filter { it.pid == fid }.map { it.out() },
-            list.drop((p - 1) * size).take(size), p, pages)
+            list.drop((p - 1) * size).take(size), p, pages, prefixesFor(fid))
     }
 
-    override suspend fun thread(tid: Int, page: Int): ThreadPage {
+    override suspend fun thread(tid: Int, page: Int, goto: String?): ThreadPage {
         lag()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
         t.views++
         val all = posts.filter { it.tid == tid }.sortedBy { it.date }
         val size = me?.ppp ?: perPage
         val pages = maxOf(1, (all.size + size - 1) / size)
-        val p = page.coerceIn(1, pages)
+        var focus = 0
+        var pg = page
+        if (goto == "unread" && me != null) {
+            val rt = readTime(tid)
+            val i = all.indexOfFirst { it.date > rt }.let { if (it < 0) all.lastIndex else it }
+            pg = i / size + 1; focus = all.getOrNull(i)?.pid ?: 0
+        } else if (goto == "last") { pg = pages; focus = all.lastOrNull()?.pid ?: 0 }
+        val p = pg.coerceIn(1, pages)
         val mod = (me?.group ?: 0) >= 3
         val out = all.drop((p - 1) * size).take(size).map {
             val u = userBy(it.uid)
             Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u),
                 canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser,
-                ignored = me?.ignored?.contains(it.uid) == true)
+                ignored = me?.ignored?.contains(it.uid) == true, icon = it.icon, editreason = it.reason,
+                hasHistory = it.history.isNotEmpty() && me != null && (me?.uid == it.uid || mod),
+                reported = me?.let { m -> (m.uid to it.pid) in reported } == true)
         }
+        val shown = all.drop((p - 1) * size).take(size)
+        val before = t.out()
+        me?.let { m -> shown.lastOrNull()?.let { reads.getOrPut(m.uid) { mutableMapOf() }[tid] = maxOf(reads[m.uid]?.get(tid) ?: 0L, it.date) } }
         return ThreadPage(
-            t.out().copy(canModerate = mod, canReply = me != null && (!t.closed || mod), subscribed = me?.let { (it.uid to tid) in subs } ?: false),
-            crumb(t.fid), out, p, pages, pollOut(t),
+            before.copy(canModerate = mod, canReply = me != null && (!t.closed || mod), subscribed = me?.let { (it.uid to tid) in subs } ?: false,
+                myRating = me?.let { m -> ratings[tid]?.get(m.uid) } ?: 0, canEditPrefix = me != null && (me?.uid == t.uid || mod),
+                prefixes = prefixesFor(t.fid)),
+            crumb(t.fid), out, p, pages, pollOut(t), focus,
         )
     }
 
-    override suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft?, posthash: String): ForumThread {
+    override suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft?, posthash: String,
+                                   prefix: Int, icon: Int, draftId: Int): ForumThread {
         lag()
         val u = requireMe()
         if (subject.trim().length < 3) throw IOException("Konu başlığı en az 3 karakter olmalı")
@@ -243,9 +278,11 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             if (poll.question.trim().length < 3) throw IOException("Anket sorusu en az 3 karakter olmalı")
             if (opts.size < 2) throw IOException("Ankette en az 2 seçenek olmalı")
         }
-        val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0)
+        if (prefix != 0 && prefixesFor(fid).none { it.id == prefix }) throw IOException("Bu forumda bu ön ek kullanılamaz")
+        val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0, prefix = prefix)
         threads.add(t)
-        posts.add(P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis()))
+        posts.add(P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon))
+        if (draftId > 0) drafts.removeAll { it.did == draftId }
         if (poll != null && poll.question.isNotBlank()) polls[t.tid] = PollD(t.tid, poll.question.trim(), opts.take(20), poll.multiple)
         subs.add(u.uid to t.tid)
         return t.out()
@@ -317,20 +354,27 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         requireMe()
         val dir = java.io.File(cacheDir ?: throw IOException("Demo modunda yükleme yapılamadı"), "demo-uploads").apply { mkdirs() }
+        if (!mime.startsWith("image/")) {
+            val safe = filename.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").takeLast(80)
+            val f = java.io.File(dir, "${System.currentTimeMillis()}_$safe").apply { writeBytes(bytes) }
+            val kb = maxOf(1, bytes.size / 1024)
+            return UploadResult(f.toURI().toString(), "[url=${f.toURI()}]📎 $safe ($kb KB)[/url]", false)
+        }
         val ext = when (mime) { "image/png" -> "png"; "image/gif" -> "gif"; "image/webp" -> "webp"; else -> "jpg" }
         val f = java.io.File(dir, "img_${System.currentTimeMillis()}.$ext").apply { writeBytes(bytes) }
         val url = f.toURI().toString()
         return UploadResult(url, "[img]$url[/img]")
     }
 
-    override suspend fun reply(tid: Int, message: String, posthash: String): Post {
+    override suspend fun reply(tid: Int, message: String, posthash: String, icon: Int, draftId: Int): Post {
         lag()
         val u = requireMe()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
         if (t.closed && u.group == 2) throw IOException("Bu konu kilitli")
         if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
-        val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis())
+        val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
         posts.add(p)
+        if (draftId > 0) drafts.removeAll { it.did == draftId }
         subs.add(u.uid to tid)
         // Demo: abone olduğun konuya biri yanıt yazmış gibi yap (bildirim denemesi için)
         if (u.uid != 3) posts.add(P(nextPid++, tid, 3, "[quote=\"${u.name}\"]${message.trim().take(120)}[/quote]\nKatılıyorum! (demo otomatik yanıt) :)", System.currentTimeMillis() + 2000))
@@ -448,21 +492,32 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
 
     override suspend fun user(uid: Int): User { lag(); return userOut(users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı"), true) }
 
-    override suspend fun search(query: String): List<SearchResult> {
+    override suspend fun search(filter: SearchFilter): ResultPage {
         lag()
-        val q = query.trim().lowercase()
-        if (q.length < 3) throw IOException("Arama en az 3 karakter olmalı")
-        return threads.sortedByDescending { it.tid }.mapNotNull { t ->
-            val ps = posts.filter { it.tid == t.tid }
-            val hit = ps.firstOrNull { it.message.lowercase().contains(q) }
-            if (!t.subject.lowercase().contains(q) && hit == null) return@mapNotNull null
-            val x = hit ?: ps.first()
-            val plain = x.message.replace(Regex("""\[[^\]]*\]"""), "")
-            val i = plain.lowercase().indexOf(q).coerceAtLeast(0)
+        val q = filter.q.trim().lowercase()
+        if (q.length < 3 && filter.author.isBlank()) throw IOException("Arama en az 3 karakter olmalı (ya da yazar seç)")
+        val author = if (filter.author.isBlank()) null else users.find { it.name.equals(filter.author.trim(), true) }
+            ?: throw IOException("Bu kullanıcı adında üye yok")
+        val fids = if (filter.fid > 0) (listOf(filter.fid) + descendants(filter.fid)).toSet() else null
+        val since = if (filter.days > 0) System.currentTimeMillis() - filter.days * day else 0L
+        val list = threads.sortedByDescending { it.tid }.mapNotNull { t ->
+            if (fids != null && t.fid !in fids) return@mapNotNull null
+            val ps = posts.filter { it.tid == t.tid && it.date >= since && (author == null || it.uid == author.uid) }.sortedBy { it.date }
+            if (ps.isEmpty()) return@mapNotNull null
+            val hit = when {
+                q.isEmpty() -> ps.first()
+                t.subject.lowercase().contains(q) -> ps.first()
+                filter.titlesOnly -> null
+                else -> ps.firstOrNull { it.message.lowercase().contains(q) }
+            } ?: return@mapNotNull null
+            val plain = hit.message.replace(Regex("""\[[^\]]*\]"""), "")
+            val i = if (q.isEmpty()) 0 else plain.lowercase().indexOf(q).coerceAtLeast(0)
             val start = (i - 40).coerceAtLeast(0)
-            SearchResult(t.tid, x.pid, t.subject, t.fid, forums.first { it.fid == t.fid }.name, x.uid, userBy(x.uid).name,
-                x.date, (if (start > 0) "…" else "") + plain.drop(start).take(160))
-        }.take(50)
+            SearchResult(t.tid, hit.pid, t.subject, t.fid, forums.first { it.fid == t.fid }.name, hit.uid, userBy(hit.uid).name,
+                hit.date, (if (start > 0) "…" else "") + plain.drop(start).take(160), posts.count { it.tid == t.tid } - 1,
+                prefixList.find { it.id == t.prefix })
+        }.let { if (filter.sort == "replies") it.sortedByDescending { r -> r.replies } else it }
+        return ResultPage(list, 1, 1, list.size)
     }
 
     private fun canTouch(p: P): U {
@@ -471,14 +526,90 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return u
     }
 
-    override suspend fun editPost(pid: Int, message: String): Post {
+    override suspend fun editPost(pid: Int, message: String, reason: String): Post {
         lag()
         val p = posts.find { it.pid == pid } ?: throw IOException("Mesaj bulunamadı")
         val u = canTouch(p)
         if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
-        p.message = message.trim(); p.editDate = System.currentTimeMillis(); p.editUser = u.name
+        if (message.trim() != p.message) p.history.add(0, HistEntry(p.message, if (p.editDate > 0) p.editDate else p.date,
+            p.editUser ?: userBy(p.uid).name, p.reason))
+        p.message = message.trim(); p.editDate = System.currentTimeMillis(); p.editUser = u.name; p.reason = reason.trim().take(150)
         val a = userBy(p.uid)
-        return Post(p.pid, p.tid, a.uid, a.name, p.message, p.date, userOut(a), true, p.editDate, p.editUser)
+        return Post(p.pid, p.tid, a.uid, a.name, p.message, p.date, userOut(a), true, p.editDate, p.editUser, editreason = p.reason)
+    }
+
+    // ---- Parti 2 (demo) ----
+    override suspend fun prefixes(fid: Int) = prefixesFor(fid) to iconList
+
+    override suspend fun setPrefix(tid: Int, prefix: Int): ForumThread {
+        lag()
+        val u = requireMe()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        if (t.uid != u.uid && u.group < 3) throw IOException("Bu konunun ön ekini değiştiremezsin")
+        if (prefix != 0 && prefixesFor(t.fid).none { it.id == prefix }) throw IOException("Bu forumda bu ön ek kullanılamaz")
+        t.prefix = prefix
+        return t.out()
+    }
+
+    override suspend fun rate(tid: Int, rating: Int): RatingResult {
+        lag()
+        val u = requireMe()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        if (rating !in 1..5) throw IOException("Puan 1 ile 5 arasında olmalı")
+        if (t.uid == u.uid) throw IOException("Kendi konunu puanlayamazsın")
+        val rs = ratings.getOrPut(tid) { mutableMapOf() }
+        if (u.uid in rs) throw IOException("Bu konuyu zaten puanladın")
+        rs[u.uid] = rating
+        return RatingResult(Math.round(rs.values.average() * 10) / 10.0, rs.size, rating)
+    }
+
+    override suspend fun markRead(fid: Int) {
+        lag()
+        val u = requireMe()
+        val now = System.currentTimeMillis() + 5000
+        if (fid == 0) readAllAt = now
+        else { val fids = (listOf(fid) + descendants(fid)).toSet(); threads.filter { it.fid in fids }.forEach { reads.getOrPut(u.uid) { mutableMapOf() }[it.tid] = now } }
+    }
+
+    override suspend fun latest(mode: String, page: Int): LatestPage {
+        lag()
+        if (mode == "new") requireMe()
+        val list = threads.map { it.out() }.filter { if (mode == "new") it.unread else it.lastpost.dateline > System.currentTimeMillis() - day }
+            .sortedByDescending { it.lastpost.dateline }.map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) }
+        return LatestPage(list, 1, 1, list.size)
+    }
+
+    override suspend fun drafts(): List<Draft> { lag(); val u = requireMe(); return drafts.filter { it.did > 0 && draftOwner[it.did] == u.uid }.sortedByDescending { it.dateline } }
+    private val draftOwner = mutableMapOf<Int, Int>()
+
+    override suspend fun saveDraft(d: Draft): Draft {
+        lag()
+        val u = requireMe()
+        if (d.message.isBlank() && d.subject.isBlank()) throw IOException("Boş taslak kaydedilemez")
+        val did = if (d.did > 0 && draftOwner[d.did] == u.uid) d.did else nextDraft++
+        drafts.removeAll { it.did == did }
+        val saved = d.copy(did = did, dateline = System.currentTimeMillis(),
+            forumName = forums.find { it.fid == d.fid }?.name ?: "", threadSubject = threads.find { it.tid == d.tid }?.subject ?: "")
+        drafts.add(saved); draftOwner[did] = u.uid
+        return saved
+    }
+
+    override suspend fun deleteDraft(did: Int) { lag(); val u = requireMe(); if (draftOwner[did] == u.uid) drafts.removeAll { it.did == did } }
+
+    override suspend fun history(pid: Int): EditHistory {
+        lag()
+        val p = posts.find { it.pid == pid } ?: throw IOException("Mesaj bulunamadı")
+        canTouch(p)
+        return EditHistory(HistEntry(p.message, if (p.editDate > 0) p.editDate else p.date, p.editUser ?: userBy(p.uid).name, p.reason), p.history)
+    }
+
+    override suspend fun report(pid: Int, reason: String) {
+        lag()
+        val u = requireMe()
+        val p = posts.find { it.pid == pid } ?: throw IOException("Mesaj bulunamadı")
+        if (p.uid == u.uid) throw IOException("Kendi mesajını bildiremezsin")
+        if (reason.trim().length < 3) throw IOException("Bildirme nedenini yaz")
+        if (!reported.add(u.uid to pid)) throw IOException("Bu mesajı zaten bildirdin")
     }
 
     override suspend fun deletePost(pid: Int): DeleteResult {

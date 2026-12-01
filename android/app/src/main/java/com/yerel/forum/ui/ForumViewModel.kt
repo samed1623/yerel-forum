@@ -41,7 +41,11 @@ import kotlinx.coroutines.launch
 sealed interface Screen {
     data object Index : Screen
     data class Forum(val fid: Int, val page: Int = 1) : Screen
-    data class Thread(val tid: Int, val page: Int = 1, val lastPage: Boolean = false) : Screen
+    /** unread: "ilk okunmamış mesaja git" */
+    data class Thread(val tid: Int, val page: Int = 1, val lastPage: Boolean = false, val unread: Boolean = false) : Screen
+    /** mode: "new" (okunmamış) | "today" */
+    data class Latest(val mode: String) : Screen
+    data object Drafts : Screen
     data class NewThread(val fid: Int) : Screen
     data class Login(val register: Boolean = false) : Screen
     data class Profile(val uid: Int) : Screen
@@ -95,7 +99,9 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         when (s) {
             Screen.Index -> loadIndex()
             is Screen.Forum -> if (refresh || forum.data?.fid != s.fid) loadForum(s.fid, s.page)
-            is Screen.Thread -> if (refresh || thread.data?.thread?.tid != s.tid) loadThread(s.tid, s.page, s.lastPage)
+            is Screen.Thread -> if (refresh || thread.data?.thread?.tid != s.tid) loadThread(s.tid, s.page, s.lastPage, s.unread)
+            is Screen.Latest -> loadLatest(s.mode, 1)
+            Screen.Drafts -> loadDrafts()
             is Screen.Profile -> { loadProfile(s.uid); if (me != null) loadAccount() }
             Screen.Members -> loadMembers()
             is Screen.PmList -> loadPms(s.folder)
@@ -165,22 +171,25 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadIndex() {
-        load({ index = it; if (it.data != null) { refreshNoticeCount(); loadAccount() } }, index) { it.index() }
+        load({ index = it; it.data?.let { d -> refreshNoticeCount(); loadAccount(); if (d.icons.isNotEmpty()) icons = d.icons } }, index) { it.index() }
     }
 
-    fun loadForum(fid: Int, page: Int = 1) =
-        load({ forum = it }, if (forum.data?.fid == fid) forum else Load()) { it.forum(fid, page) }
+    /** Forumda ön eke göre süzme (0 = hepsi) */
+    var forumPrefix by mutableStateOf(0); private set
+    fun loadForum(fid: Int, page: Int = 1, prefix: Int = if (forum.data?.fid == fid) forumPrefix else 0) {
+        forumPrefix = prefix
+        load({ forum = it }, if (forum.data?.fid == fid) forum else Load()) { it.forum(fid, page, prefix) }
+    }
 
     /** Konu yüklenince en alta kaydırılsın mı (son sayfaya gidince / yanıt gönderince) */
     var jumpToEnd by mutableStateOf(false); private set
     fun consumeJump() { jumpToEnd = false }
 
-    fun loadThread(tid: Int, page: Int = 1, lastPage: Boolean = false) {
+    fun loadThread(tid: Int, page: Int = 1, lastPage: Boolean = false, unread: Boolean = false) {
         if (lastPage) jumpToEnd = true
-        if (thread.data?.thread?.tid != tid) { composer = TextFieldValue(""); sendError = null }
+        if (thread.data?.thread?.tid != tid) { composer = TextFieldValue(""); sendError = null; multiQuote = emptyMap(); replyDraftId = 0 }
         load({ thread = it }, if (thread.data?.thread?.tid == tid) thread else Load()) { api ->
-            val first = api.thread(tid, page)
-            if (lastPage && first.pages > first.page) api.thread(tid, first.pages) else first
+            api.thread(tid, page, when { unread -> "unread"; lastPage -> "last"; else -> null })
         }
     }
 
@@ -206,8 +215,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         sending = true; sendError = null
         viewModelScope.launch {
             try {
-                api.reply(tp.thread.tid, text, composerHash)
-                composer = TextFieldValue(""); composerHash = newPostHash()
+                api.reply(tp.thread.tid, text, composerHash, replyIcon, replyDraftId)
+                composer = TextFieldValue(""); composerHash = newPostHash(); replyIcon = 0; replyDraftId = 0; multiQuote = emptyMap()
                 sending = false
                 loadThread(tp.thread.tid, tp.pages, lastPage = true)
             } catch (e: CancellationException) {
@@ -220,12 +229,13 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newThread(fid: Int, subject: String, message: String, poll: com.yerel.forum.data.PollDraft? = null, posthash: String = "") {
+    fun newThread(fid: Int, subject: String, message: String, poll: com.yerel.forum.data.PollDraft? = null, posthash: String = "",
+                  prefix: Int = 0, icon: Int = 0, draftId: Int = 0) {
         val api = api() ?: return
         creating = true; createError = null
         viewModelScope.launch {
             try {
-                val t = api.newThread(fid, subject.trim(), message.trim(), poll, posthash)
+                val t = api.newThread(fid, subject.trim(), message.trim(), poll, posthash, prefix, icon, draftId)
                 creating = false
                 replace(Screen.Thread(t.tid))
             } catch (e: CancellationException) {
@@ -238,15 +248,101 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    // ---------------- arama ----------------
-    var search by mutableStateOf(Load<List<SearchResult>>()); private set
-    var searchQuery by mutableStateOf(""); private set
-
-    fun doSearch(q: String) {
-        searchQuery = q
-        if (q.trim().length < 3) { search = Load(error = "En az 3 karakter yaz"); return }
-        load({ search = it }, Load()) { it.search(q.trim()) }
+    // ================= Parti 2: konu ve mesaj =================
+    /** Mesaj ikonları (sunucudan; Node'da emoji, MyBB'de resim) */
+    var icons by mutableStateOf<List<com.yerel.forum.data.PostIcon>>(emptyList()); private set
+    var newThreadPrefixes by mutableStateOf<List<com.yerel.forum.data.Prefix>>(emptyList()); private set
+    fun loadPrefixes(fid: Int) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try { val (p, i) = api.prefixes(fid); newThreadPrefixes = p; if (i.isNotEmpty()) icons = i }
+            catch (e: CancellationException) { throw e } catch (_: Exception) { }
+        }
     }
+
+    var replyIcon by mutableStateOf(0)
+    var replyDraftId by mutableStateOf(0); private set
+
+    /** Çoklu alıntı: pid → (yazar, mesaj) */
+    var multiQuote by mutableStateOf<Map<Int, Pair<String, String>>>(emptyMap()); private set
+    fun toggleMultiQuote(p: Post) {
+        multiQuote = if (p.pid in multiQuote) multiQuote - p.pid else multiQuote + (p.pid to (p.username to p.message))
+    }
+    fun insertMultiQuote() {
+        val add = multiQuote.toSortedMap().values.joinToString("") { (u, m) -> com.yerel.forum.ui.screens.quoteFor(u, m) }
+        val t = composer.text.let { if (it.isNotBlank() && !it.endsWith("\n")) "$it\n" else it } + add
+        composer = TextFieldValue(t, TextRange(t.length))
+        multiQuote = emptyMap()
+    }
+
+    fun rateThread(tid: Int, rating: Int) = accAction("Puanın kaydedildi ⭐") { api ->
+        val r = api.rate(tid, rating)
+        thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(rating = r.rating, numratings = r.numratings, myRating = r.myRating))) }
+    }
+
+    fun setThreadPrefix(tid: Int, prefix: Int) = accAction("Ön ek güncellendi") { api ->
+        val t = api.setPrefix(tid, prefix)
+        thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(prefix = t.prefix))) }
+    }
+
+    fun markRead(fid: Int) = accAction(if (fid == 0) "Tüm forum okundu sayıldı" else "Forum okundu sayıldı") { api ->
+        api.markRead(fid)
+        if (fid == 0) loadIndex() else forum.data?.let { loadForum(it.fid, it.page) }
+        latest = Load()
+    }
+
+    var latest by mutableStateOf(Load<com.yerel.forum.data.LatestPage>()); private set
+    fun loadLatest(mode: String, page: Int) = load({ latest = it }, Load(latest.data)) { it.latest(mode, page) }
+
+    var drafts by mutableStateOf(Load<List<com.yerel.forum.data.Draft>>()); private set
+    fun loadDrafts() = load({ drafts = it }, Load(drafts.data)) { it.drafts() }
+
+    /** Konu taslağı ekrana yüklenirken kullanılır */
+    var openDraft by mutableStateOf<com.yerel.forum.data.Draft?>(null); private set
+    fun consumeDraft() { openDraft = null }
+
+    fun saveThreadDraft(d: com.yerel.forum.data.Draft, onSaved: (Int) -> Unit) = accAction("Taslak kaydedildi 💾") { api ->
+        onSaved(api.saveDraft(d).did)
+    }
+    fun saveReplyDraft() {
+        val tp = thread.data ?: return
+        if (composer.text.isBlank()) return
+        accAction("Yanıt taslağı kaydedildi 💾") { api ->
+            replyDraftId = api.saveDraft(com.yerel.forum.data.Draft(replyDraftId, "reply", tp.thread.fid, tp.thread.tid, "", composer.text, replyIcon, 0, 0, "", "")).did
+        }
+    }
+    fun deleteDraft(did: Int) = accAction("Taslak silindi") { api -> api.deleteDraft(did); drafts = Load(api.drafts()) }
+    fun resumeDraft(d: com.yerel.forum.data.Draft) {
+        if (d.type == "reply") {
+            go(Screen.Thread(d.tid, lastPage = true))
+            composer = TextFieldValue(d.message, TextRange(d.message.length)); replyIcon = d.icon; replyDraftId = d.did
+        } else {
+            openDraft = d
+            go(Screen.NewThread(d.fid))
+        }
+    }
+
+    var history by mutableStateOf(Load<com.yerel.forum.data.EditHistory>()); private set
+    fun loadHistory(pid: Int) = load({ history = it }, Load()) { it.history(pid) }
+    fun clearHistory() { history = Load() }
+
+    fun reportPost(pid: Int, reason: String, onDone: () -> Unit) = accAction("Mesaj moderatörlere bildirildi ⚑") { api ->
+        api.report(pid, reason.trim())
+        thread.data?.let { d -> thread = thread.copy(data = d.copy(posts = d.posts.map { if (it.pid == pid) it.copy(reported = true) else it })) }
+        onDone()
+    }
+
+    // ---------------- arama ----------------
+    var search by mutableStateOf(Load<com.yerel.forum.data.ResultPage>()); private set
+    var searchFilter by mutableStateOf(com.yerel.forum.data.SearchFilter()); private set
+    val searchQuery get() = searchFilter.q
+
+    fun doSearch(f: com.yerel.forum.data.SearchFilter) {
+        searchFilter = f
+        if (f.q.trim().length < 3 && f.author.isBlank()) { search = Load(error = "En az 3 karakter yaz ya da yazar seç"); return }
+        load({ search = it }, Load()) { it.search(f.copy(q = f.q.trim(), author = f.author.trim())) }
+    }
+    fun doSearch(q: String) = doSearch(searchFilter.copy(q = q, page = 1))
 
     // ---------------- düzenle / sil / moderasyon ----------------
     var editing by mutableStateOf<Post?>(null); private set
@@ -260,13 +356,13 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     fun startEdit(p: Post) { editing = p; editError = null; go(Screen.EditPost(p.pid)) }
 
-    fun saveEdit(message: String) {
+    fun saveEdit(message: String, reason: String = "") {
         val api = api() ?: return
         val p = editing ?: return
         editBusy = true; editError = null
         viewModelScope.launch {
             try {
-                api.editPost(p.pid, message.trim())
+                api.editPost(p.pid, message.trim(), reason.trim())
                 editBusy = false; editing = null
                 back()
                 loadThread(p.tid, thread.data?.page ?: 1)
@@ -535,6 +631,42 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
     fun resetLost() { lostStep = 0; lostMessage = null; accError = null }
 
+    /** Resim dışı dosya yükle (pdf, zip, txt…): içerik olduğu gibi gönderilir */
+    fun uploadFile(uri: android.net.Uri, posthash: String, onDone: (String) -> Unit) {
+        val api = api() ?: return
+        val ctx = getApplication<Application>()
+        uploading = true
+        viewModelScope.launch {
+            try {
+                val (bytes, mime, name) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val cr = ctx.contentResolver
+                    var name = "dosya"; var size = -1L
+                    cr.query(uri, null, null, null, null)?.use { c ->
+                        if (c.moveToFirst()) {
+                            val ni = c.getColumnIndex(android.provider.OpenableColumns.DISPLAY_NAME); if (ni >= 0) name = c.getString(ni) ?: name
+                            val si = c.getColumnIndex(android.provider.OpenableColumns.SIZE); if (si >= 0) size = c.getLong(si)
+                        }
+                    }
+                    if (size > 10L * 1024 * 1024) throw java.io.IOException("Dosya en fazla 10 MB olabilir")
+                    val b = cr.openInputStream(uri)?.use { it.readBytes() } ?: throw java.io.IOException("Dosya okunamadı")
+                    if (b.size > 10 * 1024 * 1024) throw java.io.IOException("Dosya en fazla 10 MB olabilir")
+                    Triple(b, cr.getType(uri) ?: "application/octet-stream", name)
+                }
+                val r = api.upload(bytes, mime, name, posthash)
+                onDone(r.bbcode)
+                notice = "📎 $name eklendi"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                go(Screen.Login())
+            } catch (e: Exception) {
+                notice = e.niceMessage()
+            } finally {
+                uploading = false
+            }
+        }
+    }
+
     // ---------------- üye listesi ----------------
     var members by mutableStateOf(Load<MemberPage>()); private set
     var memberSort by mutableStateOf("regdate"); private set
@@ -738,6 +870,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 members = Load(); pmList = Load(); pmRead = Load(); rep = Load(); myProfile = null
                 notices = Load(); subscriptions = Load(); unreadNotices = 0
                 account = null; captcha = null; userContent = Load()
+                latest = Load(); drafts = Load(); icons = emptyList(); multiQuote = emptyMap()
                 composer = TextFieldValue("")
                 if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
                 loadInfo()

@@ -213,6 +213,8 @@ fun BoardHeader(vm: ForumViewModel) {
         ) {
             MenuLink("🏠 Ana Sayfa") { vm.resetTo(Screen.Index) }
             MenuLink("🔍 Ara") { vm.go(Screen.Search) }
+            if (me != null) MenuLink("🆕 Yeni") { vm.go(Screen.Latest("new")) }
+            MenuLink("📅 Bugün") { vm.go(Screen.Latest("today")) }
             MenuLink("👥 Üye Listesi") { vm.go(Screen.Members) }
             if (me != null) MenuLink("✉ Özel Mesajlar") { vm.go(Screen.PmList()) }
             if (me != null) MenuLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { vm.go(Screen.Notices) }

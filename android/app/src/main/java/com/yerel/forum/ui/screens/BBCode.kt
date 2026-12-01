@@ -3,6 +3,7 @@ package com.yerel.forum.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -15,7 +16,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalUriHandler
@@ -199,24 +202,54 @@ fun smilify(s: String): String {
 
 // ---- satır içi resimler: [img]…[/img] ve MyBB ekleri [attachment=N] ----
 private sealed interface Seg {
-    data class T(val s: String) : Seg
+    data class T(val s: String, val align: String? = null) : Seg
     data class Img(val url: String) : Seg
     data class Att(val aid: Int) : Seg
+    data class Video(val url: String) : Seg
 }
 
-private val mediaRe = Regex("""\[img(?:=[^\]]*)?\]([\s\S]*?)\[/img\]|\[attachment=(\d+)\]""", RegexOption.IGNORE_CASE)
+private val mediaRe = Regex(
+    """\[img(?:=[^\]]*)?\]([\s\S]*?)\[/img\]|\[attachment=(\d+)\]|\[video(?:=[^\]]*)?\]([\s\S]*?)\[/video\]|\[align=(left|center|right|justify)\]([\s\S]*?)\[/align\]""",
+    RegexOption.IGNORE_CASE,
+)
 
 private fun splitMedia(s: String): List<Seg> {
     val out = mutableListOf<Seg>()
     var i = 0
     for (m in mediaRe.findAll(s)) {
         if (m.range.first > i) out += Seg.T(s.substring(i, m.range.first))
-        val url = m.groupValues[1].trim()
-        out += if (url.isNotEmpty()) Seg.Img(url) else Seg.Att(m.groupValues[2].toIntOrNull() ?: 0)
+        val g = m.groupValues
+        out += when {
+            g[1].isNotBlank() -> Seg.Img(g[1].trim())
+            g[2].isNotBlank() -> Seg.Att(g[2].toIntOrNull() ?: 0)
+            g[3].isNotBlank() -> Seg.Video(g[3].trim())
+            else -> Seg.T(g[5], g[4].lowercase())
+        }
         i = m.range.last + 1
     }
     if (i < s.length) out += Seg.T(s.substring(i))
     return out
+}
+
+/** YouTube adresinden video kimliği */
+fun youtubeId(url: String): String? =
+    Regex("""(?:youtu\.be/|youtube\.com/(?:watch\?(?:.*&)?v=|embed/|shorts/|live/))([A-Za-z0-9_-]{11})""").find(url)?.groupValues?.get(1)
+
+/** [video] etiketi: YouTube önizleme resmi + ▶, dokununca uygulamada/tarayıcıda açılır */
+@Composable
+fun VideoCard(url: String) {
+    val uri = LocalUriHandler.current
+    val id = youtubeId(url)
+    Box(
+        Modifier.fillMaxWidth().heightIn(min = 60.dp, max = 240.dp).clip(MaterialTheme.shapes.small)
+            .background(Color.Black).clickable { runCatching { uri.openUri(url) } },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (id != null) AsyncImage(model = "https://img.youtube.com/vi/$id/hqdefault.jpg", contentDescription = "video",
+            contentScale = ContentScale.Crop, modifier = Modifier.fillMaxWidth().heightIn(max = 240.dp))
+        Text(if (id != null) "▶" else "▶  Videoyu aç", color = Color.White, fontSize = if (id != null) 44.sp else 16.sp,
+            fontWeight = FontWeight.Bold, modifier = Modifier.background(Color.Black.copy(alpha = 0.45f), MaterialTheme.shapes.small).padding(horizontal = 14.dp, vertical = 4.dp))
+    }
 }
 
 /** Mesajda adı geçen ek numaraları (altta "Ekli Dosyalar"da tekrar gösterilmesin) */
@@ -259,8 +292,11 @@ private fun Blocks(blocks: List<BB>, atts: Map<Int, Attachment>) {
             for (seg in remember(bl.s) { splitMedia(bl.s) }) when (seg) {
                 is Seg.T -> {
                     val t = seg.s.trim('\n')
-                    if (t.isNotBlank()) Text(remember(t, link) { inline(smilify(t), link) }, style = MaterialTheme.typography.bodyMedium)
+                    val align = when (seg.align) { "center" -> TextAlign.Center; "right" -> TextAlign.End; "justify" -> TextAlign.Justify; else -> TextAlign.Start }
+                    if (t.isNotBlank()) Text(remember(t, link) { inline(smilify(t), link) }, style = MaterialTheme.typography.bodyMedium,
+                        textAlign = align, modifier = if (seg.align != null) Modifier.fillMaxWidth() else Modifier)
                 }
+                is Seg.Video -> VideoCard(seg.url)
                 is Seg.Img -> InlineImage(seg.url)
                 is Seg.Att -> atts[seg.aid]?.let { a -> if (a.isImage) InlineImage(a.url) else AttachmentLink(a) }
                     ?: Text("[ek #${seg.aid}]", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)

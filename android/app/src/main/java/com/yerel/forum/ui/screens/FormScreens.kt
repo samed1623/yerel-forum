@@ -4,6 +4,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -22,6 +23,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -67,9 +69,17 @@ fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
 // ---------------- Yeni konu (newthread.php) ----------------
 @Composable
 fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
-    var subject by rememberSaveable { mutableStateOf("") }
-    var message by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val draft = vm.openDraft?.takeIf { it.fid == fid }
+    var subject by rememberSaveable { mutableStateOf(draft?.subject ?: "") }
+    var message by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(draft?.message ?: "")) }
+    var prefix by rememberSaveable { mutableStateOf(draft?.prefix ?: 0) }
+    var icon by rememberSaveable { mutableStateOf(draft?.icon ?: 0) }
+    var draftId by rememberSaveable { mutableStateOf(draft?.did ?: 0) }
+    LaunchedEffect(fid) { vm.consumeDraft(); vm.loadPrefixes(fid) }
     val posthash = rememberSaveable { newPostHash() }
+    val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) vm.uploadFile(uri, posthash) { bb -> message = message.insertAtCursor(bb) }
+    }
     // Anket (MyBB: "Anket gönder" seçeneği)
     var withPoll by rememberSaveable { mutableStateOf(false) }
     var question by rememberSaveable { mutableStateOf("") }
@@ -84,14 +94,23 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
         vm.forum.data?.takeIf { it.fid == fid }?.let { Breadcrumb(vm, it.breadcrumb, "Yeni Konu") }
         TableBox("Yeni Konu Aç", subtitle = forumName) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (vm.newThreadPrefixes.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Ön ek:", fontSize = 13.sp)
+                    FilterChip(selected = prefix == 0, onClick = { prefix = 0 }, label = { Text("yok") })
+                    vm.newThreadPrefixes.forEach { px -> FilterChip(selected = prefix == px.id, onClick = { prefix = px.id }, label = { PrefixBadge(px) }) }
+                }
                 OutlinedTextField(
                     value = subject, onValueChange = { subject = it.take(120) },
                     label = { Text("Konu başlığı") }, singleLine = true,
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
                 )
+                if (draftId > 0) Text("💾 Taslaktan devam ediyorsun", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 BBEditor(message, { message = it }, "Mesajın…", minLines = 8,
                     onImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
-                    uploading = vm.uploading)
+                    uploading = vm.uploading,
+                    onFile = { filePicker.launch(arrayOf("application/pdf", "application/zip", "text/plain", "application/*", "audio/*", "video/*")) },
+                    icons = vm.icons, icon = icon, onIcon = { icon = it })
             }
             Tcat("Ek Seçenekler")
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -120,7 +139,7 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
                 Button(
                     onClick = {
                         val poll = if (withPoll) PollDraft(question.trim(), options.map { it.trim() }.filter { it.isNotEmpty() }, multiple) else null
-                        vm.newThread(fid, subject, message.text, poll, posthash)
+                        vm.newThread(fid, subject, message.text, poll, posthash, prefix, icon, draftId)
                     },
                     enabled = !vm.creating && !vm.uploading && subject.trim().length >= 3 && message.text.isNotBlank() && pollOk,
                     shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
@@ -128,6 +147,11 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
                     if (vm.creating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                     else Text("Konuyu Gönder")
                 }
+                OutlinedButton(
+                    onClick = { vm.saveThreadDraft(com.yerel.forum.data.Draft(draftId, "thread", fid, 0, subject, message.text, icon, prefix, 0, "", "")) { draftId = it } },
+                    enabled = !vm.accBusy && (subject.isNotBlank() || message.text.isNotBlank()),
+                    shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
+                ) { Text("💾 Taslak olarak kaydet") }
             }
         }
     }
@@ -332,45 +356,85 @@ private fun InfoRow(label: String, value: String, i: Int) {
     }
 }
 
-// ---------------- Arama (search.php) ----------------
+// ---------------- Arama (search.php) — gelişmiş ----------------
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchScreen(vm: ForumViewModel) {
-    var q by rememberSaveable { mutableStateOf(vm.searchQuery) }
+    val f0 = vm.searchFilter
+    var q by rememberSaveable { mutableStateOf(f0.q) }
+    var author by rememberSaveable { mutableStateOf(f0.author) }
+    var fid by rememberSaveable { mutableStateOf(f0.fid) }
+    var days by rememberSaveable { mutableStateOf(f0.days) }
+    var titles by rememberSaveable { mutableStateOf(f0.titlesOnly) }
+    var sort by rememberSaveable { mutableStateOf(f0.sort) }
+    var advanced by rememberSaveable { mutableStateOf(f0.author.isNotBlank() || f0.fid > 0 || f0.days > 0 || f0.titlesOnly) }
     val s = vm.search
+    fun run(page: Int = 1) = vm.doSearch(com.yerel.forum.data.SearchFilter(q, author, fid, days, titles, sort, page))
+    val forums = vm.index.data?.categories?.flatMap { c -> c.forums.map { it.fid to "${c.name} › ${it.name}" } }.orEmpty()
     FormPage(vm) {
         TableBox("Forumda Ara") {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 OutlinedTextField(
                     q, { q = it.take(100) }, label = { Text("Aranacak kelime") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                    keyboardActions = KeyboardActions(onSearch = { vm.doSearch(q) }),
+                    keyboardActions = KeyboardActions(onSearch = { run() }),
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
                 )
-                Button(onClick = { vm.doSearch(q) }, enabled = q.trim().length >= 3 && !s.loading,
+                Text(if (advanced) "▲ Gelişmiş aramayı gizle" else "▼ Gelişmiş arama", fontSize = 13.sp, color = board.link,
+                    modifier = Modifier.clickable { advanced = !advanced })
+                if (advanced) {
+                    OutlinedTextField(author, { author = it.take(30) }, label = { Text("Yazar (kullanıcı adı)") }, singleLine = true,
+                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    Text("Forum", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FilterChip(selected = fid == 0, onClick = { fid = 0 }, label = { Text("Tüm forumlar") })
+                        forums.forEach { (id, name) -> FilterChip(selected = fid == id, onClick = { fid = id }, label = { Text(name, fontSize = 12.sp) }) }
+                    }
+                    Text("Tarih", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf(0 to "Her zaman", 1 to "Son 24 saat", 7 to "Son 1 hafta", 30 to "Son 1 ay", 365 to "Son 1 yıl").forEach { (d, label) ->
+                            FilterChip(selected = days == d, onClick = { days = d }, label = { Text(label) })
+                        }
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { titles = !titles }) {
+                        Checkbox(checked = titles, onCheckedChange = { titles = it }); Text("Sadece konu başlıklarında ara", fontSize = 14.sp)
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Sırala:", fontSize = 13.sp)
+                        FilterChip(selected = sort == "date", onClick = { sort = "date" }, label = { Text("En yeni") })
+                        FilterChip(selected = sort == "replies", onClick = { sort = "replies" }, label = { Text("En çok yanıt") })
+                    }
+                }
+                Button(onClick = { run() }, enabled = (q.trim().length >= 3 || author.isNotBlank()) && !s.loading,
                     shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) { Text("Ara") }
-                Text("Konu başlıklarında ve mesajlarda arar.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        val list = s.data
+        val d = s.data
         when {
             s.loading -> LoadingBox()
             s.error != null -> Text(s.error, color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
-            list == null -> Unit
-            list.isEmpty() -> Text("\"${vm.searchQuery}\" için sonuç bulunamadı.", fontSize = 14.sp)
-            else -> TableBox("Sonuçlar", subtitle = "${list.size} konu") {
-                list.forEachIndexed { i, r ->
-                    if (i > 0) RowDivider()
-                    Column(
-                        Modifier.fillMaxWidth().background(rowColor(i))
-                            .clickable { vm.go(Screen.Thread(r.tid)) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                    ) {
-                        Text(r.subject, color = board.link, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-                        Text(r.snippet, fontSize = 13.sp, maxLines = 3)
-                        Text("${r.forumName} · ${r.username} · ${mybbDate(r.dateline)}", fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+            d == null -> Unit
+            d.results.isEmpty() -> Text("Sonuç bulunamadı.", fontSize = 14.sp)
+            else -> {
+                TableBox("Sonuçlar", subtitle = "${d.total} konu") {
+                    d.results.forEachIndexed { i, r ->
+                        if (i > 0) RowDivider()
+                        Column(
+                            Modifier.fillMaxWidth().background(rowColor(i))
+                                .clickable { vm.go(Screen.Thread(r.tid)) }
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                r.prefix?.let { PrefixBadge(it) }
+                                Text(r.subject, color = board.link, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                            }
+                            Text(r.snippet, fontSize = 13.sp, maxLines = 3)
+                            Text("${r.forumName} · ${r.username} · ${mybbDate(r.dateline)} · ${r.replies} yanıt", fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 3.dp))
+                        }
                     }
                 }
+                Pager(d.page, d.pages) { run(it) }
             }
         }
     }
@@ -381,15 +445,18 @@ fun SearchScreen(vm: ForumViewModel) {
 fun EditPostScreen(vm: ForumViewModel) {
     val p = vm.editing
     var message by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(p?.message ?: "")) }
+    var reason by rememberSaveable { mutableStateOf("") }
     FormPage(vm) {
         if (p == null) ErrorBox("Düzenlenecek mesaj bulunamadı.") { vm.back() }
         else TableBox("Mesajı Düzenle", subtitle = "${p.username} · ${mybbDate(p.dateline)}") {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 BBEditor(message, { message = it }, "Mesaj…", minLines = 8)
+                OutlinedTextField(reason, { reason = it.take(150) }, label = { Text("Düzenleme nedeni (isteğe bağlı)") }, singleLine = true,
+                    shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 vm.editError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = vm::back, shape = MaterialTheme.shapes.small) { Text("Vazgeç") }
-                    Button(onClick = { vm.saveEdit(message.text) }, enabled = !vm.editBusy && message.text.isNotBlank(),
+                    Button(onClick = { vm.saveEdit(message.text, reason) }, enabled = !vm.editBusy && message.text.isNotBlank(),
                         shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f)) {
                         if (vm.editBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
                         else Text("Kaydet")

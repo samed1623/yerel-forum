@@ -255,6 +255,7 @@ fun UserCPScreen(vm: ForumViewModel) {
                     TextButton(onClick = { vm.go(Screen.Notices) }) { Text("🔔 Bildirimler") }
                     TextButton(onClick = { vm.go(Screen.Subscriptions) }) { Text("📌 Takip ettiğim konular") }
                     TextButton(onClick = { vm.go(Screen.UserContent(p.uid, "posts", p.username)) }) { Text("📝 Mesajlarım") }
+                    TextButton(onClick = { vm.go(Screen.Drafts) }) { Text("💾 Taslaklarım") }
                     TextButton(onClick = { vm.go(Screen.Settings) }) { Text("⚙ Uygulama Ayarları") }
                     OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("Çıkış Yap") }
                 }
@@ -498,6 +499,68 @@ fun SubscriptionsScreen(vm: ForumViewModel) {
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         TextButton(onClick = { vm.toggleSubscribe(t.tid, false); vm.loadSubscriptions() }) { Text("🔕", fontSize = 16.sp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Yeni mesajlar / Bugünkü mesajlar (search.php?action=getnew / getdaily) ----------------
+@Composable
+fun LatestScreen(vm: ForumViewModel, mode: String) {
+    val s = vm.latest
+    FormPage(vm) {
+        val d = s.data
+        TableBox(if (mode == "new") "🆕 Yeni Mesajlar" else "📅 Bugünkü Mesajlar",
+            subtitle = if (mode == "new") "Okumadığın yanıtları olan konular" else "Son 24 saatte yazılan konular") {
+            when {
+                d == null && s.error != null -> ErrorBox(s.error) { vm.loadLatest(mode, 1) }
+                d == null -> LoadingBox()
+                d.threads.isEmpty() -> Text(if (mode == "new") "Okunmamış mesaj yok 🎉" else "Bugün henüz mesaj yazılmadı.", Modifier.padding(16.dp), fontSize = 13.sp)
+                else -> d.threads.forEachIndexed { i, lt ->
+                    if (i > 0) RowDivider()
+                    val t = lt.thread
+                    Column(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Thread(t.tid, unread = t.unread, lastPage = !t.unread)) }
+                        .padding(horizontal = 12.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            t.prefix?.let { PrefixBadge(it) }
+                            Text(t.subject, color = board.link, fontWeight = if (t.unread) FontWeight.Bold else FontWeight.SemiBold, fontSize = 14.sp)
+                        }
+                        Text("${lt.forumName} · ${t.replies} yanıt · son: ${t.lastpost.username}, ${mybbDate(t.lastpost.dateline)}",
+                            fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+            }
+        }
+        if (mode == "new" && (d?.threads?.isNotEmpty() == true)) OutlinedButton(onClick = { vm.markRead(0) }, shape = MaterialTheme.shapes.small) { Text("✓ Tümünü okundu say") }
+        d?.let { Pager(it.page, it.pages) { p -> vm.loadLatest(mode, p) } }
+    }
+}
+
+// ---------------- Taslaklar (usercp.php?action=drafts) ----------------
+@Composable
+fun DraftsScreen(vm: ForumViewModel) {
+    val s = vm.drafts
+    FormPage(vm) {
+        val d = s.data
+        TableBox("💾 Taslaklarım") {
+            when {
+                d == null && s.error != null -> ErrorBox(s.error) { vm.loadDrafts() }
+                d == null -> LoadingBox()
+                d.isEmpty() -> Text("Kayıtlı taslak yok. Konu açarken ya da yanıt yazarken \"💾 Taslak\" ile kaydedebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
+                else -> d.forEachIndexed { i, dr ->
+                    if (i > 0) RowDivider()
+                    Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.resumeDraft(dr) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text(if (dr.type == "thread") (dr.subject.ifBlank { "(başlıksız konu)" }) else "Yanıt: ${dr.threadSubject}",
+                                color = board.link, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text(dr.message.take(100), fontSize = 12.sp, maxLines = 2)
+                            Text("${if (dr.type == "thread") "Yeni konu · ${dr.forumName}" else "Yanıt"} · ${mybbDate(dr.dateline)}", fontSize = 11.sp,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { vm.deleteDraft(dr.did) }) { Text("Sil", color = MaterialTheme.colorScheme.error) }
                     }
                 }
             }
