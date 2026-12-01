@@ -64,5 +64,6 @@ jobs:
             Otomatik derlendi. APK'yı indirip telefona kur.
 
             **Play Protect "güvenli değil" derse:** "Daha fazla ayrıntı" → "Yine de yükle". (Uygulama Play Store dışından geldiği için bu uyarı normaldir.)
-            **Güncellerken:** İndirilenler'de adı `YerelForum-v1.0.${{ github.run_number }}.apk` olan dosyayı aç (eski sürümlerin dosyalarını değil). Uygulamayı silmene gerek yok.
+            **Uygulama içinden:** Ayarlar → Güncelleme → "Güncelle" (v1.0.46 ve sonrası indirip kurulum ekranını kendisi açar).
+            **Elle güncellerken:** İndirilenler'de adı `YerelForum-v1.0.${{ github.run_number }}.apk` olan dosyayı aç (eski sürümlerin dosyalarını değil). Uygulamayı silmene gerek yok.
           files: YerelForum-v1.0.${{ github.run_number }}.apk
