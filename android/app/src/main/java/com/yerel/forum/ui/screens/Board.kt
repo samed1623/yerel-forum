@@ -20,7 +20,10 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -181,6 +184,11 @@ fun BoardHeader(vm: ForumViewModel) {
                     },
                     color = b.onHeader.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1,
                 )
+            }
+            if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }) {
+                BadgedBox(badge = { if (vm.unreadNotices > 0) Badge { Text("${vm.unreadNotices.coerceAtMost(99)}") } }) {
+                    Icon(Icons.Default.Notifications, "Bildirimler", tint = b.onHeader)
+                }
             }
             IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Ayarlar", tint = b.onHeader) }
         }

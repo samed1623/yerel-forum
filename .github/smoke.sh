@@ -78,7 +78,7 @@ if tap_text "Sohbet"; then
   back
 fi
 front
-tap_text "🔔 Bildirimler" && { tap_text "Takip ettiğim konular" && back; back; }
+tap_text "Bildirimler" && { tap_text "Takip ettiğim konular" && back; back; }
 front
 # Özel mesajlar (demo hoş geldin mesajı)
 if tap_text "✉ Özel Mesajlar"; then tap_text "Hoş geldin testci! 👋" && back; back; fi
