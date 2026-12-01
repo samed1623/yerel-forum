@@ -314,7 +314,8 @@ if ($method === 'GET' && $route === '/api/index') {
     }
     $buddyIds = $u ? array_filter(array_map('intval', explode(',', (string)$u['buddylist']))) : [];
     $onlineBuddies = array_values(array_filter($online, function ($x) use ($buddyIds) { return in_array($x['uid'], $buddyIds, true); }));
-    yf_out(['announcements' => yf_active_announcements(0), 'icons' => yf_icons(), 'onlineBuddies' => $onlineBuddies, 'unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
+    [$by, $bm, $bd] = yf_today();
+    yf_out(['birthdays' => yf_birthdays_on($bm, $bd), 'announcements' => yf_active_announcements(0), 'icons' => yf_icons(), 'onlineBuddies' => $onlineBuddies, 'unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
             'stats' => ['members' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'],
                         'newestMember' => $stats['lastuid'] ? ['uid' => (int)$stats['lastuid'], 'username' => $stats['lastusername']] : null],
             'online' => $online]);
@@ -1248,6 +1249,193 @@ if ($method === 'POST' && preg_match('#^/api/user/(\d+)/(ban|unban)$#', $route, 
         log_moderator_action(['uid' => (int)$target['uid'], 'username' => $target['username']], 'Yerel Forum: yasak kaldırıldı');
     }
     yf_out(yf_user(get_user((int)$target['uid']), true));
+}
+
+// ================= Parti 5: topluluk sayfaları =================
+/** MyBB doğum günü "G-A-YYYY" (YYYY boş olabilir) → bugün doğanlar */
+function yf_birthdays_on($m, $d) {
+    global $db;
+    $out = [];
+    $q = $db->simple_select('users', '*', "birthday LIKE '" . (int)$d . '-' . (int)$m . "-%' AND birthdayprivacy='all'", ['limit' => 100]);
+    while ($u = $db->fetch_array($q)) {
+        $p = explode('-', $u['birthday']);
+        $out[] = ['user' => yf_user($u), 'age' => !empty($p[2]) ? (int)my_date('Y') - (int)$p[2] : 0];
+    }
+    return $out;
+}
+function yf_tz_offset() { global $mybb; return (float)($mybb->settings['timezoneoffset'] ?? 0) * 3600; }
+/** MyBB etkinlik satırı → uygulama biçimi (tarihler site saat diliminde) */
+function yf_event_out($e) {
+    $off = !empty($e['ignoretimezone']) ? 0 : yf_tz_offset();
+    $s = (int)$e['starttime'] + $off; $en = (int)$e['endtime'] ? (int)$e['endtime'] + $off : 0;
+    return ['eid' => (int)$e['eid'], 'name' => $e['name'], 'description' => $e['description'], 'date' => gmdate('Y-m-d', $s),
+            'endDate' => $en ? gmdate('Y-m-d', $en) : '', 'time' => !empty($e['usingtime']) ? gmdate('H:i', $s) : '', 'private' => !empty($e['private']),
+            'author' => yf_user(get_user($e['uid'])), 'dateline' => yf_ms($e['dateline'])];
+}
+function yf_event_where($u) {
+    return 'visible=1 AND (private=0' . ($u ? ' OR uid=' . (int)$u['uid'] : '') . ')';
+}
+function yf_today() { return explode('-', my_date('Y-n-j', TIME_NOW, '', 0)); }
+
+if ($method === 'GET' && $route === '/api/portal') {
+    $u = yf_auth_user();
+    $perms = yf_perms($u);
+    $fids = array_filter(array_map('intval', explode(',', (string)($mybb->settings['portal_announcementsfid'] ?? '2'))));
+    $fids = array_values(array_filter($fids, function ($f) use ($perms) { return yf_can($perms, $f, 'canview') && yf_can($perms, $f, 'canviewthreads'); }));
+    $news = [];
+    if ($fids) {
+        $q = $db->simple_select('threads', '*', 'visible=1 AND fid IN (' . implode(',', $fids) . ')', ['order_by' => 'dateline', 'order_dir' => 'DESC',
+            'limit' => max(1, min(10, (int)($mybb->settings['portal_numannouncements'] ?? 5)))]);
+        while ($t = $db->fetch_array($q)) {
+            $p = get_post($t['firstpost']);
+            $news[] = yf_thread_out($t) + ['forumName' => (string)(get_forum($t['fid'])['name'] ?? ''), 'message' => $p ? $p['message'] : '', 'pid' => (int)$t['firstpost'],
+                'author' => yf_user(get_user($t['uid']))];
+        }
+    }
+    $upcoming = [];
+    $q = $db->simple_select('events', '*', yf_event_where($u) . ' AND starttime BETWEEN ' . (TIME_NOW - 86400) . ' AND ' . (TIME_NOW + 7 * 86400), ['order_by' => 'starttime', 'limit' => 5]);
+    while ($e = $db->fetch_array($q)) $upcoming[] = yf_event_out($e);
+    $visible = [];
+    foreach (yf_forums() as $f) if ($f['type'] === 'f' && yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')) $visible[] = (int)$f['fid'];
+    $latest = [];
+    if ($visible) {
+        $q = $db->simple_select('threads', '*', 'visible=1 AND fid IN (' . implode(',', $visible) . ')', ['order_by' => 'lastpost', 'order_dir' => 'DESC', 'limit' => 10]);
+        while ($t = $db->fetch_array($q)) $latest[] = yf_thread_out($t) + ['forumName' => (string)(get_forum($t['fid'])['name'] ?? '')];
+    }
+    $stats = $cache->read('stats');
+    [$y, $m, $d] = yf_today();
+    yf_out(['news' => $news, 'upcoming' => $upcoming, 'birthdays' => yf_birthdays_on($m, $d), 'latest' => $latest,
+        'stats' => ['members' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'],
+            'online' => (int)$db->fetch_field($db->simple_select('sessions', 'COUNT(DISTINCT uid) AS c', 'uid>0 AND time>' . (TIME_NOW - 900)), 'c'),
+            'guests' => (int)$db->fetch_field($db->simple_select('sessions', 'COUNT(*) AS c', "uid=0 AND sid NOT LIKE 'bot=%' AND time>" . (TIME_NOW - 900)), 'c')],
+        'me' => $u ? yf_user($u, true) + ['unreadPms' => (int)$u['unreadpms']] : null]);
+}
+
+if ($method === 'GET' && $route === '/api/birthdays') {
+    [$y, $m, $d] = yf_today();
+    $days = [];
+    for ($i = 0; $i < 8; $i++) {
+        $ts = mktime(12, 0, 0, (int)$m, (int)$d + $i, (int)$y);
+        $l = yf_birthdays_on((int)date('n', $ts), (int)date('j', $ts));
+        if ($l) $days[] = ['date' => date('Y-m-d', $ts), 'users' => $l];
+    }
+    yf_out(['today' => yf_birthdays_on($m, $d), 'days' => $days]);
+}
+
+if ($method === 'GET' && $route === '/api/calendar') {
+    $u = yf_auth_user();
+    [$ty, $tm, $td] = yf_today();
+    $y = (int)($_GET['year'] ?? 0) ?: (int)$ty; $mo = (int)($_GET['month'] ?? 0) ?: (int)$tm;
+    if ($mo < 1 || $mo > 12 || $y < 1900 || $y > 3000) yf_fail(400, 'Geçersiz tarih');
+    $start = gmmktime(0, 0, 0, $mo, 1, $y) - yf_tz_offset(); $end = gmmktime(0, 0, 0, $mo + 1, 1, $y) - yf_tz_offset();
+    $events = [];
+    $q = $db->simple_select('events', '*', yf_event_where($u) . " AND starttime>=" . ($start - 86400) . " AND starttime<" . ($end + 86400), ['order_by' => 'starttime']);
+    while ($e = $db->fetch_array($q)) { $o = yf_event_out($e); if (substr($o['date'], 0, 7) === sprintf('%04d-%02d', $y, $mo)) $events[] = $o; }
+    $birthdays = [];
+    $q = $db->simple_select('users', '*', "birthday LIKE '%-" . $mo . "-%' AND birthdayprivacy='all'", ['limit' => 300]);
+    while ($x = $db->fetch_array($q)) {
+        $p = explode('-', $x['birthday']);
+        if ((int)$p[1] === $mo) $birthdays[] = ['day' => (int)$p[0], 'user' => yf_user($x), 'age' => !empty($p[2]) ? $y - (int)$p[2] : 0];
+    }
+    usort($birthdays, function ($a, $b) { return $a['day'] <=> $b['day']; });
+    yf_out(['year' => $y, 'month' => $mo, 'today' => sprintf('%04d-%02d-%02d', $ty, $tm, $td), 'events' => $events, 'birthdays' => $birthdays,
+        'canAdd' => $u && !empty($mybb->settings['enablecalendar'])]);
+}
+
+if ($method === 'GET' && preg_match('#^/api/calendar/event/(\d+)$#', $route, $m)) {
+    $u = yf_auth_user();
+    $e = $db->fetch_array($db->simple_select('events', '*', 'eid=' . (int)$m[1] . ' AND ' . yf_event_where($u)));
+    if (!$e) yf_fail(404, 'Etkinlik bulunamadı');
+    yf_out(yf_event_out($e) + ['canEdit' => $u && ((int)$u['uid'] === (int)$e['uid'] || is_moderator('', '', $u['uid']))]);
+}
+
+if ($method === 'POST' && $route === '/api/calendar') {
+    $u = yf_require_user(); yf_as_user($u);
+    if (empty($mybb->settings['enablecalendar'])) yf_fail(403, 'Bu forumda takvim kapalı');
+    $b = yf_body();
+    $name = my_substr(trim((string)($b['name'] ?? '')), 0, 120);
+    if (my_strlen($name) < 3) yf_fail(400, 'Etkinlik adı en az 3 karakter olmalı');
+    $date = (string)($b['date'] ?? ''); $endD = (string)($b['endDate'] ?? ''); $time = (string)($b['time'] ?? '');
+    $parse = function ($d) { return preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $d, $mm) && checkdate((int)$mm[2], (int)$mm[3], (int)$mm[1]) ? [(int)$mm[1], (int)$mm[2], (int)$mm[3]] : null; };
+    $sd = $parse($date);
+    if (!$sd) yf_fail(400, 'Tarih YYYY-AA-GG biçiminde olmalı');
+    if ($time !== '' && !preg_match('/^([01]\d|2[0-3]):([0-5]\d)$/', $time, $tt)) yf_fail(400, 'Saat SS:DD biçiminde olmalı');
+    $ed = $endD !== '' ? $parse($endD) : null;
+    if ($endD !== '' && (!$ed || $endD < $date)) yf_fail(400, 'Bitiş tarihi başlangıçtan önce olamaz');
+    $cal = $db->fetch_array($db->simple_select('calendars', 'cid', '', ['order_by' => 'disporder', 'limit' => 1]));
+    if (!$cal) yf_fail(500, 'MyBB\'de takvim tanımlı değil');
+    $usingTime = $time !== '';
+    $start = gmmktime($usingTime ? (int)$tt[1] : 0, $usingTime ? (int)$tt[2] : 0, 0, $sd[1], $sd[2], $sd[0]) - ($usingTime ? yf_tz_offset() : 0);
+    $row = ['cid' => (int)$cal['cid'], 'name' => $db->escape_string($name), 'description' => $db->escape_string(my_substr((string)($b['description'] ?? ''), 0, 5000)),
+        'visible' => 1, 'private' => empty($b['private']) ? 0 : 1, 'starttime' => $start,
+        'endtime' => $ed ? gmmktime(23, 59, 0, $ed[1], $ed[2], $ed[0]) - ($usingTime ? yf_tz_offset() : 0) : 0,
+        'timezone' => $db->escape_string((string)($mybb->settings['timezoneoffset'] ?? '0')), 'ignoretimezone' => $usingTime ? 0 : 1, 'usingtime' => $usingTime ? 1 : 0,
+        'repeats' => ''];
+    if (!empty($b['eid'])) {
+        $e = $db->fetch_array($db->simple_select('events', '*', 'eid=' . (int)$b['eid']));
+        if (!$e) yf_fail(404, 'Etkinlik bulunamadı');
+        if ((int)$e['uid'] !== (int)$u['uid'] && !is_moderator('', '', $u['uid'])) yf_fail(403, 'Bu etkinliği düzenleyemezsin');
+        $db->update_query('events', $row, 'eid=' . (int)$e['eid']);
+        $eid = (int)$e['eid'];
+    } else {
+        $eid = (int)$db->insert_query('events', $row + ['uid' => (int)$u['uid'], 'dateline' => TIME_NOW]);
+    }
+    yf_out(yf_event_out($db->fetch_array($db->simple_select('events', '*', "eid=$eid"))));
+}
+
+if ($method === 'POST' && preg_match('#^/api/calendar/event/(\d+)/delete$#', $route, $m)) {
+    $u = yf_require_user();
+    $e = $db->fetch_array($db->simple_select('events', '*', 'eid=' . (int)$m[1]));
+    if (!$e) yf_fail(404, 'Etkinlik bulunamadı');
+    if ((int)$e['uid'] !== (int)$u['uid'] && !is_moderator('', '', $u['uid'])) yf_fail(403, 'Bu etkinliği silemezsin');
+    $db->delete_query('events', 'eid=' . (int)$e['eid']);
+    yf_out(['ok' => true]);
+}
+
+if ($method === 'GET' && $route === '/api/team') {
+    $groups = [];
+    $online = [];
+    foreach ((array)$cache->read('usergroups') as $g) {
+        if (empty($g['showforumteam'])) continue;
+        $members = [];
+        $q = $db->simple_select('users', '*', 'usergroup=' . (int)$g['gid'] . ' OR CONCAT(\',\',additionalgroups,\',\') LIKE \'%,' . (int)$g['gid'] . ',%\'', ['order_by' => 'username']);
+        while ($x = $db->fetch_array($q)) $members[] = yf_user($x, true);
+        if ($members) $groups[] = ['gid' => (int)$g['gid'], 'name' => $g['title'], 'color' => yf_group_color($g['gid']), 'members' => $members];
+    }
+    // Forum moderatörleri (moderators tablosu)
+    $mods = [];
+    $q = $db->query('SELECT DISTINCT u.* FROM ' . TABLE_PREFIX . 'moderators m JOIN ' . TABLE_PREFIX . "users u ON u.uid=m.id WHERE m.isgroup=0 ORDER BY u.username");
+    while ($x = $db->fetch_array($q)) $mods[] = yf_user($x, true);
+    if ($mods) $groups[] = ['gid' => 0, 'name' => 'Forum Moderatörleri', 'color' => null, 'members' => $mods];
+    yf_out(['groups' => $groups]);
+}
+
+if ($method === 'GET' && $route === '/api/online') {
+    $u = yf_auth_user();
+    if ($u) yf_as_user($u);
+    require_once MYBB_ROOT . 'inc/functions_online.php';
+    $isMod = $u && is_moderator('', '', $u['uid']);
+    $cut = TIME_NOW - 900;
+    $members = []; $seen = []; $hidden = 0; $guests = 0; $guestList = [];
+    $q = $db->query('SELECT s.*, u.* FROM ' . TABLE_PREFIX . 'sessions s LEFT JOIN ' . TABLE_PREFIX . "users u ON u.uid=s.uid WHERE s.time>$cut ORDER BY s.time DESC");
+    while ($r = $db->fetch_array($q)) {
+        $act = fetch_wol_activity($r['location'], (int)$r['nopermission']);
+        $text = trim(html_entity_decode(strip_tags(build_friendly_wol_location($act)), ENT_QUOTES, 'UTF-8'));
+        $where = ['text' => $text ?: 'Forumda geziniyor', 'type' => !empty($act['tid']) ? 'thread' : (!empty($act['fid']) ? 'forum' : ''),
+                  'id' => (int)($act['tid'] ?? ($act['fid'] ?? 0))];
+        if ((int)$r['uid'] > 0) {
+            if (isset($seen[(int)$r['uid']])) continue;
+            $seen[(int)$r['uid']] = 1;
+            if (!empty($r['invisible']) && !$isMod && (!$u || (int)$u['uid'] !== (int)$r['uid'])) { $hidden++; continue; }
+            $members[] = ['user' => yf_user($r), 'invisible' => !empty($r['invisible']), 'at' => yf_ms($r['time']), 'where' => $where];
+        } elseif (strpos((string)$r['sid'], 'bot=') !== 0) {
+            $guests++;
+            if (count($guestList) < 50) $guestList[] = ['at' => yf_ms($r['time']), 'where' => $where];
+        }
+    }
+    $most = $cache->read('mostonline');
+    yf_out(['members' => $members, 'guests' => $guests, 'guestList' => $guestList, 'hidden' => $hidden, 'minutes' => 15,
+        'mostOnline' => ['count' => (int)($most['numusers'] ?? 0), 'at' => yf_ms($most['time'] ?? 0)]]);
 }
 
 // ================= Parti 4: Yönetim Paneli (MyBB ACP tabloları üzerinden) =================
