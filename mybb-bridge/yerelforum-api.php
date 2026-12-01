@@ -22,7 +22,7 @@ const YF_PER_PAGE = 20;
 
 header('Content-Type: application/json; charset=utf-8');
 header('Access-Control-Allow-Origin: *');
-header('Access-Control-Allow-Headers: Content-Type, Authorization');
+header('Access-Control-Allow-Headers: Content-Type, Authorization, X-Yerel-Token');
 header('Access-Control-Allow-Methods: GET, POST, OPTIONS');
 if ($_SERVER['REQUEST_METHOD'] === 'OPTIONS') { http_response_code(204); exit; }
 
@@ -53,6 +53,8 @@ function yf_auth_user() {
     if (!$h && function_exists('getallheaders')) {
         foreach (getallheaders() as $k => $v) if (strtolower($k) === 'authorization') $h = $v;
     }
+    // Bazı paylaşımlı hostingler (LiteSpeed/Apache) Authorization başlığını PHP'ye geçirmez → yedek başlık
+    if (!$h && !empty($_SERVER['HTTP_X_YEREL_TOKEN'])) $h = 'Bearer ' . $_SERVER['HTTP_X_YEREL_TOKEN'];
     if (!preg_match('/^Bearer (\d+)_([A-Za-z0-9]+)$/', $h, $m)) return null;
     $q = $db->simple_select('users', '*', 'uid=' . (int)$m[1], ['limit' => 1]);
     $u = $db->fetch_array($q);

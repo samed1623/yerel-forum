@@ -62,13 +62,13 @@ fun SettingsScreen(vm: ForumViewModel) {
                     OutlinedTextField(
                         value = address, onValueChange = { address = it.trim() },
                         label = { Text("Domain, IP veya MyBB köprüsü") },
-                        placeholder = { Text("192.168.1.20:3000") },
+                        placeholder = { Text("forumfena.com") },
                         singleLine = true, shape = MaterialTheme.shapes.medium,
                         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        "• Kendi sunucun: 192.168.1.20:3000\n• MyBB sitesi: siten.com/yerelforum-api.php\n• Emülatör: 10.0.2.2:3000",
+                        "• Kendi sunucun: 192.168.1.20:3000\n• MyBB sitesi: sadece alan adını yaz (forumfena.com), köprü kendiliğinden bulunur\n• Emülatör: 10.0.2.2:3000",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                     ToggleRow("HTTPS kullan", "Sertifikalı gerçek domainler için aç", https) { https = it }

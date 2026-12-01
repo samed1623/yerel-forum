@@ -188,7 +188,7 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
                 connectTimeout = 10_000; readTimeout = 60_000
                 setRequestProperty("Accept", "application/json")
                 setRequestProperty("Content-Type", "multipart/form-data; boundary=$boundary")
-                if (token != null) setRequestProperty("Authorization", "Bearer $token")
+                if (token != null) { setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("X-Yerel-Token", token) }
                 setFixedLengthStreamingMode(body.size)
             }
             try {
@@ -408,7 +408,7 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
             connectTimeout = 6_000
             readTimeout = 15_000
             setRequestProperty("Accept", "application/json")
-            if (token != null) setRequestProperty("Authorization", "Bearer $token")
+            if (token != null) { setRequestProperty("Authorization", "Bearer $token"); setRequestProperty("X-Yerel-Token", token) }
             if (body != null) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")

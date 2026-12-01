@@ -1022,7 +1022,16 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                TestResult.Fail(e.niceMessage(), probe.baseUrl)
+                // Sadece alan adı yazıldıysa (forumfena.com) MyBB köprüsünü de dene: forumfena.com/yerelforum-api.php
+                val clean = address.trim().trimEnd('/')
+                val alt = if (!clean.endsWith(".php", true)) AppSettings(address = "$clean/yerelforum-api.php", https = https) else null
+                val altOk = alt?.let { a ->
+                    try { ForumApi(a.baseUrl, null).info() } catch (c: CancellationException) { throw c } catch (_: Exception) { null }
+                }
+                if (alt != null && altOk != null) {
+                    store.saveServer(alt.address, https)
+                    TestResult.Ok(altOk, alt.baseUrl)
+                } else TestResult.Fail(e.niceMessage(), probe.baseUrl)
             }
         }
     }
