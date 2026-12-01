@@ -97,6 +97,12 @@ db.reports = db.reports || [];        // { rid, pid, tid, uid, reason, dateline,
 db.badwords = db.badwords || [];      // { id, find, replace }
 db.next.did = db.next.did || 1; db.next.rid = db.next.rid || 1; db.next.bwid = db.next.bwid || 1;
 db.reputation = db.reputation || [];
+// Parti 3: silinen/onay bekleyen içerik ana listelerin dışında tutulur → geri alınabilir
+db.queue = db.queue || [];            // onay kuyruğu { qid, kind: 'thread'|'post', thread?, poll?, posts, uid, dateline }
+db.trash = db.trash || [];            // silinenler { xid, kind, thread?, poll?, posts, deletedBy, deletedByName, reason, dateline }
+db.warnings = db.warnings || [];      // { wid, uid, points, reason, by, byName, dateline, expires, revoked, revokedBy, revokeReason }
+db.modlog = db.modlog || [];          // { lid, uid, username, action, tid, fid, pid, info, dateline }
+for (const k of ['qid', 'xid', 'wid', 'lid']) db.next[k] = db.next[k] || 1;
 db.next.pmid = db.next.pmid || 1;
 for (const u of db.users) {
   u.avatar = u.avatar || ''; u.signature = u.signature || '';
@@ -106,6 +112,8 @@ for (const u of db.users) {
   u.invisible = !!u.invisible;
   u.prefs = u.prefs || { ppp: 20, tpp: 20 };
   if (u.emailVerified === undefined) u.emailVerified = true;   // eski üyeler doğrulanmış sayılır
+  u.pmFolders = u.pmFolders || [];   // özel ÖM klasörleri { id (5+), name }
+  if (u.banned === undefined) u.banned = null;
 }
 
 function writeNow() {
@@ -123,7 +131,7 @@ for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { if (saveTimer) 
 
 // ---------- Türetilmiş bilgiler (küçük forum için anlık hesap) ----------
 const userById = (uid) => db.users.find((u) => u.uid === uid);
-const postsOf = (tid) => db.posts.filter((p) => p.tid === tid);
+const postsOf = (tid) => db.posts.filter((p) => p.tid === tid).sort((a, b) => a.dateline - b.dateline || a.pid - b.pid);
 const childForums = (fid) => db.forums.filter((f) => f.pid === fid).sort((a, b) => a.disporder - b.disporder);
 const descendants = (fid) => childForums(fid).flatMap((f) => [f.fid, ...descendants(f.fid)]);
 
@@ -143,6 +151,7 @@ function publicUser(u, full = false) {
   const o = { uid: u.uid, username: u.username, usertitle: u.customTitle || r.usertitle, stars: r.stars, postnum: r.postnum,
     regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u),
     avatar: u.avatar || '', signature: u.signature || '', reputation: repOf(u.uid) };
+  if (u.banned) { o.groupName = 'Yasaklı'; o.groupColor = '#777777'; o.usertitle = 'Yasaklı'; o.banned = true; o.bannedUntil = u.banned.until || 0; }
   if (full) {
     o.threadnum = db.threads.filter((t) => t.uid === u.uid).length;
     o.lastactive = u.invisible ? 0 : u.lastactive;
@@ -306,6 +315,7 @@ function currentUser(req) {
   const m = (req.headers.authorization || '').match(/^Bearer (.+)$/);
   const uid = m && db.sessions[m[1]];
   const u = uid && userById(uid);
+  if (u && isBanned(u)) { delete db.sessions[m[1]]; save(); return null; }
   if (u) { u.lastactive = now(); save(); }
   return u || null;
 }
@@ -369,6 +379,82 @@ function requirePoster(req) {
   if (!u.emailVerified) fail(403, 'Yazabilmek için önce e-posta adresini doğrula (KP → Hesap).');
   return u;
 }
+
+// ---------- Parti 3: uyarı, yasak, onay kuyruğu, çöp kutusu, kayıtlar ----------
+const WARN_MAX = 10;   // 10 puan = %100
+const activeWarnings = (uid) => db.warnings.filter((w) => w.uid === uid && !w.revoked && (!w.expires || w.expires > now()));
+const warnLevel = (u) => Math.min(WARN_MAX, activeWarnings(u.uid).reduce((a, w) => a + w.points, 0));
+function isBanned(u) {
+  if (!u || !u.banned) return false;
+  if (u.banned.until && u.banned.until <= now()) { u.banned = null; save(); return false; }
+  return true;
+}
+function banText(b) {
+  return 'Bu hesap yasaklandı' + (b.reason ? ': ' + b.reason : '') +
+    (b.until ? ` (bitiş: ${new Date(b.until).toLocaleString('tr-TR', { timeZone: 'Europe/Istanbul' })})` : ' (süresiz)');
+}
+function banUser(target, by, days, reason) {
+  target.banned = { by: by.uid, byName: by.username, reason, dateline: now(), until: days > 0 ? now() + days * 864e5 : 0 };
+  for (const [tok, uid] of Object.entries(db.sessions)) if (uid === target.uid) delete db.sessions[tok];
+}
+/** MyBB: forum "mesajlar onaylansın" ayarı ya da uyarı seviyesi %50+ ise yazılanlar onaya düşer */
+function needsApproval(u, f, kind) {
+  if (isMod(u)) return false;
+  if (warnLevel(u) >= WARN_MAX / 2) return true;
+  return kind === 'thread' ? !!(f.modthreads || f.modposts) : !!f.modposts;
+}
+function modlog(u, action, o = {}) {
+  db.modlog.push({ lid: db.next.lid++, uid: u.uid, username: u.username, action, tid: o.tid || 0, fid: o.fid || 0, pid: o.pid || 0,
+    info: String(o.info || '').slice(0, 200), dateline: now() });
+  if (db.modlog.length > 3000) db.modlog.splice(0, db.modlog.length - 3000);
+}
+/** Konuyu (mesajları ve anketiyle) çöp kutusuna taşır */
+function trashThread(t, by, reason = '') {
+  const posts = db.posts.filter((x) => x.tid === t.tid);
+  const poll = db.polls.find((x) => x.tid === t.tid) || null;
+  db.trash.push({ xid: db.next.xid++, kind: 'thread', thread: t, poll, posts, deletedBy: by.uid, deletedByName: by.username, reason, dateline: now() });
+  db.posts = db.posts.filter((x) => x.tid !== t.tid);
+  db.threads = db.threads.filter((x) => x.tid !== t.tid);
+  db.polls = db.polls.filter((x) => x.tid !== t.tid);
+}
+function trashPost(post, by, reason = '') {
+  db.trash.push({ xid: db.next.xid++, kind: 'post', posts: [post], tid: post.tid, deletedBy: by.uid, deletedByName: by.username, reason, dateline: now() });
+  db.posts = db.posts.filter((x) => x.pid !== post.pid);
+}
+/** Konunun ilk mesajı değiştiyse (bölme/birleştirme) yazar ve tarihi güncelle */
+function fixThreadHead(t) {
+  const first = postsOf(t.tid)[0];
+  if (first) { t.uid = first.uid; t.username = first.username; t.dateline = first.dateline; }
+}
+const snippet = (msg, n = 160) => filterText(String(msg || '')).replace(/\[[^\]]*\]/g, '').replace(/\s+/g, ' ').trim().slice(0, n);
+const threadIdFrom = (v) => { const mm = String(v ?? '').match(/(?:tid=|thread[/-])(\d+)|^\s*(\d+)\s*$/); return mm ? Number(mm[1] || mm[2]) : 0; };
+
+/** Tek konuya moderasyon işlemi uygular (tekli ve toplu moderasyon ortak kullanır) */
+function applyThreadAction(u, t, action, b) {
+  switch (action) {
+    case 'stick': t.sticky = 1; break;
+    case 'unstick': t.sticky = 0; break;
+    case 'close': t.closed = 1; break;
+    case 'open': t.closed = 0; break;
+    case 'move': {
+      const f = db.forums.find((x) => x.fid === Number(b.fid) && x.type === 'f') || fail(400, 'Hedef forum bulunamadı');
+      if (f.fid === t.fid) fail(400, 'Konu zaten bu forumda');
+      modlog(u, 'Konu taşındı', { tid: t.tid, fid: t.fid, info: `${forumName(t.fid)} → ${f.name}` });
+      if (t.prefix && !prefixesFor(f.fid).some((x) => x.id === t.prefix)) t.prefix = 0;
+      t.fid = f.fid;
+      return;
+    }
+    case 'delete':
+      trashThread(t, u, clean(b.reason, 150));
+      modlog(u, 'Konu silindi', { tid: t.tid, fid: t.fid, info: t.subject });
+      return;
+    default: fail(400, 'Geçersiz işlem');
+  }
+  const names = { stick: 'Konu sabitlendi', unstick: 'Sabitleme kaldırıldı', close: 'Konu kilitlendi', open: 'Kilit açıldı' };
+  modlog(u, names[action], { tid: t.tid, fid: t.fid, info: t.subject });
+}
+const pmUnreadOf = (u) => db.pms.filter((x) => x.uid === u.uid && !x.read && ![2, 3, 4].includes(x.folder)).length;
+const requireMod = (req) => { const u = requireUser(req); if (!isMod(u)) fail(403, 'Bu işlem için moderatör olmalısın'); return u; };
 
 function makeCode() { return String(crypto.randomInt(100000, 1000000)); }
 async function mailOrFail(to, subject, text) {
@@ -463,7 +549,7 @@ async function api(req, url) {
         newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
       online,
       onlineBuddies: me ? online.filter((x) => me.buddies.includes(x.uid)) : [],
-      unreadPms: me ? db.pms.filter((x) => x.uid === me.uid && x.folder === 1 && !x.read).length : 0,
+      unreadPms: me ? pmUnreadOf(me) : 0,
       latest: db.threads.map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
         .map((t) => ({ ...t, forumName: forumName(t.fid) })),
     };
@@ -534,10 +620,17 @@ async function api(req, url) {
     if (icon && !ICONS[icon]) fail(400, 'Geçersiz mesaj ikonu');
     const t = { tid: db.next.tid++, fid: f.fid, subject, uid: u.uid, username: u.username, dateline: now(), views: 0, sticky: 0, closed: 0,
       pollid: poll ? poll.pollid : 0, prefix };
-    if (poll) { poll.tid = t.tid; db.polls.push(poll); }
-    db.threads.push(t);
-    db.posts.push({ pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message, icon });
+    if (poll) poll.tid = t.tid;
+    const first = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message, icon };
     if (b.draftId) db.drafts = db.drafts.filter((d) => !(d.did === Number(b.draftId) && d.uid === u.uid));
+    if (needsApproval(u, f, 'thread')) {
+      db.queue.push({ qid: db.next.qid++, kind: 'thread', thread: t, poll, posts: [first], uid: u.uid, dateline: t.dateline });
+      markPosted(u); save();
+      return { tid: t.tid, fid: f.fid, subject, pending: true };
+    }
+    if (poll) db.polls.push(poll);
+    db.threads.push(t);
+    db.posts.push(first);
     markRead(u, t.tid, t.dateline);
     subscribe(u.uid, t.tid);   // MyBB varsayılanı: kendi konuna abone olursun
     markPosted(u);
@@ -555,6 +648,13 @@ async function api(req, url) {
     const icon = Number(b.icon) || 0;
     if (icon && !ICONS[icon]) fail(400, 'Geçersiz mesaj ikonu');
     const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message, icon };
+    const fr = db.forums.find((x) => x.fid === t.fid) || {};
+    if (needsApproval(u, fr, 'post')) {
+      db.queue.push({ qid: db.next.qid++, kind: 'post', tid: t.tid, posts: [post], uid: u.uid, dateline: post.dateline });
+      if (b.draftId) db.drafts = db.drafts.filter((d) => !(d.did === Number(b.draftId) && d.uid === u.uid));
+      markPosted(u); save();
+      return { ...post, author: publicUser(u), pending: true };
+    }
     db.posts.push(post);
     markRead(u, t.tid, post.dateline);
     if (b.draftId) db.drafts = db.drafts.filter((d) => !(d.did === Number(b.draftId) && d.uid === u.uid));
@@ -739,13 +839,16 @@ async function api(req, url) {
       return { ...post, author: publicUser(userById(post.uid)), canEdit: true };
     }
     const first = postsOf(t.tid)[0];
+    const reason = clean(b.reason, 150);
     if (first.pid === post.pid) {
-      db.posts = db.posts.filter((x) => x.tid !== t.tid);
-      db.threads = db.threads.filter((x) => x.tid !== t.tid);
+      trashThread(t, u, reason);
+      if (post.uid !== u.uid) modlog(u, 'Konu silindi', { tid: t.tid, fid: t.fid, info: t.subject });
       save();
       return { deletedThread: true, tid: t.tid, fid: t.fid };
     }
-    db.posts = db.posts.filter((x) => x.pid !== post.pid); save();
+    trashPost(post, u, reason);
+    if (post.uid !== u.uid) modlog(u, 'Mesaj silindi', { tid: t.tid, fid: t.fid, pid: post.pid, info: `${post.username}: ${snippet(post.message, 60)}` });
+    save();
     return { deletedThread: false, tid: t.tid, fid: t.fid };
   }
 
@@ -753,26 +856,258 @@ async function api(req, url) {
     const u = requireUser(req), b = await readBody(req);
     if (!isMod(u)) fail(403, 'Bu işlem için moderatör olmalısın');
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
-    switch (b.action) {
-      case 'stick': t.sticky = 1; break;
-      case 'unstick': t.sticky = 0; break;
-      case 'close': t.closed = 1; break;
-      case 'open': t.closed = 0; break;
-      case 'delete':
-        db.posts = db.posts.filter((x) => x.tid !== t.tid);
-        db.threads = db.threads.filter((x) => x.tid !== t.tid);
-        db.polls = db.polls.filter((x) => x.tid !== t.tid);
-        db.subs = db.subs.filter((x) => x.tid !== t.tid);
-        db.ratings = db.ratings.filter((x) => x.tid !== t.tid);
-        save();
-        return { deleted: true, fid: t.fid };
-      default: fail(400, 'Geçersiz işlem');
+    if (b.action === 'merge') {
+      // Bu konunun mesajları hedef konuya taşınır, bu konu kalkar (MyBB: Konuları birleştir)
+      const into = db.threads.find((x) => x.tid === threadIdFrom(b.into)) || fail(400, 'Birleştirilecek konu bulunamadı (konu numarası ya da bağlantısı gir)');
+      if (into.tid === t.tid) fail(400, 'Bir konu kendisiyle birleştirilemez');
+      for (const x of db.posts) if (x.tid === t.tid) x.tid = into.tid;
+      if (!into.pollid && t.pollid) { into.pollid = t.pollid; for (const pl of db.polls) if (pl.tid === t.tid) pl.tid = into.tid; }
+      else db.polls = db.polls.filter((x) => x.tid !== t.tid);
+      for (const sb of db.subs.filter((x) => x.tid === t.tid)) if (!isSubscribed(sb.uid, into.tid)) subscribe(sb.uid, into.tid);
+      db.subs = db.subs.filter((x) => x.tid !== t.tid);
+      db.ratings = db.ratings.filter((x) => x.tid !== t.tid);
+      for (const r of db.reports) if (r.tid === t.tid) r.tid = into.tid;
+      into.views += t.views;
+      db.threads = db.threads.filter((x) => x.tid !== t.tid);
+      fixThreadHead(into);
+      if (b.subject) into.subject = clean(b.subject, 120) || into.subject;
+      modlog(u, 'Konular birleştirildi', { tid: into.tid, fid: into.fid, info: `#${t.tid} "${t.subject}" → #${into.tid}` });
+      save();
+      return { deleted: true, fid: t.fid, mergedInto: into.tid };
     }
+    applyThreadAction(u, t, b.action, b);
     save();
+    if (b.action === 'delete') return { deleted: true, fid: t.fid };
     return { deleted: false, ...threadOut(t) };
   }
 
 
+
+  // ---------- Parti 3: moderasyon ----------
+  // Konuyu böl: seçilen mesajlar yeni bir konuya taşınır
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/split$/))) {
+    const u = requireMod(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    const all = postsOf(t.tid);
+    const pids = new Set((Array.isArray(b.pids) ? b.pids : []).map(Number));
+    const moving = all.filter((x) => pids.has(x.pid));
+    if (!moving.length) fail(400, 'Bölünecek mesajları seç');
+    if (moving.length === all.length) fail(400, 'Tüm mesajlar taşınamaz; en az bir mesaj konuda kalmalı');
+    const f = db.forums.find((x) => x.fid === (Number(b.fid) || t.fid) && x.type === 'f') || fail(400, 'Hedef forum bulunamadı');
+    const subject = clean(b.subject, 120) || ('[Bölündü] ' + t.subject).slice(0, 120);
+    if (subject.length < 3) fail(400, 'Yeni konu başlığı en az 3 karakter olmalı');
+    const nt = { tid: db.next.tid++, fid: f.fid, subject, uid: moving[0].uid, username: moving[0].username, dateline: moving[0].dateline,
+      views: 0, sticky: 0, closed: 0, pollid: 0, prefix: 0 };
+    db.threads.push(nt);
+    for (const x of moving) x.tid = nt.tid;
+    for (const r of db.reports) if (pids.has(r.pid)) r.tid = nt.tid;
+    fixThreadHead(t);
+    modlog(u, 'Konu bölündü', { tid: t.tid, fid: t.fid, info: `${moving.length} mesaj → #${nt.tid} "${subject}"` });
+    save();
+    return { ...threadOut(nt), from: t.tid };
+  }
+
+  // Toplu moderasyon (forum listesinde seçilen konular)
+  if (M === 'POST' && p === '/api/moderate/bulk') {
+    const u = requireMod(req), b = await readBody(req);
+    const tids = [...new Set((Array.isArray(b.tids) ? b.tids : []).map(Number))].slice(0, 200);
+    if (!tids.length) fail(400, 'Konu seçilmedi');
+    if (!['stick', 'unstick', 'close', 'open', 'move', 'delete'].includes(b.action)) fail(400, 'Geçersiz işlem');
+    let done = 0;
+    for (const tid of tids) {
+      const t = db.threads.find((x) => x.tid === tid);
+      if (!t) continue;
+      if (b.action === 'move' && t.fid === Number(b.fid)) continue;
+      applyThreadAction(u, t, b.action, b); done++;
+    }
+    save();
+    return { ok: true, count: done };
+  }
+
+  // Moderatör paneli: sayılar + listeler tek seferde
+  if (M === 'GET' && p === '/api/modcp') {
+    const u = requireMod(req);
+    for (const x of db.users) isBanned(x);   // süresi dolan yasakları kaldır
+    const tOf = (tid) => db.threads.find((x) => x.tid === tid);
+    const reports = db.reports.filter((r) => url.searchParams.get('closed') === '1' || r.status === 'open')
+      .sort((a, b) => b.dateline - a.dateline).slice(0, 100).map((r) => {
+        const post = db.posts.find((x) => x.pid === r.pid), t = tOf(r.tid);
+        return { rid: r.rid, pid: r.pid, tid: r.tid, subject: t ? filterText(t.subject) : '(silinmiş konu)', reason: r.reason, dateline: r.dateline,
+          status: r.status, reporter: publicUser(userById(r.uid)), author: post ? publicUser(userById(post.uid)) : null,
+          snippet: post ? snippet(post.message) : '(mesaj silinmiş)', exists: !!post };
+      });
+    const entryOut = (e, idKey) => {
+      const first = e.posts[0] || {};
+      const t = e.thread || tOf(e.tid || first.tid);
+      return { id: e[idKey], kind: e.kind, tid: t ? t.tid : (e.tid || 0), fid: t ? t.fid : 0, forumName: t ? forumName(t.fid) : '',
+        subject: t ? filterText(t.subject) : '(silinmiş konu)', author: publicUser(userById(first.uid)), posts: e.posts.length,
+        snippet: snippet(first.message), dateline: e.dateline, by: e.deletedByName || '', reason: e.reason || '' };
+    };
+    const banned = db.users.filter((x) => x.banned).map((x) => ({ user: publicUser(x), by: x.banned.byName, reason: x.banned.reason,
+      dateline: x.banned.dateline, until: x.banned.until || 0 }));
+    const pg = pageOf([...db.modlog].reverse(), page, 50);
+    return {
+      counts: { reports: db.reports.filter((r) => r.status === 'open').length, queue: db.queue.length, trash: db.trash.length, banned: banned.length },
+      reports, queue: [...db.queue].reverse().map((e) => entryOut(e, 'qid')), trash: [...db.trash].reverse().slice(0, 100).map((e) => entryOut(e, 'xid')),
+      banned, log: pg.items, logPage: pg.page, logPages: pg.pages,
+      isAdmin: u.usergroup === 4,
+    };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/reports\/(\d+)\/close$/))) {
+    const u = requireMod(req);
+    const r = db.reports.find((x) => x.rid === Number(m[1])) || fail(404, 'Rapor bulunamadı');
+    r.status = 'closed'; r.closedBy = u.uid;
+    modlog(u, 'Rapor kapatıldı', { tid: r.tid, pid: r.pid, info: r.reason });
+    save();
+    return { ok: true };
+  }
+
+  // Onay kuyruğu: onayla / reddet (reddedilen çöp kutusuna gider)
+  if (M === 'POST' && (m = p.match(/^\/api\/modcp\/queue\/(\d+)\/(approve|delete)$/))) {
+    const u = requireMod(req);
+    const e = db.queue.find((x) => x.qid === Number(m[1])) || fail(404, 'Kayıt bulunamadı');
+    if (m[2] === 'approve') {
+      if (e.kind === 'thread') {
+        if (!db.forums.some((f) => f.fid === e.thread.fid)) fail(409, 'Konunun forumu artık yok');
+        db.threads.push(e.thread); if (e.poll) db.polls.push(e.poll);
+        db.posts.push(...e.posts);
+        subscribe(e.thread.uid, e.thread.tid);
+        modlog(u, 'Konu onaylandı', { tid: e.thread.tid, fid: e.thread.fid, info: e.thread.subject });
+      } else {
+        const t = db.threads.find((x) => x.tid === e.tid) || fail(409, 'Mesajın konusu silinmiş; önce konuyu geri al');
+        db.posts.push(...e.posts);
+        modlog(u, 'Mesaj onaylandı', { tid: t.tid, fid: t.fid, pid: e.posts[0].pid, info: e.posts[0].username });
+      }
+    } else {
+      db.trash.push({ xid: db.next.xid++, kind: e.kind, thread: e.thread, poll: e.poll || null, posts: e.posts, tid: e.tid,
+        deletedBy: u.uid, deletedByName: u.username, reason: 'Onaylanmadı', dateline: now() });
+      modlog(u, e.kind === 'thread' ? 'Konu reddedildi' : 'Mesaj reddedildi', { tid: e.tid || e.thread.tid, info: e.posts[0].username });
+    }
+    db.queue = db.queue.filter((x) => x !== e);
+    save();
+    return { ok: true };
+  }
+
+  // Silinenler: geri al / kalıcı sil
+  if (M === 'POST' && (m = p.match(/^\/api\/modcp\/trash\/(\d+)\/(restore|purge)$/))) {
+    const u = requireMod(req);
+    const e = db.trash.find((x) => x.xid === Number(m[1])) || fail(404, 'Kayıt bulunamadı');
+    if (m[2] === 'restore') {
+      if (e.kind === 'thread') {
+        if (!db.forums.some((f) => f.fid === e.thread.fid && f.type === 'f')) fail(409, 'Konunun forumu artık yok');
+        if (db.threads.some((x) => x.tid === e.thread.tid)) fail(409, 'Bu konu zaten yerinde');
+        db.threads.push(e.thread); if (e.poll) db.polls.push(e.poll);
+        db.posts.push(...e.posts);
+        modlog(u, 'Konu geri alındı', { tid: e.thread.tid, fid: e.thread.fid, info: e.thread.subject });
+      } else {
+        const t = db.threads.find((x) => x.tid === e.tid) || fail(409, 'Mesajın konusu silinmiş; önce konuyu geri al');
+        db.posts.push(...e.posts);
+        fixThreadHead(t);
+        modlog(u, 'Mesaj geri alındı', { tid: t.tid, fid: t.fid, pid: e.posts[0].pid, info: e.posts[0].username });
+      }
+    } else {
+      const pids = new Set(e.posts.map((x) => x.pid));
+      db.edits = db.edits.filter((x) => !pids.has(x.pid));
+      db.reports = db.reports.filter((x) => !pids.has(x.pid));
+      if (e.kind === 'thread') {
+        const tid = e.thread.tid;
+        db.subs = db.subs.filter((x) => x.tid !== tid); db.ratings = db.ratings.filter((x) => x.tid !== tid);
+        for (const r of Object.values(db.reads)) delete r[tid];
+      }
+      modlog(u, 'Kalıcı olarak silindi', { tid: e.tid || (e.thread && e.thread.tid), info: e.kind === 'thread' ? e.thread.subject : e.posts[0].username });
+    }
+    db.trash = db.trash.filter((x) => x !== e);
+    save();
+    return { ok: true };
+  }
+
+  // Forumun onay ayarları (yönetici) — yönetim panelinde de kullanılır
+  if (M === 'POST' && (m = p.match(/^\/api\/admin\/forums\/(\d+)\/settings$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    if (u.usergroup !== 4) fail(403, 'Sadece yöneticiler');
+    const f = db.forums.find((x) => x.fid === Number(m[1])) || fail(404, 'Forum bulunamadı');
+    if (b.modposts !== undefined) f.modposts = !!b.modposts;
+    if (b.modthreads !== undefined) f.modthreads = !!b.modthreads;
+    modlog(u, 'Forum ayarı değişti', { fid: f.fid, info: `${f.name}: onaylı mesaj ${f.modposts ? 'açık' : 'kapalı'}, onaylı konu ${f.modthreads ? 'açık' : 'kapalı'}` });
+    save();
+    return { fid: f.fid, modposts: !!f.modposts, modthreads: !!f.modthreads };
+  }
+
+  // ---------- Uyarı sistemi (warnings.php) ----------
+  const warnOut = (w) => ({ wid: w.wid, points: w.points, reason: w.reason, by: { uid: w.by, username: w.byName }, dateline: w.dateline,
+    expires: w.expires || 0, revoked: !!w.revoked, revokeReason: w.revokeReason || '', active: !w.revoked && (!w.expires || w.expires > now()) });
+  const canPunish = (mod, target) => {
+    if (target.uid === mod.uid) fail(400, 'Kendine bu işlemi yapamazsın');
+    if (target.usergroup === 4 || (isMod(target) && mod.usergroup !== 4)) fail(403, 'Bu üyeye bu işlemi yapamazsın');
+  };
+
+  if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)\/warnings$/))) {
+    const u = requireUser(req);
+    const target = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    if (u.uid !== target.uid && !isMod(u)) fail(403, 'Bu üyenin uyarılarını göremezsin');
+    const lvl = warnLevel(target);
+    return { uid: target.uid, points: lvl, max: WARN_MAX, percent: lvl * 100 / WARN_MAX, canWarn: isMod(u) && u.uid !== target.uid,
+      banned: target.banned ? { by: target.banned.byName, reason: target.banned.reason, until: target.banned.until || 0 } : null,
+      warnings: db.warnings.filter((w) => w.uid === target.uid).sort((a, b) => b.dateline - a.dateline).map(warnOut) };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/user\/(\d+)\/warn$/))) {
+    const u = requireMod(req), b = await readBody(req);
+    const target = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    canPunish(u, target);
+    const points = Number(b.points);
+    if (!Number.isInteger(points) || points < 1 || points > WARN_MAX) fail(400, `Puan 1 ile ${WARN_MAX} arasında olmalı`);
+    const reason = clean(b.reason, 300);
+    if (reason.length < 3) fail(400, 'Uyarı nedenini yaz');
+    const days = Math.max(0, Math.min(3650, Number(b.days) || 0));
+    db.warnings.push({ wid: db.next.wid++, uid: target.uid, points, reason, by: u.uid, byName: u.username, dateline: now(),
+      expires: days ? now() + days * 864e5 : 0, revoked: false, pid: Number(b.pid) || 0 });
+    const lvl = warnLevel(target);
+    modlog(u, 'Üye uyarıldı', { pid: Number(b.pid) || 0, info: `${target.username} +${points} puan: ${reason}` });
+    if (b.notify !== false) {
+      const t = now(), subject = 'Bir uyarı aldın', message = `Merhaba ${target.username},\n\n${u.username} sana ${points} uyarı puanı verdi.\n\n[b]Neden:[/b] ${reason}\n\nŞu anki uyarı seviyen: %${lvl * 100 / WARN_MAX}.` +
+        (days ? `\nBu uyarı ${days} gün sonra düşecek.` : '');
+      db.pms.push({ pmid: db.next.pmid++, uid: target.uid, folder: 1, fromid: u.uid, toid: target.uid, toids: [target.uid], subject, message, dateline: t, read: 0 });
+    }
+    let autoBanned = false;
+    if (lvl >= WARN_MAX && !target.banned) {
+      banUser(target, u, 7, `Uyarı seviyesi %100 (${reason})`); autoBanned = true;
+      modlog(u, 'Üye yasaklandı', { info: `${target.username}: 7 gün (uyarı seviyesi %100)` });
+    }
+    save();
+    return { points: lvl, percent: lvl * 100 / WARN_MAX, autoBanned };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/warnings\/(\d+)\/revoke$/))) {
+    const u = requireMod(req), b = await readBody(req);
+    const w = db.warnings.find((x) => x.wid === Number(m[1])) || fail(404, 'Uyarı bulunamadı');
+    if (w.revoked) fail(409, 'Bu uyarı zaten geri alınmış');
+    w.revoked = true; w.revokedBy = u.uid; w.revokeReason = clean(b.reason, 200);
+    modlog(u, 'Uyarı geri alındı', { info: `${(userById(w.uid) || {}).username}: ${w.reason}` });
+    save();
+    return warnOut(w);
+  }
+
+  // ---------- Yasaklama (modcp.php?action=banning) ----------
+  if (M === 'POST' && (m = p.match(/^\/api\/user\/(\d+)\/(ban|unban)$/))) {
+    const u = requireMod(req), b = await readBody(req);
+    const target = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    if (m[2] === 'ban') {
+      canPunish(u, target);
+      const days = Math.max(0, Math.min(3650, Number(b.days) || 0));
+      const reason = clean(b.reason, 200);
+      if (reason.length < 3) fail(400, 'Yasaklama nedenini yaz');
+      banUser(target, u, days, reason);
+      modlog(u, 'Üye yasaklandı', { info: `${target.username}: ${days ? days + ' gün' : 'süresiz'} — ${reason}` });
+    } else {
+      if (!target.banned) fail(400, 'Bu üye yasaklı değil');
+      target.banned = null;
+      modlog(u, 'Yasak kaldırıldı', { info: target.username });
+    }
+    save();
+    return publicUser(target, true);
+  }
 
   // ---------- Anket oyu (polls.php) ----------
   if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/vote$/))) {
@@ -828,7 +1163,7 @@ async function api(req, url) {
       if (t) items.push({ type: 'quote', id: `q${x.pid}`, tid: x.tid, pid: x.pid, uid: x.uid, dateline: x.dateline, title: t.subject, text: `${x.username} seni alıntıladı` });
     }
     // Özel mesajlar
-    for (const x of db.pms) if (x.uid === u.uid && x.folder === 1 && !x.read && x.dateline > since) {
+    for (const x of db.pms) if (x.uid === u.uid && ![2, 3, 4].includes(x.folder) && !x.read && x.dateline > since) {
       const from = userById(x.fromid);
       items.push({ type: 'pm', id: `p${x.pmid}`, pmid: x.pmid, uid: x.fromid, dateline: x.dateline, title: x.subject, text: `${from ? from.username : '?'} sana özel mesaj gönderdi` });
     }
@@ -1066,53 +1401,150 @@ async function api(req, url) {
   }
 
   // ---------- Özel Mesajlar (private.php) ----------
+  // Klasörler: 1 Gelen Kutusu, 2 Gönderilmiş, 3 Taslaklar, 4 Çöp Kutusu, 5+ üyenin kendi klasörleri
+  const PM_FOLDERS = { 1: 'Gelen Kutusu', 2: 'Gönderilmiş', 3: 'Taslaklar', 4: 'Çöp Kutusu' };
+  const pmFolders = (u) => [...Object.entries(PM_FOLDERS).map(([id, name]) => ({ id: Number(id), name, custom: false })),
+    ...u.pmFolders.map((f) => ({ id: f.id, name: f.name, custom: true }))];
+  const pmUnread = (u) => db.pms.filter((x) => x.uid === u.uid && !x.read && x.folder !== 2 && x.folder !== 3 && x.folder !== 4).length;
   const pmOut = (x, full) => {
-    const o = { pmid: x.pmid, folder: x.folder, subject: x.subject, dateline: x.dateline, read: !!x.read,
-      from: publicUser(userById(x.fromid)), to: publicUser(userById(x.toid)) };
-    o.subject = filterText(x.subject);
+    const toids = x.toids || [x.toid];
+    const o = { pmid: x.pmid, folder: x.folder, subject: filterText(x.subject), dateline: x.dateline, read: !!x.read,
+      from: publicUser(userById(x.fromid)), to: publicUser(userById(toids[0])), recipients: toids.map((id) => publicUser(userById(id))).filter(Boolean),
+      receipt: !!x.receipt };
+    if (x.folder === 2 && x.receipt) o.readBy = (x.readBy || []).map((r) => ({ uid: r.uid, username: (userById(r.uid) || {}).username || '?', readAt: r.readAt }));
+    if (x.folder === 3) o.draftTo = x.draftTo || '';
     if (full) o.message = filterText(x.message);
     return o;
   };
+  const myPm = (u, id) => db.pms.find((y) => y.pmid === Number(id) && y.uid === u.uid) || fail(404, 'Mesaj bulunamadı');
 
   if (M === 'GET' && p === '/api/pm') {
     const u = requireUser(req);
-    const folder = url.searchParams.get('folder') === 'sent' ? 2 : 1;
+    const fq = url.searchParams.get('folder');
+    const folder = fq === 'sent' ? 2 : (Number(fq) || 1);
+    if (!pmFolders(u).some((f) => f.id === folder)) fail(404, 'Klasör bulunamadı');
     const list = db.pms.filter((x) => x.uid === u.uid && x.folder === folder).sort((a, b) => b.dateline - a.dateline);
     const pg = pageOf(list, page);
-    return { messages: pg.items.map((x) => pmOut(x, false)), page: pg.page, pages: pg.pages,
-      unread: db.pms.filter((x) => x.uid === u.uid && x.folder === 1 && !x.read).length };
+    return { folder, messages: pg.items.map((x) => pmOut(x, false)), page: pg.page, pages: pg.pages, unread: pmUnread(u),
+      folders: pmFolders(u).map((f) => ({ ...f, count: db.pms.filter((x) => x.uid === u.uid && x.folder === f.id).length,
+        unread: db.pms.filter((x) => x.uid === u.uid && x.folder === f.id && !x.read).length })) };
+  }
+
+  // Klasör yönetimi: { create: ad } | { rename: id, name } | { delete: id } (içindekiler Gelen Kutusu'na taşınır)
+  if (p === '/api/pm/folders') {
+    const u = requireUser(req);
+    if (M === 'POST') {
+      const b = await readBody(req);
+      const nameOk = (n) => { const v = clean(n, 30); if (v.length < 1) fail(400, 'Klasör adı boş olamaz');
+        if (pmFolders(u).some((f) => lower(f.name) === lower(v))) fail(409, 'Bu adda bir klasör zaten var'); return v; };
+      if (b.create !== undefined) {
+        if (u.pmFolders.length >= 20) fail(400, 'En fazla 20 klasör açabilirsin');
+        const id = Math.max(4, ...u.pmFolders.map((f) => f.id)) + 1;
+        u.pmFolders.push({ id, name: nameOk(b.create) });
+      } else if (b.rename !== undefined) {
+        const f = u.pmFolders.find((x) => x.id === Number(b.rename)) || fail(400, 'Hazır klasörlerin adı değiştirilemez');
+        f.name = nameOk(b.name);
+      } else if (b.delete !== undefined) {
+        const id = Number(b.delete);
+        if (!u.pmFolders.some((x) => x.id === id)) fail(400, 'Hazır klasörler silinemez');
+        u.pmFolders = u.pmFolders.filter((x) => x.id !== id);
+        for (const x of db.pms) if (x.uid === u.uid && x.folder === id) x.folder = 1;
+      } else fail(400, 'Geçersiz işlem');
+      save();
+    }
+    return { folders: pmFolders(u) };
+  }
+
+  if (M === 'POST' && p === '/api/pm/trash/empty') {
+    const u = requireUser(req);
+    const before = db.pms.length;
+    db.pms = db.pms.filter((x) => !(x.uid === u.uid && x.folder === 4));
+    save();
+    return { ok: true, count: before - db.pms.length };
   }
 
   if (M === 'GET' && (m = p.match(/^\/api\/pm\/(\d+)$/))) {
     const u = requireUser(req);
-    const x = db.pms.find((y) => y.pmid === Number(m[1]) && y.uid === u.uid) || fail(404, 'Mesaj bulunamadı');
-    if (!x.read) { x.read = 1; save(); }
+    const x = myPm(u, m[1]);
+    if (!x.read) {
+      x.read = 1; x.readAt = now();
+      // Okundu bilgisi: gönderen istediyse onun "Gönderilmiş" kopyasına işlenir
+      if (x.receipt && x.sentId) {
+        const sent = db.pms.find((y) => y.pmid === x.sentId);
+        if (sent) { sent.readBy = sent.readBy || []; if (!sent.readBy.some((r) => r.uid === u.uid)) sent.readBy.push({ uid: u.uid, readAt: x.readAt }); }
+      }
+      save();
+    }
     return pmOut(x, true);
   }
 
+  const parseRecipients = (u, raw) => {
+    const names = (Array.isArray(raw) ? raw : String(raw || '').split(/[,;]/)).map((v) => clean(v, 30)).filter(Boolean);
+    if (!names.length) fail(400, 'Alıcı yaz');
+    const out = [];
+    for (const n of names) {
+      const to = db.users.find((x) => sameName(x.username, n)) || fail(404, `Alıcı bulunamadı: ${n}`);
+      if (to.uid === u.uid) fail(400, 'Kendine mesaj gönderemezsin');
+      if (to.ignored.includes(u.uid)) fail(403, `${to.username} senden özel mesaj almıyor`);
+      if (!out.includes(to)) out.push(to);
+    }
+    if (out.length > 5) fail(400, 'En fazla 5 alıcıya aynı anda gönderebilirsin');
+    return out;
+  };
+
   if (M === 'POST' && p === '/api/pm/send') {
     const u = requirePoster(req), b = await readBody(req);
-    const to = db.users.find((x) => sameName(x.username, clean(b.to, 30))) || fail(404, 'Alıcı bulunamadı');
-    if (to.uid === u.uid) fail(400, 'Kendine mesaj gönderemezsin');
-    if (to.ignored.includes(u.uid)) fail(403, 'Bu üye senden özel mesaj almıyor');
-    floodCheck(u);
-    markPosted(u);
+    const tos = parseRecipients(u, b.to);
     const subject = clean(b.subject, 120) || '[Konusuz]', message = clean(b.message, 10000);
     if (message.length < 1) fail(400, 'Mesaj boş olamaz');
-    const t = now();
-    const inbox = { pmid: db.next.pmid++, uid: to.uid, folder: 1, fromid: u.uid, toid: to.uid, subject, message, dateline: t, read: 0 };
-    const sent = { pmid: db.next.pmid++, uid: u.uid, folder: 2, fromid: u.uid, toid: to.uid, subject, message, dateline: t, read: 1 };
-    db.pms.push(inbox, sent); save();
+    floodCheck(u);
+    markPosted(u);
+    const t = now(), receipt = !!b.receipt;
+    const sent = { pmid: db.next.pmid++, uid: u.uid, folder: 2, fromid: u.uid, toid: tos[0].uid, toids: tos.map((x) => x.uid), subject, message,
+      dateline: t, read: 1, receipt, readBy: [] };
+    for (const to of tos) db.pms.push({ pmid: db.next.pmid++, uid: to.uid, folder: 1, fromid: u.uid, toid: to.uid, toids: sent.toids,
+      subject, message, dateline: t, read: 0, receipt, sentId: b.saveCopy === false ? 0 : sent.pmid });
+    if (b.saveCopy !== false) db.pms.push(sent);
+    if (b.draftId) db.pms = db.pms.filter((x) => !(x.pmid === Number(b.draftId) && x.uid === u.uid && x.folder === 3));
+    save();
     return pmOut(sent, true);
   }
 
+  // ÖM taslağı kaydet / güncelle (Taslaklar klasörü)
+  if (M === 'POST' && p === '/api/pm/draft') {
+    const u = requireUser(req), b = await readBody(req);
+    const message = clean(b.message, 10000), subject = clean(b.subject, 120);
+    if (!message && !subject) fail(400, 'Boş taslak kaydedilmez');
+    let d = b.pmid ? db.pms.find((x) => x.pmid === Number(b.pmid) && x.uid === u.uid && x.folder === 3) : null;
+    if (!d) {
+      if (db.pms.filter((x) => x.uid === u.uid && x.folder === 3).length >= 50) fail(400, 'En fazla 50 taslak saklanır');
+      d = { pmid: db.next.pmid++, uid: u.uid, folder: 3, fromid: u.uid, toid: 0, toids: [], read: 1 };
+      db.pms.push(d);
+    }
+    Object.assign(d, { subject: subject || '[Konusuz]', message, draftTo: clean(Array.isArray(b.to) ? b.to.join(', ') : b.to, 200), dateline: now(),
+      receipt: !!b.receipt });
+    save();
+    return pmOut(d, true);
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/pm\/(\d+)\/move$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const x = myPm(u, m[1]);
+    const to = Number(b.folder);
+    if (!pmFolders(u).some((f) => f.id === to)) fail(404, 'Klasör bulunamadı');
+    if (to === 3 || x.folder === 3) fail(400, 'Taslaklar klasörüne taşınamaz');
+    x.folder = to; save();
+    return pmOut(x, false);
+  }
+
+  // Sil: önce Çöp Kutusu'na, çöp kutusundaysa (ya da taslaksa) kalıcı olarak
   if (M === 'POST' && (m = p.match(/^\/api\/pm\/(\d+)\/delete$/))) {
     const u = requireUser(req);
-    const before = db.pms.length;
-    db.pms = db.pms.filter((x) => !(x.pmid === Number(m[1]) && x.uid === u.uid));
-    if (db.pms.length === before) fail(404, 'Mesaj bulunamadı');
+    const x = myPm(u, m[1]);
+    if (x.folder === 4 || x.folder === 3) db.pms = db.pms.filter((y) => y !== x);
+    else { x.prevFolder = x.folder; x.folder = 4; x.read = 1; }
     save();
-    return { ok: true };
+    return { ok: true, trashed: x.folder === 4 && db.pms.includes(x) };
   }
 
   if (M === 'POST' && p === '/api/register') {
@@ -1130,7 +1562,7 @@ async function api(req, url) {
     const salt = crypto.randomBytes(8).toString('hex');
     const u = { uid: db.next.uid++, username, email, salt, hash: hashPw(password, salt), usergroup: 2, regdate: now(), lastactive: now(),
       avatar: '', signature: '', profile: { location: '', birthday: '', website: '', bio: '' }, customTitle: '',
-      buddies: [], ignored: [], invisible: false, prefs: { ppp: 20, tpp: 20 }, emailVerified: !needMail };
+      buddies: [], ignored: [], invisible: false, prefs: { ppp: 20, tpp: 20 }, emailVerified: !needMail, pmFolders: [], banned: null };
     db.users.push(u);
     if (needMail) {
       u.verifyCode = makeCode(); u.verifySentAt = now();
@@ -1148,6 +1580,7 @@ async function api(req, url) {
     const ok = u && crypto.timingSafeEqual(Buffer.from(hashPw(String(b.password || ''), u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
     if (!ok) { loginFailed(key); fail(401, 'Kullanıcı adı veya şifre hatalı'); }
     loginFails.delete(key);
+    if (isBanned(u)) fail(403, banText(u.banned));
     u.lastactive = now();
     return newSession(u);
   }
@@ -1160,7 +1593,7 @@ async function api(req, url) {
 
   if (M === 'GET' && p === '/api/me') {
     const u = requireUser(req);
-    return { ...publicUser(u, true), unreadPms: db.pms.filter((x) => x.uid === u.uid && x.folder === 1 && !x.read).length };
+    return { ...publicUser(u, true), unreadPms: pmUnreadOf(u), warnPoints: warnLevel(u), warnPercent: warnLevel(u) * 100 / WARN_MAX };
   }
 
   if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)$/))) {

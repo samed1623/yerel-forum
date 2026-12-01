@@ -421,3 +421,180 @@ test('kelime filtresi: sadece yönetici, joker, kelime sınırı', async () => {
   const list = (await ok('GET', '/api/admin/badwords', { token: admin })).badwords;
   for (const w of list) await ok('POST', '/api/admin/badwords', { token: admin, body: { delete: w.id } });
 });
+
+// ---------- Parti 3 ----------
+test('ÖM: çoklu alıcı, okundu bilgisi, klasörler, taşıma, çöp kutusu, taslak', async () => {
+  const ayse = (await reg('ayse')).token;
+  const s = await ok('POST', '/api/pm/send', { token: ali, body: { to: 'veli, AYSE', subject: 'Toplantı', message: 'Yarın 10da', receipt: true } });
+  assert.equal(s.recipients.length, 2);
+  assert.deepEqual(s.readBy, []);
+  await failsWith(404, 'POST', '/api/pm/send', { token: ali, body: { to: 'veli, hayalet', message: 'x' } });
+  for (const n of ['pm1', 'pm2', 'pm3', 'pm4', 'pm5', 'pm6']) await reg(n);
+  await failsWith(400, 'POST', '/api/pm/send', { token: ali, body: { to: 'pm1,pm2,pm3,pm4,pm5,pm6', message: 'x' } });
+  let inbox = await ok('GET', '/api/pm', { token: veli });
+  const msg = inbox.messages.find((x) => x.subject === 'Toplantı');
+  assert.ok(msg && !msg.read && msg.receipt);
+  assert.ok(inbox.unread >= 1);
+  assert.ok(inbox.folders.some((f) => f.id === 4 && f.name === 'Çöp Kutusu'));
+  await ok('GET', `/api/pm/${msg.pmid}`, { token: veli });
+  let sent = await ok('GET', '/api/pm?folder=2', { token: ali });
+  let sm = sent.messages.find((x) => x.subject === 'Toplantı');
+  assert.equal(sm.readBy.length, 1); assert.equal(sm.readBy[0].username, 'veli');
+  await ok('GET', '/api/pm?folder=1', { token: ayse }).then(async (r) => ok('GET', `/api/pm/${r.messages[0].pmid}`, { token: ayse }));
+  sm = (await ok('GET', '/api/pm?folder=2', { token: ali })).messages.find((x) => x.subject === 'Toplantı');
+  assert.equal(sm.readBy.length, 2);
+  // klasörler
+  const f = (await ok('POST', '/api/pm/folders', { token: veli, body: { create: 'İş' } })).folders.find((x) => x.name === 'İş');
+  assert.ok(f.id >= 5 && f.custom);
+  await failsWith(409, 'POST', '/api/pm/folders', { token: veli, body: { create: 'iş' } });
+  await failsWith(400, 'POST', '/api/pm/folders', { token: veli, body: { delete: 1 } });
+  await ok('POST', `/api/pm/${msg.pmid}/move`, { token: veli, body: { folder: f.id } });
+  assert.equal((await ok('GET', `/api/pm?folder=${f.id}`, { token: veli })).messages.length, 1);
+  await ok('POST', '/api/pm/folders', { token: veli, body: { rename: f.id, name: 'İşler' } });
+  await ok('POST', '/api/pm/folders', { token: veli, body: { delete: f.id } });
+  assert.ok((await ok('GET', '/api/pm', { token: veli })).messages.some((x) => x.pmid === msg.pmid), 'silinen klasörün mesajı gelen kutusuna döner');
+  // çöp kutusu: ilk silme taşır, ikinci kalıcı
+  const d1 = await ok('POST', `/api/pm/${msg.pmid}/delete`, { token: veli });
+  assert.equal(d1.trashed, true);
+  assert.equal((await ok('GET', '/api/pm?folder=4', { token: veli })).messages.length, 1);
+  await ok('POST', '/api/pm/trash/empty', { token: veli });
+  await failsWith(404, 'GET', `/api/pm/${msg.pmid}`, { token: veli });
+  // taslak
+  const dr = await ok('POST', '/api/pm/draft', { token: ali, body: { to: 'veli', subject: 'Taslak', message: 'yarım' } });
+  assert.equal(dr.folder, 3); assert.equal(dr.draftTo, 'veli');
+  await ok('POST', '/api/pm/draft', { token: ali, body: { pmid: dr.pmid, to: 'veli', subject: 'Taslak', message: 'bitti' } });
+  assert.equal((await ok('GET', '/api/pm?folder=3', { token: ali })).messages.length, 1);
+  await failsWith(400, 'POST', `/api/pm/${dr.pmid}/move`, { token: ali, body: { folder: 1 } });
+  await ok('POST', '/api/pm/send', { token: ali, body: { to: 'veli', subject: 'Taslak', message: 'bitti', draftId: dr.pmid } });
+  assert.equal((await ok('GET', '/api/pm?folder=3', { token: ali })).messages.length, 0, 'gönderilen taslak silinir');
+});
+
+test('moderasyon: taşı, birleştir, böl, toplu işlem, kayıtlar', async () => {
+  const a = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Birinci konu', message: 'A1' } });
+  await ok('POST', `/api/thread/${a.tid}/reply`, { token: veli, body: { message: 'A2' } });
+  const b = await ok('POST', '/api/forum/3/newthread', { token: veli, body: { subject: 'İkinci konu', message: 'B1' } });
+  await failsWith(403, 'POST', `/api/thread/${a.tid}/moderate`, { token: ali, body: { action: 'move', fid: 5 } });
+  await ok('POST', `/api/thread/${a.tid}/moderate`, { token: admin, body: { action: 'move', fid: 5 } });
+  assert.equal((await ok('GET', `/api/thread/${a.tid}`)).thread.fid, 5);
+  await failsWith(400, 'POST', `/api/thread/${a.tid}/moderate`, { token: admin, body: { action: 'move', fid: 1 } });   // kategori
+  // birleştir: B → A (bağlantı ile)
+  const mg = await ok('POST', `/api/thread/${b.tid}/moderate`, { token: admin, body: { action: 'merge', into: `http://x/showthread.php?tid=${a.tid}` } });
+  assert.equal(mg.mergedInto, a.tid);
+  await failsWith(404, 'GET', `/api/thread/${b.tid}`);
+  let d = await ok('GET', `/api/thread/${a.tid}`);
+  assert.deepEqual(d.posts.map((x) => x.message), ['A1', 'A2', 'B1'], 'tarih sırasıyla birleşmeli');
+  // böl: A2 ve B1 yeni konuya
+  await failsWith(400, 'POST', `/api/thread/${a.tid}/split`, { token: admin, body: { pids: d.posts.map((x) => x.pid), subject: 'Hepsi' } });
+  const sp = await ok('POST', `/api/thread/${a.tid}/split`, { token: admin, body: { pids: [d.posts[1].pid, d.posts[2].pid], subject: 'Bölünen konu', fid: 3 } });
+  assert.equal(sp.replies, 1); assert.equal(sp.fid, 3); assert.equal(sp.username, 'veli');
+  assert.equal((await ok('GET', `/api/thread/${a.tid}`)).posts.length, 1);
+  // toplu: sabitle + kilitle + taşı
+  await ok('POST', '/api/moderate/bulk', { token: admin, body: { tids: [a.tid, sp.tid], action: 'close' } });
+  const r = await ok('POST', '/api/moderate/bulk', { token: admin, body: { tids: [a.tid, sp.tid], action: 'move', fid: 6 } });
+  assert.equal(r.count, 2);
+  const f6 = await ok('GET', '/api/forum/6');
+  assert.ok(f6.threads.filter((t) => [a.tid, sp.tid].includes(t.tid)).every((t) => t.closed));
+  await failsWith(403, 'POST', '/api/moderate/bulk', { token: ali, body: { tids: [a.tid], action: 'open' } });
+  const cp = await ok('GET', '/api/modcp', { token: admin });
+  const acts = cp.log.map((x) => x.action);
+  for (const x of ['Konu taşındı', 'Konular birleştirildi', 'Konu bölündü', 'Konu kilitlendi']) assert.ok(acts.includes(x), x);
+  await failsWith(403, 'GET', '/api/modcp', { token: ali });
+});
+
+test('silinenler: geri al ve kalıcı sil; raporu kapat', async () => {
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Silinecek konu', message: 'ilk', poll: { question: 'Soru mu?', options: ['E', 'H'] } } });
+  const rp = await ok('POST', `/api/thread/${t.tid}/reply`, { token: veli, body: { message: 'kötü cevap' } });
+  await ok('POST', `/api/post/${rp.pid}/report`, { token: ali, body: { reason: 'hakaret var' } });
+  await ok('POST', `/api/post/${rp.pid}/delete`, { token: admin, body: { reason: 'kural ihlali' } });
+  assert.equal((await ok('GET', `/api/thread/${t.tid}`)).posts.length, 1);
+  let cp = await ok('GET', '/api/modcp', { token: admin });
+  const px = cp.trash.find((x) => x.kind === 'post' && x.tid === t.tid);
+  assert.equal(px.reason, 'kural ihlali'); assert.equal(px.by, 'admin');
+  const rep = cp.reports.find((x) => x.pid === rp.pid);
+  assert.equal(rep.exists, false);
+  await ok('POST', `/api/modcp/trash/${px.id}/restore`, { token: admin });
+  assert.equal((await ok('GET', `/api/thread/${t.tid}`)).posts.length, 2);
+  await ok('POST', `/api/reports/${rep.rid}/close`, { token: admin });
+  assert.ok(!(await ok('GET', '/api/modcp', { token: admin })).reports.some((x) => x.rid === rep.rid));
+  // konu sil → geri al (anketiyle) → tekrar sil → kalıcı sil
+  await ok('POST', `/api/thread/${t.tid}/moderate`, { token: admin, body: { action: 'delete' } });
+  await failsWith(404, 'GET', `/api/thread/${t.tid}`);
+  cp = await ok('GET', '/api/modcp', { token: admin });
+  let tx = cp.trash.find((x) => x.kind === 'thread' && x.tid === t.tid);
+  assert.equal(tx.posts, 2);
+  await failsWith(403, 'POST', `/api/modcp/trash/${tx.id}/restore`, { token: ali });
+  await ok('POST', `/api/modcp/trash/${tx.id}/restore`, { token: admin });
+  const back = await ok('GET', `/api/thread/${t.tid}`);
+  assert.equal(back.posts.length, 2); assert.equal(back.poll.options.length, 2);
+  await ok('POST', `/api/post/${back.posts[0].pid}/delete`, { token: ali });   // sahibi ilk mesajı silerse konu gider
+  tx = (await ok('GET', '/api/modcp', { token: admin })).trash.find((x) => x.kind === 'thread' && x.tid === t.tid);
+  await ok('POST', `/api/modcp/trash/${tx.id}/purge`, { token: admin });
+  assert.ok(!(await ok('GET', '/api/modcp', { token: admin })).trash.some((x) => x.tid === t.tid));
+});
+
+test('onay kuyruğu: forum ayarı ve uyarı seviyesi', async () => {
+  await failsWith(403, 'POST', '/api/admin/forums/3/settings', { token: ali, body: { modposts: true } });
+  await ok('POST', '/api/admin/forums/3/settings', { token: admin, body: { modthreads: true } });
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Onay bekleyen konu', message: 'bekliyorum' } });
+  assert.equal(t.pending, true);
+  await failsWith(404, 'GET', `/api/thread/${t.tid}`);
+  assert.ok(!(await ok('GET', '/api/forum/3')).threads.some((x) => x.tid === t.tid));
+  const own = await ok('POST', '/api/forum/3/newthread', { token: admin, body: { subject: 'Moderatör konusu', message: 'direkt' } });
+  assert.ok(!own.pending, 'moderatör onaya düşmez');
+  let cp = await ok('GET', '/api/modcp', { token: admin });
+  const q = cp.queue.find((x) => x.tid === t.tid);
+  assert.equal(q.kind, 'thread'); assert.equal(q.author.username, 'ali');
+  await ok('POST', `/api/modcp/queue/${q.id}/approve`, { token: admin });
+  assert.equal((await ok('GET', `/api/thread/${t.tid}`)).posts.length, 1);
+  await ok('POST', '/api/admin/forums/3/settings', { token: admin, body: { modthreads: false, modposts: true } });
+  const r = await ok('POST', `/api/thread/${t.tid}/reply`, { token: veli, body: { message: 'onaysız cevap' } });
+  assert.equal(r.pending, true);
+  cp = await ok('GET', '/api/modcp', { token: admin });
+  const q2 = cp.queue.find((x) => x.kind === 'post' && x.tid === t.tid);
+  await ok('POST', `/api/modcp/queue/${q2.id}/delete`, { token: admin });
+  assert.equal((await ok('GET', `/api/thread/${t.tid}`)).posts.length, 1);
+  assert.ok((await ok('GET', '/api/modcp', { token: admin })).trash.some((x) => x.reason === 'Onaylanmadı'));
+  await ok('POST', '/api/admin/forums/3/settings', { token: admin, body: { modposts: false } });
+});
+
+test('uyarı ve yasaklama', async () => {
+  const kotu = await reg('kotu');
+  const uid = kotu.user.uid;
+  await failsWith(403, 'POST', `/api/user/${uid}/warn`, { token: ali, body: { points: 2, reason: 'spam' } });
+  await failsWith(400, 'POST', `/api/user/${uid}/warn`, { token: admin, body: { points: 11, reason: 'spam' } });
+  await failsWith(400, 'POST', '/api/user/1/warn', { token: admin, body: { points: 1, reason: 'kendime' } });
+  const w1 = await ok('POST', `/api/user/${uid}/warn`, { token: admin, body: { points: 5, reason: 'küfür', days: 30 } });
+  assert.equal(w1.percent, 50);
+  // %50 → mesajları onaya düşer
+  const t = await ok('POST', '/api/forum/3/newthread', { token: kotu.token, body: { subject: 'Uyarılı üye konusu', message: 'deneme' } });
+  assert.equal(t.pending, true);
+  // uyarı ÖM ile bildirilir, kendisi görebilir, başkası göremez
+  assert.ok((await ok('GET', '/api/pm', { token: kotu.token })).messages.some((x) => x.subject === 'Bir uyarı aldın'));
+  const mine = await ok('GET', `/api/user/${uid}/warnings`, { token: kotu.token });
+  assert.equal(mine.points, 5); assert.equal(mine.warnings[0].by.username, 'admin');
+  await failsWith(403, 'GET', `/api/user/${uid}/warnings`, { token: veli });
+  assert.equal((await ok('GET', '/api/me', { token: kotu.token })).warnPercent, 50);
+  // geri al
+  await ok('POST', `/api/warnings/${mine.warnings[0].wid}/revoke`, { token: admin, body: { reason: 'yanlışlık' } });
+  assert.equal((await ok('GET', `/api/user/${uid}/warnings`, { token: admin })).points, 0);
+  // %100 → otomatik 7 gün yasak, oturum düşer
+  const w2 = await ok('POST', `/api/user/${uid}/warn`, { token: admin, body: { points: 10, reason: 'tekrarlayan ihlal' } });
+  assert.equal(w2.autoBanned, true);
+  await failsWith(401, 'GET', '/api/me', { token: kotu.token });
+  const lg = await failsWith(403, 'POST', '/api/login', { body: { username: 'kotu', password: '123456' } });
+  assert.match(lg.error, /yasaklandı.*bitiş/);
+  assert.equal((await ok('GET', `/api/user/${uid}`)).groupName, 'Yasaklı');
+  // kaldır → giriş açılır; süresiz yasak
+  await ok('POST', `/api/user/${uid}/unban`, { token: admin });
+  await ok('POST', `/api/warnings/${(await ok('GET', `/api/user/${uid}/warnings`, { token: admin })).warnings[0].wid}/revoke`, { token: admin });
+  const again = await ok('POST', '/api/login', { body: { username: 'kotu', password: '123456' } });
+  await failsWith(400, 'POST', `/api/user/${uid}/ban`, { token: admin, body: { days: 0, reason: '' } });
+  await ok('POST', `/api/user/${uid}/ban`, { token: admin, body: { days: 0, reason: 'süresiz' } });
+  await failsWith(401, 'GET', '/api/me', { token: again.token });
+  const cp = await ok('GET', '/api/modcp', { token: admin });
+  const bn = cp.banned.find((x) => x.user.uid === uid);
+  assert.equal(bn.until, 0); assert.equal(bn.reason, 'süresiz');
+  await failsWith(403, 'POST', '/api/user/1/ban', { token: veli, body: { days: 1, reason: 'olmaz' } });
+  await failsWith(400, 'POST', '/api/user/1/ban', { token: admin, body: { days: 1, reason: 'kendini' } });
+  await ok('POST', `/api/user/${uid}/unban`, { token: admin });
+});
