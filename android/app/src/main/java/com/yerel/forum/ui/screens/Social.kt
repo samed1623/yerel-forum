@@ -256,8 +256,82 @@ fun UserCPScreen(vm: ForumViewModel) {
             TableBox("Hızlı Bağlantılar") {
                 Column(Modifier.padding(4.dp)) {
                     TextButton(onClick = { vm.go(Screen.PmList()) }) { Text("✉ Özel Mesajlar" + if (vm.unreadPms > 0) " (${vm.unreadPms} yeni)" else "") }
+                    TextButton(onClick = { vm.go(Screen.Notices) }) { Text("🔔 Bildirimler") }
+                    TextButton(onClick = { vm.go(Screen.Subscriptions) }) { Text("📌 Takip ettiğim konular") }
                     TextButton(onClick = { vm.go(Screen.Settings) }) { Text("⚙ Uygulama Ayarları") }
                     OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("Çıkış Yap") }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Bildirim Merkezi ----------------
+@Composable
+fun NoticesScreen(vm: ForumViewModel) {
+    val s = vm.notices
+    FormPage(vm) {
+        if (vm.me == null) {
+            InfoBar("Bildirimler için giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
+        } else {
+            val d = s.data
+            TableBox("🔔 Bildirimler", subtitle = "Son 7 gün · takip ettiğin konular, alıntılar, özel mesajlar, itibar") {
+                when {
+                    d == null && s.error != null -> ErrorBox(s.error) { vm.loadNotices() }
+                    d == null -> LoadingBox()
+                    d.items.isEmpty() -> Text("Yeni bildirim yok. Konuları 🔔 ile takip edersen yanıtlar burada görünür.",
+                        Modifier.padding(16.dp), fontSize = 13.sp)
+                    else -> d.items.forEachIndexed { i, n ->
+                        if (i > 0) RowDivider()
+                        val isNew = n.dateline > vm.noticeSeenAt
+                        Row(
+                            Modifier.fillMaxWidth().background(if (isNew) board.sticky else rowColor(i))
+                                .clickable { vm.openNotice(n) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(when (n.type) { "pm" -> "✉"; "quote" -> "❝"; "rep" -> "⭐"; else -> "💬" }, fontSize = 20.sp)
+                            Spacer(Modifier.width(12.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(n.text, fontSize = 14.sp, fontWeight = if (isNew) FontWeight.Bold else FontWeight.Normal)
+                                Text(n.title, fontSize = 13.sp, color = board.link, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(mybbDate(n.dateline), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                }
+            }
+            OutlinedButton(onClick = { vm.go(Screen.Subscriptions) }, shape = MaterialTheme.shapes.small) { Text("Takip ettiğim konular") }
+        }
+    }
+}
+
+// ---------------- Takip edilen konular (usercp.php?action=subscriptions) ----------------
+@Composable
+fun SubscriptionsScreen(vm: ForumViewModel) {
+    val s = vm.subscriptions
+    FormPage(vm) {
+        val d = s.data
+        TableBox("Takip Ettiğim Konular") {
+            when {
+                vm.me == null -> InfoBar("Giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
+                d == null && s.error != null -> ErrorBox(s.error) { vm.loadSubscriptions() }
+                d == null -> LoadingBox()
+                d.isEmpty() -> Text("Takip ettiğin konu yok. Bir konunun başındaki 🔔 ile takip edebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
+                else -> d.forEachIndexed { i, lt ->
+                    if (i > 0) RowDivider()
+                    val t = lt.thread
+                    Row(
+                        Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Thread(t.tid, lastPage = true)) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text(t.subject, color = board.link, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            Text("${lt.forumName} · ${t.replies} yanıt · son: ${t.lastpost.username}, ${mybbDate(t.lastpost.dateline)}",
+                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { vm.toggleSubscribe(t.tid, false); vm.loadSubscriptions() }) { Text("🔕", fontSize = 16.sp) }
+                    }
                 }
             }
         }

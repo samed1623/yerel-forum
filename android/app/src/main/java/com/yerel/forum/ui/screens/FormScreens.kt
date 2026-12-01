@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -16,6 +19,8 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -42,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.yerel.forum.ui.ForumViewModel
 import com.yerel.forum.ui.Screen
+import com.yerel.forum.ui.newPostHash
+import com.yerel.forum.data.PollDraft
 import com.yerel.forum.ui.theme.board
 
 @Composable
@@ -60,7 +67,17 @@ fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
 fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
     var subject by rememberSaveable { mutableStateOf("") }
     var message by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue("")) }
+    val posthash = rememberSaveable { newPostHash() }
+    // Anket (MyBB: "Anket gönder" seçeneği)
+    var withPoll by rememberSaveable { mutableStateOf(false) }
+    var question by rememberSaveable { mutableStateOf("") }
+    var options by rememberSaveable { mutableStateOf(listOf("", "")) }
+    var multiple by rememberSaveable { mutableStateOf(false) }
     val forumName = vm.forum.data?.takeIf { it.fid == fid }?.name ?: "Forum"
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) vm.upload(uri, posthash) { bb -> message = message.insertAtCursor(bb) }
+    }
+    val pollOk = !withPoll || (question.trim().length >= 3 && options.count { it.isNotBlank() } >= 2)
     FormPage(vm) {
         vm.forum.data?.takeIf { it.fid == fid }?.let { Breadcrumb(vm, it.breadcrumb, "Yeni Konu") }
         TableBox("Yeni Konu Aç", subtitle = forumName) {
@@ -70,11 +87,40 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
                     label = { Text("Konu başlığı") }, singleLine = true,
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
                 )
-                BBEditor(message, { message = it }, "Mesajın…", minLines = 8)
+                BBEditor(message, { message = it }, "Mesajın…", minLines = 8,
+                    onImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                    uploading = vm.uploading)
+            }
+            Tcat("Ek Seçenekler")
+            Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { withPoll = !withPoll }) {
+                    Checkbox(checked = withPoll, onCheckedChange = { withPoll = it })
+                    Text("📊 Bu konuya anket ekle", fontSize = 14.sp)
+                }
+                if (withPoll) {
+                    OutlinedTextField(question, { question = it.take(200) }, label = { Text("Anket sorusu") }, singleLine = true,
+                        shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                    options.forEachIndexed { i, o ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            OutlinedTextField(o, { v -> options = options.toMutableList().also { it[i] = v.take(100) } },
+                                label = { Text("Seçenek ${i + 1}") }, singleLine = true,
+                                shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
+                            if (options.size > 2) TextButton(onClick = { options = options.filterIndexed { j, _ -> j != i } }) { Text("✕") }
+                        }
+                    }
+                    if (options.size < 10) TextButton(onClick = { options = options + "" }) { Text("+ Seçenek ekle") }
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { multiple = !multiple }) {
+                        Checkbox(checked = multiple, onCheckedChange = { multiple = it })
+                        Text("Birden fazla seçime izin ver", fontSize = 14.sp)
+                    }
+                }
                 vm.createError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 Button(
-                    onClick = { vm.newThread(fid, subject, message.text) },
-                    enabled = !vm.creating && subject.trim().length >= 3 && message.text.isNotBlank(),
+                    onClick = {
+                        val poll = if (withPoll) PollDraft(question.trim(), options.map { it.trim() }.filter { it.isNotEmpty() }, multiple) else null
+                        vm.newThread(fid, subject, message.text, poll, posthash)
+                    },
+                    enabled = !vm.creating && !vm.uploading && subject.trim().length >= 3 && message.text.isNotBlank() && pollOk,
                     shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
                 ) {
                     if (vm.creating) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)

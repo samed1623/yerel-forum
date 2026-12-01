@@ -1,6 +1,11 @@
 package com.yerel.forum.ui.screens
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -20,6 +25,9 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -79,8 +87,16 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         item { Breadcrumb(vm, d.breadcrumb, d.thread.subject) }
                         item {
                             TableBox(d.thread.subject,
-                                subtitle = "${d.thread.replies} yanıt · ${d.thread.views} gösterim" + if (d.thread.closed) " · 🔒 Kilitli" else "") {}
+                                subtitle = "${d.thread.replies} yanıt · ${d.thread.views} gösterim" + if (d.thread.closed) " · 🔒 Kilitli" else "") {
+                                if (vm.me != null) Row(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp),
+                                    horizontalArrangement = Arrangement.End) {
+                                    TextButton(onClick = { vm.toggleSubscribe(tid, !d.thread.subscribed) }) {
+                                        Text(if (d.thread.subscribed) "🔕 Takibi bırak" else "🔔 Konuyu takip et", fontSize = 13.sp)
+                                    }
+                                }
+                            }
                         }
+                        d.poll?.let { poll -> item { PollBox(vm, tid, poll) } }
                         if (d.thread.canModerate) item { ModBar(vm, d.thread) }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         itemsIndexed(d.posts, key = { _, p -> p.pid }) { i, p ->
@@ -127,7 +143,14 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         RowDivider()
         // mesaj
         Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp)) {
-            BBText(p.message)
+            BBText(p.message, attachments = p.attachments)
+            // Mesajda kullanılmayan ekler: MyBB'deki "Ekli Dosyalar"
+            val used = referencedAttachments(p.message)
+            val rest = p.attachments.filter { it.aid !in used }
+            if (rest.isNotEmpty()) {
+                Text("Ekli Dosyalar", fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 10.dp))
+                rest.forEach { a -> if (a.isImage) InlineImage(a.url, maxHeight = 220) else AttachmentLink(a) }
+            }
             val sig = a?.signature.orEmpty()
             if (sig.isNotBlank()) {
                 androidx.compose.material3.HorizontalDivider(Modifier.padding(top = 12.dp, bottom = 8.dp).fillMaxWidth(0.4f), color = b.border)
@@ -171,7 +194,12 @@ private fun QuickReply(vm: ForumViewModel, canReply: Boolean, closed: Boolean) {
                 }
                 !canReply -> Text(if (closed) "🔒 Bu konu kilitli, yeni yanıt yazılamaz." else "Bu konuya yanıt yazma iznin yok.", fontSize = 13.sp)
                 else -> {
-                    BBEditor(vm.composer, vm::updateComposer, "Mesajını yaz… (MyCode / BBCode kullanabilirsin)")
+                    val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+                        if (uri != null) vm.upload(uri, vm.composerHash) { bb -> vm.updateComposer(vm.composer.insertAtCursor(bb)) }
+                    }
+                    BBEditor(vm.composer, vm::updateComposer, "Mesajını yaz… (MyCode / BBCode kullanabilirsin)",
+                        onImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        uploading = vm.uploading)
                     vm.sendError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text("${vm.me?.second} olarak yazıyorsun", fontSize = 12.sp,
@@ -220,4 +248,48 @@ fun Confirm(title: String, text: String, onYes: () -> Unit, onNo: () -> Unit) {
         confirmButton = { TextButton(onClick = onYes) { Text("Sil", color = MaterialTheme.colorScheme.error) } },
         dismissButton = { TextButton(onClick = onNo) { Text("Vazgeç") } },
     )
+}
+
+/** Anket kutusu (MyBB "showthread_poll") */
+@Composable
+private fun PollBox(vm: ForumViewModel, tid: Int, poll: com.yerel.forum.data.Poll) {
+    val b = board
+    val canVote = vm.me != null && !poll.voted && !poll.closed
+    var picked by remember(poll.pollid, poll.voted) { mutableStateOf(setOf<Int>()) }
+    TableBox("📊 Anket: ${poll.question}", subtitle = buildString {
+        append(if (poll.multiple) "Birden fazla seçilebilir" else "Tek seçim")
+        append(" · ${poll.numvoters} kişi oy verdi")
+        if (poll.closed) append(" · Kapalı")
+    }) {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            poll.options.forEachIndexed { i, opt ->
+                if (canVote) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()
+                        .clickable { picked = if (poll.multiple) (if (i in picked) picked - i else picked + i) else setOf(i) }) {
+                        if (poll.multiple) Checkbox(checked = i in picked, onCheckedChange = { picked = if (it) picked + i else picked - i })
+                        else RadioButton(selected = i in picked, onClick = { picked = setOf(i) })
+                        Text(opt, fontSize = 14.sp)
+                    }
+                } else {
+                    val n = poll.votes.getOrElse(i) { 0 }
+                    val pct = if (poll.total > 0) n * 100f / poll.total else 0f
+                    Column {
+                        Row {
+                            Text((if (i in poll.myVotes) "✓ " else "") + opt, fontSize = 14.sp,
+                                fontWeight = if (i in poll.myVotes) FontWeight.Bold else FontWeight.Normal, modifier = Modifier.weight(1f))
+                            Text("$n oy · %${"%.0f".format(pct)}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        LinearProgressIndicator(progress = { pct / 100f }, color = b.link, trackColor = b.trow2,
+                            modifier = Modifier.fillMaxWidth().height(8.dp).padding(top = 2.dp))
+                    }
+                }
+            }
+            when {
+                canVote -> Button(onClick = { vm.vote(tid, picked.sorted()) }, enabled = picked.isNotEmpty() && !vm.voting,
+                    shape = MaterialTheme.shapes.small) { Text(if (vm.voting) "Gönderiliyor…" else "Oy Ver") }
+                vm.me == null && !poll.closed -> Text("Oy vermek için giriş yap.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                poll.voted -> Text("Bu ankette oy kullandın.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
 }

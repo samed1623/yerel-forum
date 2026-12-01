@@ -10,7 +10,9 @@ yerel-forum/
 Uygulama MyBB yapısını izler: **Kategori → Forum → Alt forum → Konu → Mesaj**, sabit/kilitli konular,
 üye kartı (rütbe, yıldız, mesaj sayısı, katılım), grup renkleri (Yönetici kırmızı vb.), MyCode/BBCode
 (kalın, link, alıntı, kod, liste, renk…), alıntılama, hızlı yanıt, giriş/kayıt, profil,
-"Kimler Çevrimiçi" ve forum istatistikleri. Temalar: **Klasik MyBB** (varsayılan) ve **Gece Asidi**.
+"Kimler Çevrimiçi" ve forum istatistikleri; özel mesajlar, üye listesi, kullanıcı kontrol paneli (avatar, imza),
+itibar, ifadeler, arama, mesaj düzenleme/silme, moderasyon (sabitle/kilitle/sil), **anketler**, **konu takibi**,
+**bildirim merkezi + telefon bildirimleri** ve **resim yükleme** (MyBB'de ek dosya olarak). Temalar: **Klasik MyBB** (varsayılan) ve **Gece Asidi**.
 
 ## Uygulamayı kur
 GitHub **Releases** sayfasından `YerelForum.apk`'yı indir. Sonraki sürümler uygulama içinden
@@ -49,6 +51,10 @@ node server.js            # PORT=8080 FORUM_NAME="Okul Forumu" node server.js
 | GET | `/api/user/:uid` · `/api/me` | profil |
 
 Kimlik: `Authorization: Bearer <token>`. MyBB köprüsünde yollar `?r=/api/...` olarak verilir.
+
+## Testler
+`cd server && node --test` — kayıt/giriş, izinler, anket kuralları, abonelik, bildirimler, düzenleme yetkileri,
+moderasyon, resim yükleme (sahte dosya reddi dahil). GitHub'da her gönderimde otomatik çalışır.
 
 ## Derleme
 Her `main` gönderiminde GitHub Actions APK'yı derler, Releases'a koyar ve uygulamayı

@@ -40,6 +40,9 @@ fun BBEditor(
     placeholder: String,
     minLines: Int = 4,
     modifier: Modifier = Modifier,
+    /** Galeriden resim seçip yükleme (verilmezse sadece [img] etiketi eklenir) */
+    onImage: (() -> Unit)? = null,
+    uploading: Boolean = false,
 ) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -48,7 +51,8 @@ fun BBEditor(
             Tool("U", underline = true) { onChange(value.wrap("[u]", "[/u]")) }
             Tool("S", strike = true) { onChange(value.wrap("[s]", "[/s]")) }
             Tool("🔗 Link") { onChange(value.wrap("[url=https://]", "[/url]")) }
-            Tool("🖼 Resim") { onChange(value.wrap("[img]", "[/img]")) }
+            if (onImage != null) Tool(if (uploading) "⏳ Yükleniyor…" else "📷 Resim yükle") { if (!uploading) onImage() }
+            else Tool("🖼 Resim") { onChange(value.wrap("[img]", "[/img]")) }
             Tool("❝ Alıntı") { onChange(value.wrap("[quote]", "[/quote]")) }
             Tool("</> Kod") { onChange(value.wrap("[code]", "[/code]")) }
             Tool("• Liste") { onChange(value.wrap("[list]\n[*]", "\n[/list]")) }
@@ -77,4 +81,13 @@ private fun Tool(label: String, bold: Boolean = false, italic: Boolean = false, 
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 6.dp),
     )
+}
+
+/** İmlecin olduğu yere metin ekler (yüklenen resmin BBCode'u gibi) */
+fun TextFieldValue.insertAtCursor(text: String): TextFieldValue {
+    val at = selection.max.coerceIn(0, this.text.length)
+    val before = this.text.substring(0, at)
+    val add = (if (before.isNotEmpty() && !before.endsWith("\n")) "\n" else "") + text + "\n"
+    val t = before + add + this.text.substring(at)
+    return TextFieldValue(t, TextRange(at + add.length))
 }

@@ -1,6 +1,17 @@
 package com.yerel.forum
 
+import android.Manifest
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import androidx.core.content.ContextCompat
+import com.yerel.forum.data.NoticeWorker
+import com.yerel.forum.ui.screens.NoticesScreen
+import com.yerel.forum.ui.screens.SubscriptionsScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
@@ -47,8 +58,23 @@ import com.yerel.forum.ui.screens.ThreadScreen
 import com.yerel.forum.ui.theme.ForumTheme
 
 class MainActivity : ComponentActivity() {
+    /** Telefon bildirimine dokunulunca açılacak konu / özel mesaj (tid, pmid) */
+    private val pendingOpen = mutableStateOf<Pair<Int, Int>?>(null)
+
+    private fun readIntent(i: Intent?) {
+        val tid = i?.getIntExtra(NoticeWorker.EXTRA_TID, 0) ?: 0
+        val pmid = i?.getIntExtra(NoticeWorker.EXTRA_PMID, 0) ?: 0
+        if (tid > 0 || pmid > 0) pendingOpen.value = tid to pmid
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readIntent(intent)
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) readIntent(intent)
         // Üst şerit her iki temada da koyu → durum çubuğu simgeleri açık renk
         enableEdgeToEdge(statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val crashFile = ForumApp.crashFile(application)
@@ -76,6 +102,28 @@ class MainActivity : ComponentActivity() {
 
                     BackHandler(enabled = vm.canGoBack) { vm.back() }
 
+                    // Bildirime dokunulduysa ilgili yere git
+                    val open = pendingOpen.value
+                    LaunchedEffect(open) {
+                        if (open != null) { vm.openFromSystem(open.first, open.second); pendingOpen.value = null }
+                    }
+
+                    // Giriş yapılmış gerçek sunucuda: arka plan bildirim kontrolü + Android 13 izni
+                    val ctx = LocalContext.current
+                    val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+                    val s = settings!!
+                    LaunchedEffect(s.session, s.pushEnabled, s.baseUrl) {
+                        if (s.session != null && s.isConfigured && s.pushEnabled) {
+                            NoticeWorker.ensureChannel(ctx)
+                            NoticeWorker.schedule(ctx)
+                            if (Build.VERSION.SDK_INT >= 33 &&
+                                ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) permission.launch(Manifest.permission.POST_NOTIFICATIONS)
+                        } else {
+                            NoticeWorker.cancel(ctx)
+                        }
+                    }
+
                     // Kısa bilgi mesajları (silindi, kilitlendi…)
                     val snack = remember { SnackbarHostState() }
                     LaunchedEffect(vm.notice) {
@@ -102,6 +150,8 @@ class MainActivity : ComponentActivity() {
                             is Screen.PmRead -> PmReadScreen(vm, screen.pmid)
                             is Screen.PmCompose -> PmComposeScreen(vm, screen.to, screen.subject, screen.body)
                             Screen.UserCP -> UserCPScreen(vm)
+                            Screen.Notices -> NoticesScreen(vm)
+                            Screen.Subscriptions -> SubscriptionsScreen(vm)
                             Screen.Settings -> SettingsScreen(vm)
                         }
                     }

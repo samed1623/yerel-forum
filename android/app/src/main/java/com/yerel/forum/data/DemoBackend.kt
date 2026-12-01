@@ -7,7 +7,7 @@ import java.io.IOException
  * Sahte MyBB forumu: sunucu adresi girilmemişken uygulama bununla çalışır.
  * Her şey bellekte; uygulama kapanınca sıfırlanır. Giriş: herhangi bir ad + en az 1 karakter şifre.
  */
-class DemoBackend : ForumBackend {
+class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
 
     private val min = 60_000L
     private val hour = 60 * min
@@ -103,6 +103,17 @@ class DemoBackend : ForumBackend {
                          val subject: String, val message: String, val date: Long, var read: Boolean)
     private var nextPm = 1
     private val pmsList = mutableListOf<M>()
+
+    // ---- anketler ve abonelikler ----
+    private data class PollD(val tid: Int, val question: String, val options: List<String>, val multiple: Boolean,
+                             val votes: MutableList<Pair<Int, Int>> = mutableListOf())   // (uid, seçenek)
+    private val polls = mutableMapOf(
+        8 to PollD(8, "Turnuva hangi gün olsun?", listOf("Cuma 21:00", "Cumartesi 20:00", "Pazar 15:00"), false,
+            mutableListOf(6 to 0, 3 to 0, 5 to 1, 4 to 0)),
+        4 to PollD(4, "En sevdiğin tür?", listOf("Bilim kurgu", "Komedi", "Korku", "Belgesel"), true,
+            mutableListOf(4 to 0, 4 to 3, 3 to 0, 6 to 1)),
+    )
+    private val subs = mutableSetOf<Pair<Int, Int>>()   // (uid, tid)
 
     private var me: U? = null
     private val perPage = 20
@@ -206,21 +217,103 @@ class DemoBackend : ForumBackend {
             Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u),
                 canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser)
         }
-        return ThreadPage(t.out().copy(canModerate = mod, canReply = me != null && (!t.closed || mod)), crumb(t.fid), out, p, pages)
+        return ThreadPage(
+            t.out().copy(canModerate = mod, canReply = me != null && (!t.closed || mod), subscribed = me?.let { (it.uid to tid) in subs } ?: false),
+            crumb(t.fid), out, p, pages, pollOut(t),
+        )
     }
 
-    override suspend fun newThread(fid: Int, subject: String, message: String): ForumThread {
+    override suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft?, posthash: String): ForumThread {
         lag()
         val u = requireMe()
         if (subject.trim().length < 3) throw IOException("Konu başlığı en az 3 karakter olmalı")
         if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
+        val opts = poll?.options?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
+        if (poll != null && poll.question.isNotBlank()) {
+            if (poll.question.trim().length < 3) throw IOException("Anket sorusu en az 3 karakter olmalı")
+            if (opts.size < 2) throw IOException("Ankette en az 2 seçenek olmalı")
+        }
         val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0)
         threads.add(t)
         posts.add(P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis()))
+        if (poll != null && poll.question.isNotBlank()) polls[t.tid] = PollD(t.tid, poll.question.trim(), opts.take(20), poll.multiple)
+        subs.add(u.uid to t.tid)
         return t.out()
     }
 
-    override suspend fun reply(tid: Int, message: String): Post {
+    private fun pollOut(t: T): Poll? {
+        val pl = polls[t.tid] ?: return null
+        val counts = pl.options.indices.map { i -> pl.votes.count { it.second == i } }
+        return Poll(t.tid, pl.question, pl.options, counts, pl.votes.map { it.first }.toSet().size, pl.multiple, t.closed,
+            me?.let { m -> pl.votes.filter { it.first == m.uid }.map { it.second } } ?: emptyList())
+    }
+
+    override suspend fun vote(tid: Int, options: List<Int>): Poll {
+        lag()
+        val u = requireMe()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        val pl = polls[tid] ?: throw IOException("Bu konuda anket yok")
+        if (t.closed) throw IOException("Anket kapalı")
+        if (pl.votes.any { it.first == u.uid }) throw IOException("Bu ankette zaten oy kullandın")
+        var sel = options.distinct().filter { it in pl.options.indices }
+        if (sel.isEmpty()) throw IOException("Bir seçenek seç")
+        if (!pl.multiple) sel = sel.take(1)
+        sel.forEach { pl.votes.add(u.uid to it) }
+        return pollOut(t)!!
+    }
+
+    override suspend fun subscribe(tid: Int, on: Boolean): Boolean {
+        lag()
+        val u = requireMe()
+        if (on) subs.add(u.uid to tid) else subs.remove(u.uid to tid)
+        return on
+    }
+
+    override suspend fun subscriptions(): List<LatestThread> {
+        lag()
+        val u = requireMe()
+        return threads.filter { (u.uid to it.tid) in subs }.map { it.out() }.sortedByDescending { it.lastpost.dateline }
+            .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) }
+    }
+
+    override suspend fun notifications(since: Long): NoticePage {
+        lag()
+        val u = requireMe()
+        val items = mutableListOf<Notice>()
+        val fresh = posts.filter { it.date > since && it.uid != u.uid }
+        fresh.filter { (u.uid to it.tid) in subs }.groupBy { it.tid }.forEach { (tid, ps) ->
+            val x = ps.maxBy { it.date }; val t = threads.first { it.tid == tid }
+            val who = userBy(x.uid).name
+            items += Notice("reply", "r${x.pid}", tid, x.pid, 0, x.uid, x.date, t.subject,
+                if (ps.size > 1) "$who ve ${ps.size - 1} kişi daha yanıt yazdı" else "$who yanıt yazdı")
+        }
+        val q = Regex("""\[quote=["']?${Regex.escape(u.name)}["' \]]""", RegexOption.IGNORE_CASE)
+        fresh.filter { q.containsMatchIn(it.message) }.forEach { x ->
+            val t = threads.first { it.tid == x.tid }
+            items += Notice("quote", "q${x.pid}", x.tid, x.pid, 0, x.uid, x.date, t.subject, "${userBy(x.uid).name} seni alıntıladı")
+        }
+        pmsList.filter { it.owner == u.uid && it.folder == 1 && !it.read && it.date > since }.forEach {
+            items += Notice("pm", "p${it.pmid}", 0, 0, it.pmid, it.from, it.date, it.subject, "${userBy(it.from).name} sana özel mesaj gönderdi")
+        }
+        reps.filter { it.uid == u.uid && it.date > since }.forEach {
+            items += Notice("rep", "e${it.from}_${it.date}", 0, 0, 0, it.from, it.date, if (it.value > 0) "Olumlu itibar" else "Olumsuz itibar",
+                "${userBy(it.from).name}: ${it.comment.ifBlank { if (it.value > 0) "+1" else "-1" }}")
+        }
+        return NoticePage(System.currentTimeMillis(), items.sortedByDescending { it.dateline }.take(50))
+    }
+
+    /** Demo: resim cihazın önbelleğine yazılır, file:// adresiyle gösterilir */
+    override suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult {
+        lag()
+        requireMe()
+        val dir = java.io.File(cacheDir ?: throw IOException("Demo modunda yükleme yapılamadı"), "demo-uploads").apply { mkdirs() }
+        val ext = when (mime) { "image/png" -> "png"; "image/gif" -> "gif"; "image/webp" -> "webp"; else -> "jpg" }
+        val f = java.io.File(dir, "img_${System.currentTimeMillis()}.$ext").apply { writeBytes(bytes) }
+        val url = f.toURI().toString()
+        return UploadResult(url, "[img]$url[/img]")
+    }
+
+    override suspend fun reply(tid: Int, message: String, posthash: String): Post {
         lag()
         val u = requireMe()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
@@ -228,6 +321,9 @@ class DemoBackend : ForumBackend {
         if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
         val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis())
         posts.add(p)
+        subs.add(u.uid to tid)
+        // Demo: abone olduğun konuya biri yanıt yazmış gibi yap (bildirim denemesi için)
+        if (u.uid != 3) posts.add(P(nextPid++, tid, 3, "[quote=\"${u.name}\"]${message.trim().take(120)}[/quote]\nKatılıyorum! (demo otomatik yanıt) :)", System.currentTimeMillis() + 2000))
         return Post(p.pid, tid, u.uid, u.name, p.message, p.date, userOut(u))
     }
 

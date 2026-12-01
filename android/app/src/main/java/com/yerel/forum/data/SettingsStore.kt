@@ -4,6 +4,7 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import kotlinx.coroutines.flow.Flow
@@ -24,6 +25,11 @@ data class AppSettings(
     val tokenFor: String = "",
     val myUid: Int = 0,
     val myName: String = "",
+    /** Bildirim merkezinde en son bakılan zaman (ms) */
+    val noticeSeen: Long = 0,
+    /** Telefona en son bildirim gönderilen zaman (ms) — arka plan işi kullanır */
+    val noticePushed: Long = 0,
+    val pushEnabled: Boolean = true,
 ) {
     val isConfigured get() = address.isNotBlank()
 
@@ -49,6 +55,9 @@ class SettingsStore(private val context: Context) {
         val tokenFor = stringPreferencesKey("token_for")
         val myUid = intPreferencesKey("my_uid")
         val myName = stringPreferencesKey("my_name")
+        val noticeSeen = longPreferencesKey("notice_seen")
+        val noticePushed = longPreferencesKey("notice_pushed")
+        val push = booleanPreferencesKey("push_enabled")
     }
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
@@ -61,8 +70,15 @@ class SettingsStore(private val context: Context) {
             tokenFor = p[K.tokenFor] ?: "",
             myUid = p[K.myUid] ?: 0,
             myName = p[K.myName] ?: "",
+            noticeSeen = p[K.noticeSeen] ?: 0L,
+            noticePushed = p[K.noticePushed] ?: 0L,
+            pushEnabled = p[K.push] ?: true,
         )
     }
+
+    suspend fun markNoticesSeen(t: Long) = context.dataStore.edit { it[K.noticeSeen] = t }
+    suspend fun markNoticesPushed(t: Long) = context.dataStore.edit { it[K.noticePushed] = t }
+    suspend fun setPush(on: Boolean) = context.dataStore.edit { it[K.push] = on }
 
     suspend fun saveServer(address: String, https: Boolean) = context.dataStore.edit {
         it[K.address] = address.trim(); it[K.https] = https
@@ -77,6 +93,9 @@ class SettingsStore(private val context: Context) {
             it.remove(K.token); it.remove(K.tokenFor); it.remove(K.myUid); it.remove(K.myName)
         } else {
             it[K.token] = s.token; it[K.tokenFor] = baseUrl; it[K.myUid] = s.user.uid; it[K.myName] = s.user.username
+            val now = System.currentTimeMillis()
+            it[K.noticeSeen] = now - 3 * 86_400_000L   // girişte son 3 günü göster
+            it[K.noticePushed] = now                   // ama eskiler için telefona bildirim yağdırma
         }
     }
 }

@@ -52,6 +52,8 @@ sealed interface Screen {
     data class PmRead(val pmid: Int) : Screen
     data class PmCompose(val to: String = "", val subject: String = "", val body: String = "") : Screen
     data object UserCP : Screen
+    data object Notices : Screen
+    data object Subscriptions : Screen
     data object Settings : Screen
 }
 
@@ -97,6 +99,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.PmList -> loadPms(s.folder)
             is Screen.PmRead -> loadPm(s.pmid)
             Screen.UserCP -> loadMyProfile()
+            Screen.Notices -> loadNotices()
+            Screen.Subscriptions -> loadSubscriptions()
             else -> Unit
         }
     }
@@ -122,7 +126,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var createError by mutableStateOf<String?>(null); private set
 
     // ---------------- veri kaynağı ----------------
-    private val demo = DemoBackend()
+    private val demo = DemoBackend(app.cacheDir)
     private var demoMe by mutableStateOf<Pair<Int, String>?>(null)
     val isDemo get() = settings.value?.isConfigured != true
 
@@ -157,7 +161,9 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun loadIndex() = load({ index = it }, index) { it.index() }
+    fun loadIndex() {
+        load({ index = it; if (it.data != null) refreshNoticeCount() }, index) { it.index() }
+    }
 
     fun loadForum(fid: Int, page: Int = 1) =
         load({ forum = it }, if (forum.data?.fid == fid) forum else Load()) { it.forum(fid, page) }
@@ -197,8 +203,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         sending = true; sendError = null
         viewModelScope.launch {
             try {
-                api.reply(tp.thread.tid, text)
-                composer = TextFieldValue("")
+                api.reply(tp.thread.tid, text, composerHash)
+                composer = TextFieldValue(""); composerHash = newPostHash()
                 sending = false
                 loadThread(tp.thread.tid, tp.pages, lastPage = true)
             } catch (e: CancellationException) {
@@ -211,12 +217,12 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun newThread(fid: Int, subject: String, message: String) {
+    fun newThread(fid: Int, subject: String, message: String, poll: com.yerel.forum.data.PollDraft? = null, posthash: String = "") {
         val api = api() ?: return
         creating = true; createError = null
         viewModelScope.launch {
             try {
-                val t = api.newThread(fid, subject.trim(), message.trim())
+                val t = api.newThread(fid, subject.trim(), message.trim(), poll, posthash)
                 creating = false
                 replace(Screen.Thread(t.tid))
             } catch (e: CancellationException) {
@@ -306,6 +312,121 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 throw e
             } catch (e: Exception) {
                 modBusy = false; notice = e.niceMessage()
+            }
+        }
+    }
+
+    // ---------------- anket / abonelik ----------------
+    var voting by mutableStateOf(false); private set
+
+    fun vote(tid: Int, options: List<Int>) {
+        val api = api() ?: return
+        voting = true
+        viewModelScope.launch {
+            try {
+                val p = api.vote(tid, options)
+                thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(poll = p)) }
+                notice = "Oyun kaydedildi"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                go(Screen.Login())
+            } catch (e: Exception) {
+                notice = e.niceMessage()
+            } finally {
+                voting = false
+            }
+        }
+    }
+
+    fun toggleSubscribe(tid: Int, on: Boolean) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                val now = api.subscribe(tid, on)
+                thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(subscribed = now))) }
+                notice = if (now) "Konuyu takip ediyorsun 🔔" else "Konu takibi bırakıldı"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                go(Screen.Login())
+            } catch (e: Exception) {
+                notice = e.niceMessage()
+            }
+        }
+    }
+
+    var subscriptions by mutableStateOf(Load<List<com.yerel.forum.data.LatestThread>>()); private set
+    fun loadSubscriptions() = load({ subscriptions = it }, Load(subscriptions.data)) { it.subscriptions() }
+
+    // ---------------- bildirim merkezi ----------------
+    var notices by mutableStateOf(Load<com.yerel.forum.data.NoticePage>()); private set
+    var unreadNotices by mutableStateOf(0); private set
+
+    /** Ana sayfa yüklenince rozet sayısını güncelle (giriş yapılmışsa) */
+    fun refreshNoticeCount() {
+        if (me == null) { unreadNotices = 0; return }
+        val api = api() ?: return
+        val since = settings.value?.noticeSeen?.takeIf { it > 0 } ?: (System.currentTimeMillis() - 3 * 86_400_000L)
+        viewModelScope.launch {
+            unreadNotices = try { api.notifications(since).items.size } catch (e: CancellationException) { throw e } catch (e: Exception) { unreadNotices }
+        }
+    }
+
+    /** Bildirim merkezi: son 7 günü gösterir, açılınca "görüldü" sayılır */
+    fun loadNotices() {
+        val seenBefore = settings.value?.noticeSeen ?: 0L
+        noticeSeenAt = seenBefore
+        load({ l ->
+            notices = l
+            l.data?.let { d -> unreadNotices = 0; viewModelScope.launch { store.markNoticesSeen(d.now) } }
+        }, Load(notices.data)) { it.notifications(System.currentTimeMillis() - 7 * 86_400_000L) }
+    }
+
+    /** Açılıştan önceki "son görülme" — yeni olanları vurgulamak için */
+    var noticeSeenAt by mutableStateOf(0L); private set
+
+    fun openNotice(n: com.yerel.forum.data.Notice) {
+        when (n.type) {
+            "pm" -> go(Screen.PmRead(n.pmid))
+            "rep" -> me?.let { go(Screen.Profile(it.first)) }
+            else -> go(Screen.Thread(n.tid, lastPage = true))
+        }
+    }
+
+    /** Telefon bildirimine dokununca */
+    fun openFromSystem(tid: Int, pmid: Int) {
+        when {
+            pmid > 0 -> go(Screen.PmRead(pmid))
+            tid > 0 -> go(Screen.Thread(tid, lastPage = true))
+        }
+    }
+
+    fun setPush(on: Boolean) { viewModelScope.launch { store.setPush(on) } }
+
+    // ---------------- resim yükleme ----------------
+    /** Yanıt kutusunun ek dosya anahtarı (MyBB posthash) — gönderilince yenilenir */
+    var composerHash by mutableStateOf(newPostHash()); private set
+    var uploading by mutableStateOf(false); private set
+
+    fun upload(uri: android.net.Uri, posthash: String, onDone: (String) -> Unit) {
+        val api = api() ?: return
+        val ctx = getApplication<Application>()
+        uploading = true
+        viewModelScope.launch {
+            try {
+                val (bytes, mime, name) = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { ImageShrinker.prepare(ctx, uri) }
+                val r = api.upload(bytes, mime, name, posthash)
+                onDone(r.bbcode)
+                notice = "Resim eklendi"
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: AuthRequiredException) {
+                go(Screen.Login())
+            } catch (e: Exception) {
+                notice = e.niceMessage()
+            } finally {
+                uploading = false
             }
         }
     }
@@ -510,6 +631,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             settings.filterNotNull().map { it.baseUrl }.distinctUntilChanged().collect {
                 info = null; index = Load(); forum = Load(); thread = Load(); profile = Load()
                 members = Load(); pmList = Load(); pmRead = Load(); rep = Load(); myProfile = null
+                notices = Load(); subscriptions = Load(); unreadNotices = 0
                 composer = TextFieldValue("")
                 if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
                 loadInfo()
@@ -517,6 +639,9 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 }
+
+/** MyBB posthash biçiminde 32 haneli rastgele anahtar */
+fun newPostHash(): String = java.util.UUID.randomUUID().toString().replace("-", "")
 
 fun Exception.niceMessage(): String = when (this) {
     is java.net.UnknownHostException -> "Domain bulunamadı. Adresi kontrol et."

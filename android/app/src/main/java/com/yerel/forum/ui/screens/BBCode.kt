@@ -2,6 +2,8 @@ package com.yerel.forum.ui.screens
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -14,6 +16,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalUriHandler
+import coil3.compose.AsyncImage
+import com.yerel.forum.data.Attachment
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
@@ -190,22 +197,74 @@ fun smilify(s: String): String {
     return out
 }
 
+// ---- satır içi resimler: [img]…[/img] ve MyBB ekleri [attachment=N] ----
+private sealed interface Seg {
+    data class T(val s: String) : Seg
+    data class Img(val url: String) : Seg
+    data class Att(val aid: Int) : Seg
+}
+
+private val mediaRe = Regex("""\[img(?:=[^\]]*)?\]([\s\S]*?)\[/img\]|\[attachment=(\d+)\]""", RegexOption.IGNORE_CASE)
+
+private fun splitMedia(s: String): List<Seg> {
+    val out = mutableListOf<Seg>()
+    var i = 0
+    for (m in mediaRe.findAll(s)) {
+        if (m.range.first > i) out += Seg.T(s.substring(i, m.range.first))
+        val url = m.groupValues[1].trim()
+        out += if (url.isNotEmpty()) Seg.Img(url) else Seg.Att(m.groupValues[2].toIntOrNull() ?: 0)
+        i = m.range.last + 1
+    }
+    if (i < s.length) out += Seg.T(s.substring(i))
+    return out
+}
+
+/** Mesajda adı geçen ek numaraları (altta "Ekli Dosyalar"da tekrar gösterilmesin) */
+fun referencedAttachments(message: String): Set<Int> =
+    Regex("""\[attachment=(\d+)\]""", RegexOption.IGNORE_CASE).findAll(message).mapNotNull { it.groupValues[1].toIntOrNull() }.toSet()
+
 @Composable
-fun BBText(message: String, modifier: Modifier = Modifier) {
+fun InlineImage(url: String, maxHeight: Int = 420) {
+    val uri = LocalUriHandler.current
+    AsyncImage(
+        model = url, contentDescription = "resim", contentScale = ContentScale.Fit,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp, max = maxHeight.dp)
+            .clip(MaterialTheme.shapes.small)
+            .clickable { runCatching { uri.openUri(url) } },
+    )
+}
+
+@Composable
+fun AttachmentLink(a: Attachment) {
+    val uri = LocalUriHandler.current
+    Text("📎 ${a.filename}", color = board.link, fontSize = 13.sp,
+        modifier = Modifier.clickable { runCatching { uri.openUri(a.url) } }.padding(vertical = 2.dp))
+}
+
+@Composable
+fun BBText(message: String, modifier: Modifier = Modifier, attachments: List<Attachment> = emptyList()) {
     val blocks = remember(message) { parseBlocks(message.replace("\r\n", "\n")) }
+    val atts = remember(attachments) { attachments.associateBy { it.aid } }
     SelectionContainer(modifier) {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Blocks(blocks) }
+        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { Blocks(blocks, atts) }
     }
 }
 
 @Composable
-private fun Blocks(blocks: List<BB>) {
+private fun Blocks(blocks: List<BB>, atts: Map<Int, Attachment>) {
     val b = board
     val link = b.link
     for (bl in blocks) when (bl) {
         is BB.Text -> {
-            val t = bl.s.trim('\n')
-            if (t.isNotBlank()) Text(remember(t, link) { inline(smilify(t), link) }, style = MaterialTheme.typography.bodyMedium)
+            for (seg in remember(bl.s) { splitMedia(bl.s) }) when (seg) {
+                is Seg.T -> {
+                    val t = seg.s.trim('\n')
+                    if (t.isNotBlank()) Text(remember(t, link) { inline(smilify(t), link) }, style = MaterialTheme.typography.bodyMedium)
+                }
+                is Seg.Img -> InlineImage(seg.url)
+                is Seg.Att -> atts[seg.aid]?.let { a -> if (a.isImage) InlineImage(a.url) else AttachmentLink(a) }
+                    ?: Text("[ek #${seg.aid}]", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
         }
         is BB.Quote -> Column(
             Modifier.fillMaxWidth()
@@ -219,7 +278,7 @@ private fun Blocks(blocks: List<BB>) {
                 style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Blocks(bl.children)
+            Blocks(bl.children, atts)
         }
         is BB.Code -> Column(
             Modifier.fillMaxWidth()

@@ -127,6 +127,16 @@ fun SettingsScreen(vm: ForumViewModel) {
                 }
             }
 
+            // ---- Bildirimler ----
+            TableBox("Bildirimler") {
+                Column(Modifier.padding(12.dp)) {
+                    ToggleRow("Telefona bildirim gönder", "Takip ettiğin konulara yanıt, alıntı, özel mesaj ve itibar (≈15 dk'da bir kontrol)",
+                        saved.pushEnabled) { vm.setPush(it) }
+                    if (vm.isDemo) Text("Demo modunda telefon bildirimi çalışmaz; uygulama içi 🔔 Bildirimler çalışır.",
+                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+
             UpdateSection(vm)
         }
     }

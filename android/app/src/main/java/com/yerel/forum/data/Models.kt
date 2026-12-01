@@ -93,6 +93,7 @@ data class ForumThread(
     val lastpost: ThreadLast,
     val canModerate: Boolean = false,
     val canReply: Boolean = true,
+    val subscribed: Boolean = false,
 )
 
 data class ForumPage(
@@ -117,7 +118,32 @@ data class Post(
     val canEdit: Boolean = false,
     val editdateline: Long = 0,
     val edituser: String? = null,
+    val attachments: List<Attachment> = emptyList(),
 )
+
+/** MyBB ek dosyası */
+data class Attachment(val aid: Int, val filename: String, val url: String, val isImage: Boolean)
+
+/** Anket (polls.php) */
+data class Poll(
+    val pollid: Int, val question: String, val options: List<String>, val votes: List<Int>,
+    val numvoters: Int, val multiple: Boolean, val closed: Boolean, val myVotes: List<Int>,
+) {
+    val voted get() = myVotes.isNotEmpty()
+    val total get() = votes.sum()
+}
+
+/** Yeni konuda eklenecek anket */
+data class PollDraft(val question: String, val options: List<String>, val multiple: Boolean)
+
+data class Notice(
+    val type: String,          // reply | quote | pm | rep
+    val id: String, val tid: Int, val pid: Int, val pmid: Int, val uid: Int,
+    val dateline: Long, val title: String, val text: String,
+)
+data class NoticePage(val now: Long, val items: List<Notice>)
+
+data class UploadResult(val url: String, val bbcode: String)
 
 data class ThreadPage(
     val thread: ForumThread,
@@ -125,6 +151,7 @@ data class ThreadPage(
     val posts: List<Post>,
     val page: Int,
     val pages: Int,
+    val poll: Poll? = null,
 )
 
 data class Session(val token: String, val user: User)
@@ -217,6 +244,7 @@ internal fun JSONObject.toThread(): ForumThread {
         lastpost = ThreadLast(lp?.optInt("uid") ?: 0, lp?.str("username", "Misafir") ?: "", lp?.optLong("dateline") ?: 0),
         canModerate = optBoolean("canModerate"),
         canReply = optBoolean("canReply", true),
+        subscribed = optBoolean("subscribed"),
     )
 }
 
@@ -238,6 +266,24 @@ internal fun JSONObject.toPost() = Post(
     canEdit = optBoolean("canEdit"),
     editdateline = optLong("editdateline"),
     edituser = strOrNull("edituser"),
+    attachments = optJSONArray("attachments").list {
+        Attachment(it.optInt("aid"), it.str("filename"), it.str("url"), it.optBoolean("isImage"))
+    },
+)
+
+internal fun JSONObject.toPoll(): Poll {
+    fun ints(k: String) = optJSONArray(k)?.let { a -> (0 until a.length()).map { a.optInt(it) } } ?: emptyList()
+    val opts = optJSONArray("options")?.let { a -> (0 until a.length()).map { a.optString(it) } } ?: emptyList()
+    return Poll(optInt("pollid"), str("question"), opts, ints("votes"), optInt("numvoters"),
+        optBoolean("multiple"), optBoolean("closed"), ints("myVotes"))
+}
+
+internal fun JSONObject.toNotices() = NoticePage(
+    optLong("now", System.currentTimeMillis()),
+    optJSONArray("items").list {
+        Notice(it.str("type"), it.str("id"), it.optInt("tid"), it.optInt("pid"), it.optInt("pmid"), it.optInt("uid"),
+            it.optLong("dateline"), it.str("title"), it.str("text"))
+    },
 )
 
 internal fun JSONObject.toSearch() = optJSONArray("results").list {
@@ -254,6 +300,7 @@ internal fun JSONObject.toThreadPage(): ThreadPage {
         breadcrumb = t.optJSONArray("breadcrumb").list { it.toRef() },
         posts = getJSONArray("posts").list { it.toPost() },
         page = optInt("page", 1), pages = optInt("pages", 1),
+        poll = optJSONObject("poll")?.toPoll(),
     )
 }
 
