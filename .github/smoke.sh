@@ -118,6 +118,55 @@ front
 if tap_text "KP"; then tap_text "💾 Taslaklarım" && back; back; fi
 front
 if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back; fi
+front
+# Parti 3: ÖM klasörleri/okundu bilgisi, yönetici olarak moderatör paneli, taşı, toplu, uyarı
+if tap_text "✉ Özel Mesajlar"; then
+  if tap_text "📁 Klasörler"; then tap_text "Yeni klasör adı" && type_text "Arsiv"; adb shell input keyevent 4; sleep 1; tap_text "+ Klasör ekle"; sleep 2; tap_text "Kapat"; fi
+  if tap_text "✉ Yeni Mesaj"; then
+    tap_text "Alıcılar (virgülle ayır, en fazla 5)" && type_text "mert,ece"
+    tap_text "Mesajın…" && type_text "Toplanti%syarin"; adb shell input keyevent 4; sleep 1
+    tap_text "Okundu bilgisi iste"; tap_text "Mesajı Gönder"; sleep 3
+  fi
+  tap_text "📤 Gönderilmiş"; tap_text "🗑 Çöp Kutusu"; back
+fi
+front
+tap_text "Çıkış"; sleep 2
+if tap_text "Giriş Yap"; then
+  tap_text "Kullanıcı adı" && type_text "admin"
+  tap_text "Şifre" && type_text "123456"
+  adb shell input keyevent 4; sleep 1
+  tap_text "Giriş Yap" last
+  sleep 3
+fi
+front
+if tap_text "KP"; then
+  if tap_text "🛡 Moderatör Paneli"; then
+    tap_text "Raporlar (1)" && tap_text "✓ Kapat"
+    tap_text "Onay Kuyruğu (1)" && tap_text "✓ Onayla"
+    tap_text "Silinenler (1)" && tap_text "↺ Geri al"
+    tap_text "Kayıtlar"
+    back
+  fi
+  back
+fi
+front
+if tap_text "Sohbet"; then
+  if tap_text "☑ Toplu moderasyon"; then tap_text "Bu akşam ne izliyorsunuz?"; tap_text "🔒 Kilitle"; sleep 2; fi
+  if tap_text "Kendinizi tanıtın"; then
+    if tap_text "➜ Taşı"; then tap_text "Eğlence › Oyunlar"; sleep 3; fi
+    tap_text "✂ Böl" && tap_text "Vazgeç"
+    back
+  fi
+  back
+fi
+front
+if tap_text "👥 Üye Listesi"; then
+  if tap_text "kaan"; then
+    if tap_text "⚠ Uyar"; then tap_text "• Spam / reklam (2 puan)"; tap_text "Uyar" last; sleep 2; fi
+    back
+  fi
+  back
+fi
 
 CRASH=$(adb logcat -d -b crash)
 RUNNING=$(adb shell pidof $PKG || true)

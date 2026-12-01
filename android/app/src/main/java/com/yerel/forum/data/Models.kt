@@ -68,8 +68,8 @@ data class SearchResult(
     val replies: Int = 0, val prefix: Prefix? = null,
 )
 
-/** Mesaj silindiğinde: konu da gittiyse foruma dönülür */
-data class DeleteResult(val deletedThread: Boolean, val tid: Int, val fid: Int)
+/** Mesaj silindiğinde: konu da gittiyse foruma dönülür. mergedInto: birleştirilen hedef konu */
+data class DeleteResult(val deletedThread: Boolean, val tid: Int, val fid: Int, val mergedInto: Int = 0)
 
 data class User(
     val uid: Int,
@@ -88,6 +88,8 @@ data class User(
     val signature: String = "",
     val reputation: Int = 0,
     val profile: ProfileFields = ProfileFields(),
+    val banned: Boolean = false,
+    val bannedUntil: Long = 0,
 )
 
 data class MemberPage(val members: List<User>, val page: Int, val pages: Int, val total: Int)
@@ -98,8 +100,37 @@ data class RepInfo(val reputation: Int, val mine: Int, val list: List<RepEntry>)
 data class PrivateMessage(
     val pmid: Int, val folder: Int, val subject: String, val dateline: Long, val read: Boolean,
     val from: User?, val to: User?, val message: String = "",
+    val recipients: List<User> = emptyList(),
+    /** Gönderen okundu bilgisi istedi mi */
+    val receipt: Boolean = false,
+    /** Gönderilmiş kopyada: kim ne zaman okudu */
+    val readBy: List<PmReceipt> = emptyList(),
+    /** Taslakta: alıcılar ("ali, veli") */
+    val draftTo: String = "",
 )
-data class PmPage(val messages: List<PrivateMessage>, val page: Int, val pages: Int, val unread: Int)
+data class PmReceipt(val uid: Int, val username: String, val readAt: Long)
+/** 1 Gelen, 2 Gönderilmiş, 3 Taslaklar, 4 Çöp Kutusu, 5+ üyenin klasörleri */
+data class PmFolder(val id: Int, val name: String, val custom: Boolean, val count: Int = 0, val unread: Int = 0)
+data class PmPage(val messages: List<PrivateMessage>, val page: Int, val pages: Int, val unread: Int,
+                  val folder: Int = 1, val folders: List<PmFolder> = emptyList())
+
+// ---- Parti 3: moderasyon ----
+data class Warning(val wid: Int, val points: Int, val reason: String, val byName: String, val dateline: Long,
+                   val expires: Long, val revoked: Boolean, val revokeReason: String, val active: Boolean)
+data class BanInfo(val by: String, val reason: String, val until: Long)
+data class WarnInfo(val uid: Int, val points: Int, val max: Int, val percent: Double, val canWarn: Boolean,
+                    val banned: BanInfo?, val warnings: List<Warning>)
+data class WarnResult(val points: Int, val percent: Double, val autoBanned: Boolean)
+data class Report(val rid: Int, val pid: Int, val tid: Int, val subject: String, val reason: String, val dateline: Long,
+                  val open: Boolean, val reporter: User?, val author: User?, val snippet: String, val exists: Boolean)
+/** Onay kuyruğu ya da Silinenler kaydı; kind: thread | post */
+data class ModEntry(val id: Int, val kind: String, val tid: Int, val fid: Int, val forumName: String, val subject: String,
+                    val author: User?, val posts: Int, val snippet: String, val dateline: Long, val by: String, val reason: String)
+data class BannedEntry(val user: User?, val by: String, val reason: String, val dateline: Long, val until: Long)
+data class ModLogEntry(val lid: Int, val username: String, val action: String, val tid: Int, val fid: Int, val pid: Int, val info: String, val dateline: Long)
+data class ModCounts(val reports: Int, val queue: Int, val trash: Int, val banned: Int)
+data class ModCp(val counts: ModCounts, val reports: List<Report>, val queue: List<ModEntry>, val trash: List<ModEntry>,
+                 val banned: List<BannedEntry>, val log: List<ModLogEntry>, val logPage: Int, val logPages: Int, val isAdmin: Boolean)
 
 data class ThreadLast(val uid: Int, val username: String, val dateline: Long)
 
@@ -126,6 +157,8 @@ data class ForumThread(
     val myRating: Int = 0,
     val canEditPrefix: Boolean = false,
     val prefixes: List<Prefix> = emptyList(),
+    /** Onay bekliyor (moderatör onayından sonra görünür) */
+    val pending: Boolean = false,
 )
 
 /** Konu ön eki: [Soru], [Çözüldü] … */
@@ -181,6 +214,7 @@ data class Post(
     val editreason: String = "",
     val hasHistory: Boolean = false,
     val reported: Boolean = false,
+    val pending: Boolean = false,
 )
 
 /** MyBB ek dosyası */
@@ -289,6 +323,8 @@ internal fun JSONObject.toUser() = User(
     signature = str("signature"),
     reputation = optInt("reputation"),
     profile = optJSONObject("profile")?.let { ProfileFields(it.str("location"), it.str("birthday"), it.str("website"), it.str("bio")) } ?: ProfileFields(),
+    banned = optBoolean("banned"),
+    bannedUntil = optLong("bannedUntil"),
 )
 
 internal fun JSONObject.toMembers() = MemberPage(
@@ -303,9 +339,43 @@ internal fun JSONObject.toRep() = RepInfo(
 internal fun JSONObject.toPm() = PrivateMessage(
     getInt("pmid"), optInt("folder", 1), str("subject"), optLong("dateline"), optBoolean("read"),
     optJSONObject("from")?.toUser(), optJSONObject("to")?.toUser(), str("message"),
+    recipients = optJSONArray("recipients").list { it.toUser() },
+    receipt = optBoolean("receipt"),
+    readBy = optJSONArray("readBy").list { PmReceipt(it.optInt("uid"), it.str("username"), it.optLong("readAt")) },
+    draftTo = str("draftTo"),
 )
 
-internal fun JSONObject.toPmPage() = PmPage(optJSONArray("messages").list { it.toPm() }, optInt("page", 1), optInt("pages", 1), optInt("unread"))
+internal fun JSONObject.toPmFolder() = PmFolder(optInt("id"), str("name"), optBoolean("custom"), optInt("count"), optInt("unread"))
+
+internal fun JSONObject.toPmPage() = PmPage(optJSONArray("messages").list { it.toPm() }, optInt("page", 1), optInt("pages", 1), optInt("unread"),
+    optInt("folder", 1), optJSONArray("folders").list { it.toPmFolder() })
+
+internal fun JSONObject.toWarning() = Warning(optInt("wid"), optInt("points"), str("reason"), optJSONObject("by")?.str("username") ?: "",
+    optLong("dateline"), optLong("expires"), optBoolean("revoked"), str("revokeReason"), optBoolean("active"))
+
+internal fun JSONObject.toWarnInfo() = WarnInfo(optInt("uid"), optInt("points"), optInt("max", 10), optDouble("percent", 0.0), optBoolean("canWarn"),
+    optJSONObject("banned")?.let { BanInfo(it.str("by"), it.str("reason"), it.optLong("until")) },
+    optJSONArray("warnings").list { it.toWarning() })
+
+internal fun JSONObject.toModEntry() = ModEntry(optInt("id"), str("kind", "post"), optInt("tid"), optInt("fid"), str("forumName"), str("subject"),
+    optJSONObject("author")?.toUser(), optInt("posts", 1), str("snippet"), optLong("dateline"), str("by"), str("reason"))
+
+internal fun JSONObject.toModCp(): ModCp {
+    val c = optJSONObject("counts") ?: JSONObject()
+    return ModCp(
+        ModCounts(c.optInt("reports"), c.optInt("queue"), c.optInt("trash"), c.optInt("banned")),
+        optJSONArray("reports").list {
+            Report(it.optInt("rid"), it.optInt("pid"), it.optInt("tid"), it.str("subject"), it.str("reason"), it.optLong("dateline"),
+                it.str("status", "open") == "open", it.optJSONObject("reporter")?.toUser(), it.optJSONObject("author")?.toUser(),
+                it.str("snippet"), it.optBoolean("exists", true))
+        },
+        optJSONArray("queue").list { it.toModEntry() },
+        optJSONArray("trash").list { it.toModEntry() },
+        optJSONArray("banned").list { BannedEntry(it.optJSONObject("user")?.toUser(), it.str("by"), it.str("reason"), it.optLong("dateline"), it.optLong("until")) },
+        optJSONArray("log").list { ModLogEntry(it.optInt("lid"), it.str("username"), it.str("action"), it.optInt("tid"), it.optInt("fid"), it.optInt("pid"), it.str("info"), it.optLong("dateline")) },
+        optInt("logPage", 1), optInt("logPages", 1), optBoolean("isAdmin"),
+    )
+}
 
 internal fun JSONObject.toIndex(): BoardIndex {
     val s = getJSONObject("stats")
@@ -344,6 +414,7 @@ internal fun JSONObject.toThread(): ForumThread {
         myRating = optInt("myRating"),
         canEditPrefix = optBoolean("canEditPrefix"),
         prefixes = optJSONArray("prefixes").list { it.toPrefix() },
+        pending = optBoolean("pending"),
     )
 }
 
@@ -374,6 +445,7 @@ internal fun JSONObject.toPost() = Post(
     editreason = str("editreason"),
     hasHistory = optBoolean("hasHistory"),
     reported = optBoolean("reported"),
+    pending = optBoolean("pending"),
 )
 
 internal fun JSONObject.toPoll(): Poll {
@@ -397,7 +469,7 @@ internal fun JSONObject.toSearch() = optJSONArray("results").list {
         it.optInt("replies"), it.optJSONObject("prefix")?.toPrefix())
 }
 
-internal fun JSONObject.toDelete() = DeleteResult(optBoolean("deletedThread") || optBoolean("deleted"), optInt("tid"), optInt("fid"))
+internal fun JSONObject.toDelete() = DeleteResult(optBoolean("deletedThread") || optBoolean("deleted"), optInt("tid"), optInt("fid"), optInt("mergedInto"))
 
 internal fun JSONObject.toThreadPage(): ThreadPage {
     val t = getJSONObject("thread")

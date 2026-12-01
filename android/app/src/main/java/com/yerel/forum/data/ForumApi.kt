@@ -26,18 +26,21 @@ interface ForumBackend {
     suspend fun user(uid: Int): User
     suspend fun search(filter: SearchFilter): ResultPage
     suspend fun editPost(pid: Int, message: String, reason: String = ""): Post
-    suspend fun deletePost(pid: Int): DeleteResult
-    /** action: stick | unstick | close | open | delete */
-    suspend fun moderate(tid: Int, action: String): DeleteResult
+    suspend fun deletePost(pid: Int, reason: String = ""): DeleteResult
+    /** action: stick | unstick | close | open | delete | move (fid) | merge (into: konu no/bağlantı) */
+    suspend fun moderate(tid: Int, action: String, fid: Int = 0, into: String = ""): DeleteResult
     suspend fun members(page: Int, sort: String, query: String): MemberPage
     suspend fun updateProfile(signature: String?, avatar: String?, customTitle: String? = null, profile: ProfileFields? = null): User
     suspend fun reputation(uid: Int): RepInfo
     /** value: 1 olumlu, -1 olumsuz, 0 geri al */
     suspend fun giveRep(uid: Int, value: Int, comment: String): Int
-    suspend fun pms(folder: String, page: Int): PmPage
+    /** folder: 1 Gelen, 2 Gönderilmiş, 3 Taslaklar, 4 Çöp Kutusu, 5+ özel */
+    suspend fun pms(folder: Int, page: Int): PmPage
     suspend fun pm(pmid: Int): PrivateMessage
-    suspend fun sendPm(to: String, subject: String, message: String)
-    suspend fun deletePm(pmid: Int)
+    /** to: virgülle ayrılmış en fazla 5 alıcı */
+    suspend fun sendPm(to: String, subject: String, message: String, receipt: Boolean = false, draftId: Int = 0)
+    /** true: Çöp Kutusu'na taşındı, false: kalıcı silindi */
+    suspend fun deletePm(pmid: Int): Boolean
     suspend fun vote(tid: Int, options: List<Int>): Poll
     suspend fun subscribe(tid: Int, on: Boolean): Boolean
     suspend fun subscriptions(): List<LatestThread>
@@ -73,6 +76,25 @@ interface ForumBackend {
     suspend fun deleteDraft(did: Int)
     suspend fun history(pid: Int): EditHistory
     suspend fun report(pid: Int, reason: String)
+
+    // ---- Parti 3: özel mesajlar ve moderasyon ----
+    /** op: create (name) | rename (id, name) | delete (id) */
+    suspend fun pmFolder(op: String, id: Int, name: String): List<PmFolder>
+    suspend fun movePm(pmid: Int, folder: Int)
+    suspend fun emptyPmTrash()
+    suspend fun savePmDraft(pmid: Int, to: String, subject: String, message: String, receipt: Boolean): PrivateMessage
+    suspend fun splitThread(tid: Int, pids: List<Int>, subject: String, fid: Int): ForumThread
+    /** action: stick | unstick | close | open | delete | move */
+    suspend fun bulkModerate(tids: List<Int>, action: String, fid: Int = 0): Int
+    suspend fun modcp(logPage: Int = 1): ModCp
+    suspend fun closeReport(rid: Int)
+    /** where: queue (approve | delete) ya da trash (restore | purge) */
+    suspend fun modEntry(where: String, id: Int, action: String)
+    suspend fun warnings(uid: Int): WarnInfo
+    suspend fun warn(uid: Int, points: Int, reason: String, days: Int, pid: Int = 0): WarnResult
+    suspend fun revokeWarning(wid: Int, reason: String)
+    /** on: yasakla (days 0 = süresiz) / kaldır */
+    suspend fun setBan(uid: Int, on: Boolean, days: Int = 0, reason: String = ""): User
 }
 
 /**
@@ -251,10 +273,38 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun report(pid: Int, reason: String) { obj("/api/post/$pid/report", JSONObject().put("reason", reason)) }
 
-    override suspend fun deletePost(pid: Int) = obj("/api/post/$pid/delete", JSONObject()).toDelete()
+    override suspend fun deletePost(pid: Int, reason: String) = obj("/api/post/$pid/delete", JSONObject().put("reason", reason)).toDelete()
 
-    override suspend fun moderate(tid: Int, action: String) =
-        obj("/api/thread/$tid/moderate", JSONObject().put("action", action)).toDelete().copy(tid = tid)
+    override suspend fun moderate(tid: Int, action: String, fid: Int, into: String) =
+        obj("/api/thread/$tid/moderate", JSONObject().put("action", action).put("fid", fid).put("into", into)).toDelete().copy(tid = tid)
+
+    // ---- Parti 3 ----
+    override suspend fun pmFolder(op: String, id: Int, name: String) = obj("/api/pm/folders", JSONObject().apply {
+        when (op) { "create" -> put("create", name); "rename" -> { put("rename", id); put("name", name) }; else -> put("delete", id) }
+    }).optJSONArray("folders").list { it.toPmFolder() }
+
+    override suspend fun movePm(pmid: Int, folder: Int) { obj("/api/pm/$pmid/move", JSONObject().put("folder", folder)) }
+    override suspend fun emptyPmTrash() { obj("/api/pm/trash/empty", JSONObject()) }
+    override suspend fun savePmDraft(pmid: Int, to: String, subject: String, message: String, receipt: Boolean) =
+        obj("/api/pm/draft", JSONObject().put("pmid", pmid).put("to", to).put("subject", subject).put("message", message).put("receipt", receipt)).toPm()
+
+    override suspend fun splitThread(tid: Int, pids: List<Int>, subject: String, fid: Int) =
+        obj("/api/thread/$tid/split", JSONObject().put("pids", org.json.JSONArray(pids)).put("subject", subject).put("fid", fid)).toThread()
+
+    override suspend fun bulkModerate(tids: List<Int>, action: String, fid: Int) =
+        obj("/api/moderate/bulk", JSONObject().put("tids", org.json.JSONArray(tids)).put("action", action).put("fid", fid)).optInt("count")
+
+    override suspend fun modcp(logPage: Int) = obj("/api/modcp?page=$logPage").toModCp()
+    override suspend fun closeReport(rid: Int) { obj("/api/reports/$rid/close", JSONObject()) }
+    override suspend fun modEntry(where: String, id: Int, action: String) { obj("/api/modcp/$where/$id/$action", JSONObject()) }
+    override suspend fun warnings(uid: Int) = obj("/api/user/$uid/warnings").toWarnInfo()
+    override suspend fun warn(uid: Int, points: Int, reason: String, days: Int, pid: Int): WarnResult {
+        val o = obj("/api/user/$uid/warn", JSONObject().put("points", points).put("reason", reason).put("days", days).put("pid", pid))
+        return WarnResult(o.optInt("points"), o.optDouble("percent", 0.0), o.optBoolean("autoBanned"))
+    }
+    override suspend fun revokeWarning(wid: Int, reason: String) { obj("/api/warnings/$wid/revoke", JSONObject().put("reason", reason)) }
+    override suspend fun setBan(uid: Int, on: Boolean, days: Int, reason: String) =
+        obj("/api/user/$uid/" + (if (on) "ban" else "unban"), JSONObject().put("days", days).put("reason", reason)).toUser()
 
     override suspend fun members(page: Int, sort: String, query: String) =
         obj("/api/members?page=$page&sort=$sort&q=" + URLEncoder.encode(query, "UTF-8")).toMembers()
@@ -273,14 +323,14 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
     override suspend fun giveRep(uid: Int, value: Int, comment: String) =
         obj("/api/user/$uid/rep", JSONObject().put("value", value).put("comment", comment)).optInt("reputation")
 
-    override suspend fun pms(folder: String, page: Int) = obj("/api/pm?folder=$folder&page=$page").toPmPage()
+    override suspend fun pms(folder: Int, page: Int) = obj("/api/pm?folder=$folder&page=$page").toPmPage()
     override suspend fun pm(pmid: Int) = obj("/api/pm/$pmid").toPm()
 
-    override suspend fun sendPm(to: String, subject: String, message: String) {
-        obj("/api/pm/send", JSONObject().put("to", to).put("subject", subject).put("message", message))
+    override suspend fun sendPm(to: String, subject: String, message: String, receipt: Boolean, draftId: Int) {
+        obj("/api/pm/send", JSONObject().put("to", to).put("subject", subject).put("message", message).put("receipt", receipt).put("draftId", draftId))
     }
 
-    override suspend fun deletePm(pmid: Int) { obj("/api/pm/$pmid/delete", JSONObject()) }
+    override suspend fun deletePm(pmid: Int) = obj("/api/pm/$pmid/delete", JSONObject()).optBoolean("trashed")
 
     private fun urlFor(path: String): String {
         val base = baseUrl.trimEnd('/')

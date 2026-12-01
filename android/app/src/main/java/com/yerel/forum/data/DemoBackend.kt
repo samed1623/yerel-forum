@@ -46,10 +46,10 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         F(10, 8, false, "Pazar Yeri", "Al-sat-takas ilanları."),
     )
 
-    private data class T(val tid: Int, val fid: Int, val subject: String, val uid: Int,
+    private data class T(val tid: Int, var fid: Int, var subject: String, val uid: Int,
                          var views: Int, var sticky: Boolean = false, var closed: Boolean = false, var prefix: Int = 0)
 
-    private data class P(val pid: Int, val tid: Int, val uid: Int, var message: String, val date: Long,
+    private data class P(val pid: Int, var tid: Int, val uid: Int, var message: String, val date: Long,
                          var editDate: Long = 0, var editUser: String? = null, var icon: Int = 0, var reason: String = "",
                          val history: MutableList<HistEntry> = mutableListOf())
 
@@ -116,8 +116,10 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         R(3, 6, 1, "", ago(1 * day)),
     )
 
-    private data class M(val pmid: Int, val owner: Int, val folder: Int, val from: Int, val to: Int,
-                         val subject: String, val message: String, val date: Long, var read: Boolean)
+    private data class M(val pmid: Int, val owner: Int, var folder: Int, val from: Int, val to: Int,
+                         val subject: String, val message: String, val date: Long, var read: Boolean,
+                         val toids: List<Int> = listOf(to), val receipt: Boolean = false, val readBy: MutableMap<Int, Long> = mutableMapOf(),
+                         val draftTo: String = "", val sentId: Int = 0)
     private var nextPm = 1
     private val pmsList = mutableListOf<M>()
 
@@ -154,13 +156,13 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             4 -> "Yönetici" to "#CC0000"
             3 -> "Moderatör" to "#1E9E4A"
             else -> "Üye" to null
-        }
+        }.let { if (isBanned(u.uid)) "Yasaklı" to "#777777" else it }
         return User(u.uid, u.name, u.title.ifBlank { title }, stars, postnum, u.reg, gname, gcolor,
             threadnum = if (full) threads.count { it.uid == u.uid } else 0,
             lastactive = if (u.invisible) 0 else u.last,
             online = !u.invisible && System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3,
             avatar = u.avatar, signature = u.sig, reputation = reps.filter { it.uid == u.uid }.sumOf { it.value },
-            profile = u.profile)
+            profile = u.profile, banned = isBanned(u.uid), bannedUntil = bans[u.uid]?.until ?: 0)
     }
 
     private fun userBy(uid: Int) = users.first { it.uid == uid }
@@ -199,7 +201,11 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return out
     }
 
-    private fun requireMe(): U = me ?: throw AuthRequiredException("Bu işlem için giriş yapmalısın")
+    private fun requireMe(): U {
+        val m = me ?: throw AuthRequiredException("Bu işlem için giriş yapmalısın")
+        if (isBanned(m.uid)) { me = null; throw AuthRequiredException("Hesabın yasaklandı") }
+        return m
+    }
 
     // ---- API ----
     override suspend fun info(): ServerInfo { lag(); return ServerInfo("Demo Forum", "demo", true, null) }
@@ -213,7 +219,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
             online = users.filter { now - it.last < 15 * min && (!it.invisible || it == me) }.map { userOut(it) },
             onlineBuddies = me?.let { m -> users.filter { it.uid in m.buddies && !it.invisible && now - it.last < 15 * min }.map { userOut(it) } } ?: emptyList(),
-            unreadPms = me?.let { m -> pmsList.count { it.owner == m.uid && it.folder == 1 && !it.read } } ?: 0,
+            unreadPms = me?.let { m -> pmsList.count { it.owner == m.uid && it.folder !in 2..4 && !it.read } } ?: 0,
             icons = iconList,
             latest = threads.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
                 .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) },
@@ -280,9 +286,14 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         }
         if (prefix != 0 && prefixesFor(fid).none { it.id == prefix }) throw IOException("Bu forumda bu ön ek kullanılamaz")
         val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0, prefix = prefix)
-        threads.add(t)
-        posts.add(P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon))
+        val first = P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
         if (draftId > 0) drafts.removeAll { it.did == draftId }
+        if (u.group < 3 && (warnPoints(u.uid) >= 5 || fid in modPosts)) {
+            queue.add(Entry(nextEntry++, "thread", t, listOf(first), t.tid, "", "", first.date))
+            return ForumThread(t.tid, fid, t.subject, u.uid, u.name, first.date, 0, 0, false, false, ThreadLast(u.uid, u.name, first.date), pending = true)
+        }
+        threads.add(t)
+        posts.add(first)
         if (poll != null && poll.question.isNotBlank()) polls[t.tid] = PollD(t.tid, poll.question.trim(), opts.take(20), poll.multiple)
         subs.add(u.uid to t.tid)
         return t.out()
@@ -373,8 +384,12 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         if (t.closed && u.group == 2) throw IOException("Bu konu kilitli")
         if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
         val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
-        posts.add(p)
         if (draftId > 0) drafts.removeAll { it.did == draftId }
+        if (u.group < 3 && (warnPoints(u.uid) >= 5 || t.fid in modPosts)) {
+            queue.add(Entry(nextEntry++, "post", null, listOf(p), tid, "", "", p.date))
+            return Post(p.pid, tid, u.uid, u.name, p.message, p.date, userOut(u), pending = true)
+        }
+        posts.add(p)
         subs.add(u.uid to tid)
         // Demo: abone olduğun konuya biri yanıt yazmış gibi yap (bildirim denemesi için)
         if (u.uid != 3) posts.add(P(nextPid++, tid, 3, "[quote=\"${u.name}\"]${message.trim().take(120)}[/quote]\nKatılıyorum! (demo otomatik yanıt) :)", System.currentTimeMillis() + 2000))
@@ -387,6 +402,9 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val u = users.find { it.name.equals(username.trim(), true) }
             ?: U(users.maxOf { it.uid } + 1, username.trim(), 2, System.currentTimeMillis(), System.currentTimeMillis()).also { users.add(it) }
         if (u.pw != null && u.pw != password) throw IOException("Kullanıcı adı veya şifre hatalı")
+        if (isBanned(u.uid)) bans[u.uid]!!.let { b ->
+            throw IOException("Bu hesap yasaklandı: ${b.reason}" + if (b.until > 0) " (bitiş: ${java.text.SimpleDateFormat("dd.MM.yyyy HH:mm", java.util.Locale("tr")).format(java.util.Date(b.until))})" else " (süresiz)")
+        }
         u.last = System.currentTimeMillis()
         me = u
         if (u.uid != 1 && pmsList.none { it.owner == u.uid }) {
@@ -610,36 +628,44 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         if (p.uid == u.uid) throw IOException("Kendi mesajını bildiremezsin")
         if (reason.trim().length < 3) throw IOException("Bildirme nedenini yaz")
         if (!reported.add(u.uid to pid)) throw IOException("Bu mesajı zaten bildirdin")
+        reportList.add(Rep(reportList.size + 1, pid, p.tid, u.uid, reason.trim().take(300), System.currentTimeMillis()))
     }
 
-    override suspend fun deletePost(pid: Int): DeleteResult {
+    override suspend fun deletePost(pid: Int, reason: String): DeleteResult {
         lag()
         val p = posts.find { it.pid == pid } ?: throw IOException("Mesaj bulunamadı")
-        canTouch(p)
+        val u = canTouch(p)
         val t = threads.first { it.tid == p.tid }
         val first = posts.filter { it.tid == t.tid }.minBy { it.date }
         return if (first.pid == p.pid) {
-            posts.removeAll { it.tid == t.tid }; threads.remove(t)
+            if (p.uid != u.uid) log(u, "Konu silindi", t.tid, t.subject)
+            trashThread(t, u, reason)
             DeleteResult(true, t.tid, t.fid)
         } else {
+            if (p.uid != u.uid) log(u, "Mesaj silindi", t.tid, "${userBy(p.uid).name}: ${plain(p.message).take(60)}")
             posts.remove(p)
+            trash.add(0, Entry(nextEntry++, "post", null, listOf(p), t.tid, u.name, reason, System.currentTimeMillis()))
             DeleteResult(false, t.tid, t.fid)
         }
     }
 
-    override suspend fun moderate(tid: Int, action: String): DeleteResult {
+    override suspend fun moderate(tid: Int, action: String, fid: Int, into: String): DeleteResult {
         lag()
-        if ((requireMe().group) < 3) throw IOException("Bu işlem için moderatör olmalısın")
+        val u = requireMod()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
-        when (action) {
-            "stick" -> t.sticky = true
-            "unstick" -> t.sticky = false
-            "close" -> t.closed = true
-            "open" -> t.closed = false
-            "delete" -> { posts.removeAll { it.tid == tid }; threads.remove(t); return DeleteResult(true, tid, t.fid) }
-            else -> throw IOException("Geçersiz işlem")
+        if (action == "merge") {
+            val id = Regex("""(?:tid=|thread[/-])(\d+)|^\s*(\d+)\s*$""").find(into)?.groupValues?.let { g -> g[1].ifEmpty { g[2] }.toIntOrNull() } ?: 0
+            val target = threads.find { it.tid == id } ?: throw IOException("Birleştirilecek konu bulunamadı (konu numarası ya da bağlantısı gir)")
+            if (target.tid == tid) throw IOException("Bir konu kendisiyle birleştirilemez")
+            posts.filter { it.tid == tid }.forEach { it.tid = target.tid }
+            val pl = polls.remove(tid)
+            if (pl != null && target.tid !in polls) polls[target.tid] = pl.copy(tid = target.tid)
+            threads.remove(t)
+            log(u, "Konular birleştirildi", target.tid, "#$tid \"${t.subject}\" → #${target.tid}")
+            return DeleteResult(true, tid, t.fid, target.tid)
         }
-        return DeleteResult(false, tid, t.fid)
+        applyAction(u, t, action, fid)
+        return DeleteResult(action == "delete", tid, t.fid)
     }
 
     override suspend fun members(page: Int, sort: String, query: String): MemberPage {
@@ -693,44 +719,321 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     }
 
     private fun M.out(full: Boolean) = PrivateMessage(pmid, folder, subject, date, read,
-        userOut(userBy(from)), userOut(userBy(to)), if (full) message else "")
+        userOut(userBy(from)), toids.firstOrNull()?.let { id -> users.find { it.uid == id }?.let { userOut(it) } }, if (full) message else "",
+        recipients = toids.mapNotNull { id -> users.find { it.uid == id }?.let { userOut(it) } }, receipt = receipt,
+        readBy = if (folder == 2 && receipt) readBy.map { (uid, at) -> PmReceipt(uid, userBy(uid).name, at) } else emptyList(),
+        draftTo = draftTo)
 
-    override suspend fun pms(folder: String, page: Int): PmPage {
+    override suspend fun pms(folder: Int, page: Int): PmPage {
         lag()
         val m = requireMe()
-        val f = if (folder == "sent") 2 else 1
-        return PmPage(pmsList.filter { it.owner == m.uid && it.folder == f }.sortedByDescending { it.date }.map { it.out(false) },
-            1, 1, pmsList.count { it.owner == m.uid && it.folder == 1 && !it.read })
+        val fs = foldersOf(m.uid)
+        if (fs.none { it.id == folder }) throw IOException("Klasör bulunamadı")
+        val mine = pmsList.filter { it.owner == m.uid }
+        return PmPage(mine.filter { it.folder == folder }.sortedByDescending { it.date }.map { it.out(false) },
+            1, 1, mine.count { it.folder !in 2..4 && !it.read }, folder,
+            fs.map { f -> f.copy(count = mine.count { it.folder == f.id }, unread = mine.count { it.folder == f.id && !it.read }) })
     }
 
     override suspend fun pm(pmid: Int): PrivateMessage {
         lag()
         val m = requireMe()
         val x = pmsList.find { it.pmid == pmid && it.owner == m.uid } ?: throw IOException("Mesaj bulunamadı")
-        x.read = true
+        if (!x.read) {
+            x.read = true
+            if (x.receipt && x.sentId > 0) pmsList.find { it.pmid == x.sentId }?.readBy?.putIfAbsent(m.uid, System.currentTimeMillis())
+        }
         return x.out(true)
     }
 
-    override suspend fun sendPm(to: String, subject: String, message: String) {
+    override suspend fun sendPm(to: String, subject: String, message: String, receipt: Boolean, draftId: Int) {
         lag()
         val m = requireMe()
-        val t = users.find { it.name.equals(to.trim(), true) } ?: throw IOException("Alıcı bulunamadı")
-        if (t.uid == m.uid) throw IOException("Kendine mesaj gönderemezsin")
-        if (m.uid in t.ignored) throw IOException("Bu üye senden özel mesaj almıyor")
+        val names = to.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+        if (names.isEmpty()) throw IOException("Alıcı yaz")
+        val tos = names.map { n -> users.find { it.name.equals(n, true) } ?: throw IOException("Alıcı bulunamadı: $n") }.distinct()
+        if (tos.size > 5) throw IOException("En fazla 5 alıcıya aynı anda gönderebilirsin")
+        tos.forEach { t ->
+            if (t.uid == m.uid) throw IOException("Kendine mesaj gönderemezsin")
+            if (m.uid in t.ignored) throw IOException("${t.name} senden özel mesaj almıyor")
+        }
         if (message.isBlank()) throw IOException("Mesaj boş olamaz")
         val now = System.currentTimeMillis()
         val subj = subject.ifBlank { "[Konusuz]" }
-        pmsList.add(M(nextPm++, t.uid, 1, m.uid, t.uid, subj, message, now, false))
-        pmsList.add(M(nextPm++, m.uid, 2, m.uid, t.uid, subj, message, now, true))
-        // Demo: alıcı birkaç saniye sonra otomatik yanıt verir
-        if (t.uid != m.uid) pmsList.add(M(nextPm++, m.uid, 1, t.uid, m.uid, "RE: $subj",
+        val ids = tos.map { it.uid }
+        val sent = M(nextPm++, m.uid, 2, m.uid, ids.first(), subj, message, now, true, ids, receipt)
+        pmsList.add(sent)
+        tos.forEach { t -> pmsList.add(M(nextPm++, t.uid, 1, m.uid, t.uid, subj, message, now, false, ids, receipt, sentId = sent.pmid)) }
+        if (draftId > 0) pmsList.removeAll { it.pmid == draftId && it.owner == m.uid && it.folder == 3 }
+        // Demo: alıcılar mesajı okumuş ve ilki yanıt vermiş gibi yap
+        if (receipt) tos.forEach { sent.readBy[it.uid] = now + 1500 }
+        pmsList.add(M(nextPm++, m.uid, 1, tos.first().uid, m.uid, "RE: $subj",
             "[quote=\"${m.name}\"]${message.take(200)}[/quote]\nMesajın geldi, teşekkürler! (demo otomatik yanıt) :)", now + 1000, false))
     }
 
-    override suspend fun deletePm(pmid: Int) {
+    override suspend fun deletePm(pmid: Int): Boolean {
         lag()
         val m = requireMe()
-        pmsList.removeAll { it.pmid == pmid && it.owner == m.uid }
+        val x = pmsList.find { it.pmid == pmid && it.owner == m.uid } ?: throw IOException("Mesaj bulunamadı")
+        return if (x.folder == 4 || x.folder == 3) { pmsList.remove(x); false } else { x.folder = 4; x.read = true; true }
+    }
+
+    // ================= Parti 3: özel mesajlar ve moderasyon (demo) =================
+    private data class Fold(val id: Int, var name: String)
+    private val pmFoldersOf = mutableMapOf<Int, MutableList<Fold>>()
+    private fun foldersOf(uid: Int): List<PmFolder> = listOf(PmFolder(1, "Gelen Kutusu", false), PmFolder(2, "Gönderilmiş", false),
+        PmFolder(3, "Taslaklar", false), PmFolder(4, "Çöp Kutusu", false)) + pmFoldersOf[uid].orEmpty().map { PmFolder(it.id, it.name, true) }
+
+    override suspend fun pmFolder(op: String, id: Int, name: String): List<PmFolder> {
+        lag()
+        val m = requireMe()
+        val list = pmFoldersOf.getOrPut(m.uid) { mutableListOf() }
+        fun ok(n: String): String {
+            val v = n.trim().take(30)
+            if (v.isEmpty()) throw IOException("Klasör adı boş olamaz")
+            if (foldersOf(m.uid).any { it.name.equals(v, true) }) throw IOException("Bu adda bir klasör zaten var")
+            return v
+        }
+        when (op) {
+            "create" -> { if (list.size >= 20) throw IOException("En fazla 20 klasör açabilirsin"); list.add(Fold(maxOf(4, list.maxOfOrNull { it.id } ?: 4) + 1, ok(name))) }
+            "rename" -> (list.find { it.id == id } ?: throw IOException("Hazır klasörlerin adı değiştirilemez")).name = ok(name)
+            else -> {
+                if (list.none { it.id == id }) throw IOException("Hazır klasörler silinemez")
+                list.removeAll { it.id == id }
+                pmsList.filter { it.owner == m.uid && it.folder == id }.forEach { it.folder = 1 }
+            }
+        }
+        return foldersOf(m.uid)
+    }
+
+    override suspend fun movePm(pmid: Int, folder: Int) {
+        lag()
+        val m = requireMe()
+        val x = pmsList.find { it.pmid == pmid && it.owner == m.uid } ?: throw IOException("Mesaj bulunamadı")
+        if (foldersOf(m.uid).none { it.id == folder }) throw IOException("Klasör bulunamadı")
+        if (folder == 3 || x.folder == 3) throw IOException("Taslaklar klasörüne taşınamaz")
+        x.folder = folder
+    }
+
+    override suspend fun emptyPmTrash() { lag(); val m = requireMe(); pmsList.removeAll { it.owner == m.uid && it.folder == 4 } }
+
+    override suspend fun savePmDraft(pmid: Int, to: String, subject: String, message: String, receipt: Boolean): PrivateMessage {
+        lag()
+        val m = requireMe()
+        if (message.isBlank() && subject.isBlank()) throw IOException("Boş taslak kaydedilmez")
+        pmsList.removeAll { it.pmid == pmid && it.owner == m.uid && it.folder == 3 }
+        val d = M(nextPm++, m.uid, 3, m.uid, 0, subject.ifBlank { "[Konusuz]" }, message, System.currentTimeMillis(), true,
+            receipt = receipt, draftTo = to.trim())
+        pmsList.add(d)
+        return d.out(true)
+    }
+
+    // ---- moderasyon ----
+    private data class Entry(val id: Int, val kind: String, val thread: T?, val posts: List<P>, val tid: Int,
+                             val by: String, val reason: String, val date: Long)
+    private val queue = mutableListOf<Entry>()
+    private val trash = mutableListOf<Entry>()
+    private var nextEntry = 1
+    private data class Rep(val rid: Int, val pid: Int, val tid: Int, val uid: Int, val reason: String, val date: Long, var open: Boolean = true)
+    private val reportList = mutableListOf<Rep>()
+    private data class W(val wid: Int, val uid: Int, val points: Int, val reason: String, val by: String, val date: Long, val expires: Long,
+                         var revoked: Boolean = false, var revokeReason: String = "")
+    private val warnList = mutableListOf<W>()
+    private data class Ban(val by: String, val reason: String, val date: Long, val until: Long)
+    private val bans = mutableMapOf<Int, Ban>()
+    private val modlog = mutableListOf<ModLogEntry>()
+    private val modPosts = mutableSetOf<Int>()   // fid: mesajlar onaya düşer
+
+    private fun warnPoints(uid: Int) = warnList.filter { it.uid == uid && !it.revoked && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
+        .sumOf { it.points }.coerceAtMost(10)
+    private fun isBanned(uid: Int): Boolean {
+        val b = bans[uid] ?: return false
+        if (b.until in 1..System.currentTimeMillis()) { bans.remove(uid); return false }
+        return true
+    }
+    private fun requireMod(): U { val u = requireMe(); if (u.group < 3) throw IOException("Bu işlem için moderatör olmalısın"); return u }
+    private fun log(u: U, action: String, tid: Int = 0, info: String = "") {
+        modlog.add(0, ModLogEntry(modlog.size + 1, u.name, action, tid, threads.find { it.tid == tid }?.fid ?: 0, 0, info.take(200), System.currentTimeMillis()))
+    }
+    private fun trashThread(t: T, u: U, reason: String) {
+        val ps = posts.filter { it.tid == t.tid }
+        trash.add(0, Entry(nextEntry++, "thread", t, ps, t.tid, u.name, reason, System.currentTimeMillis()))
+        posts.removeAll { it.tid == t.tid }; threads.remove(t)
+    }
+    private fun plain(s: String) = s.replace(Regex("""\[[^\]]*\]"""), "").replace(Regex("\\s+"), " ").trim().take(160)
+    private fun Entry.out(): ModEntry {
+        val t = thread ?: threads.find { it.tid == tid }
+        val first = posts.firstOrNull()
+        return ModEntry(id, kind, tid, t?.fid ?: 0, t?.let { tt -> forums.find { it.fid == tt.fid }?.name } ?: "", t?.subject ?: "(silinmiş konu)",
+            first?.let { userOut(userBy(it.uid)) }, posts.size, plain(first?.message ?: ""), date, by, reason)
+    }
+
+    private fun applyAction(u: U, t: T, action: String, fid: Int) {
+        when (action) {
+            "stick" -> { t.sticky = true; log(u, "Konu sabitlendi", t.tid, t.subject) }
+            "unstick" -> { t.sticky = false; log(u, "Sabitleme kaldırıldı", t.tid, t.subject) }
+            "close" -> { t.closed = true; log(u, "Konu kilitlendi", t.tid, t.subject) }
+            "open" -> { t.closed = false; log(u, "Kilit açıldı", t.tid, t.subject) }
+            "move" -> {
+                val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Hedef forum bulunamadı")
+                if (f.fid == t.fid) throw IOException("Konu zaten bu forumda")
+                log(u, "Konu taşındı", t.tid, "${forums.first { it.fid == t.fid }.name} → ${f.name}")
+                t.fid = f.fid
+                if (t.prefix != 0 && prefixesFor(f.fid).none { it.id == t.prefix }) t.prefix = 0
+            }
+            "delete" -> { log(u, "Konu silindi", t.tid, t.subject); trashThread(t, u, "") }
+            else -> throw IOException("Geçersiz işlem")
+        }
+    }
+
+    override suspend fun splitThread(tid: Int, pids: List<Int>, subject: String, fid: Int): ForumThread {
+        lag()
+        val u = requireMod()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        val all = posts.filter { it.tid == tid }
+        val moving = all.filter { it.pid in pids }
+        if (moving.isEmpty()) throw IOException("Bölünecek mesajları seç")
+        if (moving.size == all.size) throw IOException("Tüm mesajlar taşınamaz; en az bir mesaj konuda kalmalı")
+        val f = forums.find { it.fid == (if (fid > 0) fid else t.fid) && !it.cat } ?: throw IOException("Hedef forum bulunamadı")
+        val first = moving.minBy { it.date }
+        val nt = T(threads.maxOf { it.tid } + 1, f.fid, subject.trim().ifBlank { "[Bölündü] ${t.subject}" }.take(120), first.uid, 0)
+        threads.add(nt)
+        moving.forEach { it.tid = nt.tid }
+        log(u, "Konu bölündü", tid, "${moving.size} mesaj → #${nt.tid} \"${nt.subject}\"")
+        return nt.out()
+    }
+
+    override suspend fun bulkModerate(tids: List<Int>, action: String, fid: Int): Int {
+        lag()
+        val u = requireMod()
+        var n = 0
+        tids.distinct().forEach { id ->
+            val t = threads.find { it.tid == id } ?: return@forEach
+            if (action == "move" && t.fid == fid) return@forEach
+            applyAction(u, t, action, fid); n++
+        }
+        return n
+    }
+
+    override suspend fun modcp(logPage: Int): ModCp {
+        lag()
+        requireMod()
+        bans.keys.toList().forEach { isBanned(it) }
+        val reps = reportList.filter { it.open }.sortedByDescending { it.date }.map { r ->
+            val p = posts.find { it.pid == r.pid }
+            Report(r.rid, r.pid, r.tid, threads.find { it.tid == r.tid }?.subject ?: "(silinmiş konu)", r.reason, r.date, r.open,
+                userOut(userBy(r.uid)), p?.let { userOut(userBy(it.uid)) }, p?.let { plain(it.message) } ?: "(mesaj silinmiş)", p != null)
+        }
+        val banned = bans.map { (uid, b) -> BannedEntry(userOut(userBy(uid)), b.by, b.reason, b.date, b.until) }
+        val pages = maxOf(1, (modlog.size + 49) / 50)
+        val lp = logPage.coerceIn(1, pages)
+        return ModCp(ModCounts(reps.size, queue.size, trash.size, banned.size), reps, queue.map { it.out() }, trash.map { it.out() },
+            banned, modlog.drop((lp - 1) * 50).take(50), lp, pages, me?.group == 4)
+    }
+
+    override suspend fun closeReport(rid: Int) {
+        lag(); val u = requireMod()
+        val r = reportList.find { it.rid == rid } ?: throw IOException("Rapor bulunamadı")
+        r.open = false; log(u, "Rapor kapatıldı", r.tid, r.reason)
+    }
+
+    override suspend fun modEntry(where: String, id: Int, action: String) {
+        lag()
+        val u = requireMod()
+        val list = if (where == "queue") queue else trash
+        val e = list.find { it.id == id } ?: throw IOException("Kayıt bulunamadı")
+        when (action) {
+            "approve", "restore" -> {
+                if (e.kind == "thread") { threads.add(e.thread!!); posts.addAll(e.posts) }
+                else { if (threads.none { it.tid == e.tid }) throw IOException("Mesajın konusu silinmiş; önce konuyu geri al"); posts.addAll(e.posts) }
+                log(u, when { action == "approve" && e.kind == "thread" -> "Konu onaylandı"; action == "approve" -> "Mesaj onaylandı"
+                    e.kind == "thread" -> "Konu geri alındı"; else -> "Mesaj geri alındı" }, e.tid, userBy(e.posts.first().uid).name)
+            }
+            "delete" -> { trash.add(0, e.copy(id = nextEntry++, by = u.name, reason = "Onaylanmadı", date = System.currentTimeMillis()))
+                log(u, if (e.kind == "thread") "Konu reddedildi" else "Mesaj reddedildi", e.tid) }
+            "purge" -> log(u, "Kalıcı olarak silindi", e.tid, e.thread?.subject ?: userBy(e.posts.first().uid).name)
+            else -> throw IOException("Geçersiz işlem")
+        }
+        list.remove(e)
+    }
+
+    override suspend fun warnings(uid: Int): WarnInfo {
+        lag()
+        val m = requireMe()
+        val t = users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı")
+        if (m.uid != uid && m.group < 3) throw IOException("Bu üyenin uyarılarını göremezsin")
+        val now = System.currentTimeMillis()
+        val pts = warnPoints(uid)
+        return WarnInfo(uid, pts, 10, pts * 10.0, m.group >= 3 && m.uid != uid,
+            if (isBanned(uid)) bans[uid]!!.let { BanInfo(it.by, it.reason, it.until) } else null,
+            warnList.filter { it.uid == t.uid }.sortedByDescending { it.date }.map {
+                Warning(it.wid, it.points, it.reason, it.by, it.date, it.expires, it.revoked, it.revokeReason,
+                    !it.revoked && (it.expires == 0L || it.expires > now))
+            })
+    }
+
+    private fun canPunish(m: U, t: U) {
+        if (t.uid == m.uid) throw IOException("Kendine bu işlemi yapamazsın")
+        if (t.group == 4 || (t.group == 3 && m.group != 4)) throw IOException("Bu üyeye bu işlemi yapamazsın")
+    }
+
+    override suspend fun warn(uid: Int, points: Int, reason: String, days: Int, pid: Int): WarnResult {
+        lag()
+        val m = requireMod()
+        val t = users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı")
+        canPunish(m, t)
+        if (points !in 1..10) throw IOException("Puan 1 ile 10 arasında olmalı")
+        if (reason.trim().length < 3) throw IOException("Uyarı nedenini yaz")
+        val now = System.currentTimeMillis()
+        warnList.add(W(warnList.size + 1, uid, points, reason.trim().take(300), m.name, now, if (days > 0) now + days * day else 0))
+        val pts = warnPoints(uid)
+        log(m, "Üye uyarıldı", 0, "${t.name} +$points puan: ${reason.trim()}")
+        pmsList.add(M(nextPm++, uid, 1, m.uid, uid, "Bir uyarı aldın",
+            "Merhaba ${t.name},\n\n${m.name} sana $points uyarı puanı verdi.\n\n[b]Neden:[/b] ${reason.trim()}\n\nŞu anki uyarı seviyen: %${pts * 10}.", now, false))
+        var auto = false
+        if (pts >= 10 && !isBanned(uid)) { bans[uid] = Ban(m.name, "Uyarı seviyesi %100 (${reason.trim()})", now, now + 7 * day); auto = true
+            log(m, "Üye yasaklandı", 0, "${t.name}: 7 gün (uyarı seviyesi %100)") }
+        return WarnResult(pts, pts * 10.0, auto)
+    }
+
+    override suspend fun revokeWarning(wid: Int, reason: String) {
+        lag()
+        val m = requireMod()
+        val w = warnList.find { it.wid == wid } ?: throw IOException("Uyarı bulunamadı")
+        if (w.revoked) throw IOException("Bu uyarı zaten geri alınmış")
+        w.revoked = true; w.revokeReason = reason.trim().take(200)
+        log(m, "Uyarı geri alındı", 0, "${userBy(w.uid).name}: ${w.reason}")
+    }
+
+    override suspend fun setBan(uid: Int, on: Boolean, days: Int, reason: String): User {
+        lag()
+        val m = requireMod()
+        val t = users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı")
+        if (on) {
+            canPunish(m, t)
+            if (reason.trim().length < 3) throw IOException("Yasaklama nedenini yaz")
+            val now = System.currentTimeMillis()
+            bans[uid] = Ban(m.name, reason.trim().take(200), now, if (days > 0) now + days * day else 0)
+            log(m, "Üye yasaklandı", 0, "${t.name}: ${if (days > 0) "$days gün" else "süresiz"} — ${reason.trim()}")
+        } else {
+            if (bans.remove(uid) == null) throw IOException("Bu üye yasaklı değil")
+            log(m, "Yasak kaldırıldı", 0, t.name)
+        }
+        return userOut(t, true)
+    }
+
+    init {
+        // Moderatör panelinde görülsün diye örnek kayıtlar
+        val now = System.currentTimeMillis()
+        reportList.add(Rep(1, 21, 9, 4, "Pazar yeri kurallarına uymuyor (fiyat yazılmamış)", now - 5 * hour))
+        reported.add(4 to 21)
+        queue.add(Entry(nextEntry++, "post", null, listOf(P(nextPid++, 4, 5, "Filmleri bedava izlemek için şu siteye bakın: www.bedava-film.example", now - 40 * min)),
+            4, "", "", now - 40 * min))
+        trash.add(Entry(nextEntry++, "post", null, listOf(P(nextPid++, 8, 6, "Bu arada kim pizza ısmarlıyor? 🍕", now - 3 * hour)),
+            8, "deniz", "Konu dışı", now - 2 * hour))
+        warnList.add(W(1, 5, 2, "Reklam içerikli mesaj", "deniz", now - 2 * day, now + 28 * day))
+        modlog.add(ModLogEntry(1, "deniz", "Mesaj silindi", 8, 9, 0, "ece: Bu arada kim pizza ısmarlıyor?", now - 2 * hour))
+        modlog.add(ModLogEntry(2, "deniz", "Üye uyarıldı", 0, 0, 0, "kaan +2 puan: Reklam içerikli mesaj", now - 2 * day))
     }
 
     /** Kayıtlı demo oturumunu geri yükle */

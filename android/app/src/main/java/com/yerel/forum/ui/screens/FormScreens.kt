@@ -310,6 +310,8 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                         BBText(u.signature, Modifier.padding(14.dp))
                     }
                 }
+                if (u.banned) InfoBar("⛔ Bu üye yasaklı" + if (u.bannedUntil > 0) " (bitiş: ${mybbDate(u.bannedUntil)})" else " (süresiz)")
+                WarningsBox(vm, uid, u.username)
                 // İtibar (reputation.php)
                 TableBox("İtibar", subtitle = "Toplam: ${vm.rep.data?.reputation ?: u.reputation}") {
                     if (me != null && me.first != uid) Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

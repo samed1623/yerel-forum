@@ -218,6 +218,7 @@ fun BoardHeader(vm: ForumViewModel) {
             MenuLink("👥 Üye Listesi") { vm.go(Screen.Members) }
             if (me != null) MenuLink("✉ Özel Mesajlar") { vm.go(Screen.PmList()) }
             if (me != null) MenuLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { vm.go(Screen.Notices) }
+            if (vm.isMod) MenuLink("🛡 Mod Paneli") { vm.go(Screen.ModCP) }
         }
         // kullanıcı paneli (MyBB "panel")
         Row(

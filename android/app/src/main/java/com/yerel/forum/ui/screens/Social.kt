@@ -17,9 +17,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ScrollableTabRow
@@ -35,6 +38,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,56 +109,122 @@ fun MembersScreen(vm: ForumViewModel) {
 
 // ---------------- Özel Mesajlar (private.php) ----------------
 @Composable
-fun PmListScreen(vm: ForumViewModel, folder: String) {
+fun PmListScreen(vm: ForumViewModel, folder: Int) {
     val s = vm.pmList
+    var manage by rememberSaveable { mutableStateOf(false) }
+    var askEmpty by rememberSaveable { mutableStateOf(false) }
     FormPage(vm) {
         if (vm.me == null) {
             InfoBar("Özel mesajlar için giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
         } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TabRow(selectedTabIndex = if (folder == "sent") 1 else 0, modifier = Modifier.weight(1f)) {
-                    Tab(selected = folder != "sent", onClick = { vm.replace(Screen.PmList("inbox")) },
-                        text = { Text(if (vm.unreadPms > 0) "Gelen (${vm.unreadPms})" else "Gelen Kutusu") })
-                    Tab(selected = folder == "sent", onClick = { vm.replace(Screen.PmList("sent")) }, text = { Text("Gönderilenler") })
+            val d = s.data?.takeIf { it.folder == folder }
+            val folders = d?.folders ?: s.data?.folders.orEmpty()
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                folders.ifEmpty { listOf(com.yerel.forum.data.PmFolder(1, "Gelen Kutusu", false)) }.forEach { f ->
+                    FilterChip(selected = f.id == folder, onClick = { if (f.id != folder) vm.replace(Screen.PmList(f.id)) },
+                        label = { Text(pmFolderIcon(f.id) + " " + f.name + if (f.unread > 0 && f.id != 2) " (${f.unread})" else "") })
                 }
             }
-            Button(onClick = { vm.go(Screen.PmCompose()) }, shape = MaterialTheme.shapes.small) { Text("✉ Yeni Mesaj Yaz") }
-            val d = s.data
-            TableBox(if (folder == "sent") "Gönderilenler" else "Gelen Kutusu") {
-                Tcat(if (folder == "sent") "Konu / Alıcı" else "Konu / Gönderen", "Tarih")
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Button(onClick = { vm.go(Screen.PmCompose()) }, shape = MaterialTheme.shapes.small) { Text("✉ Yeni Mesaj") }
+                OutlinedButton(onClick = { manage = true }, shape = MaterialTheme.shapes.small) { Text("📁 Klasörler") }
+                if (folder == 4 && d?.messages?.isNotEmpty() == true)
+                    TextButton(onClick = { askEmpty = true }) { Text("Boşalt", color = MaterialTheme.colorScheme.error) }
+            }
+            val title = folders.find { it.id == folder }?.name ?: "Özel Mesajlar"
+            TableBox(title, subtitle = when (folder) { 4 -> "Buradan silinen mesajlar kalıcı olarak gider"; 3 -> "Gönderilmemiş mesajların"; else -> null }) {
+                Tcat(if (folder == 2 || folder == 3) "Konu / Alıcı" else "Konu / Gönderen", "Tarih")
                 when {
                     d == null && s.error != null -> ErrorBox(s.error) { vm.loadPms(folder) }
                     d == null -> LoadingBox()
                     d.messages.isEmpty() -> Text("Bu klasörde mesaj yok.", Modifier.padding(16.dp), fontSize = 13.sp)
                     else -> d.messages.forEachIndexed { i, m ->
                         if (i > 0) RowDivider()
-                        val other = if (folder == "sent") m.to else m.from
                         Row(
-                            Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.PmRead(m.pmid)) }
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            Modifier.fillMaxWidth().background(rowColor(i)).clickable {
+                                if (m.folder == 3) vm.go(Screen.PmCompose(m.draftTo, m.subject.takeIf { it != "[Konusuz]" } ?: "", "", draftId = m.pmid, receipt = m.receipt))
+                                else vm.go(Screen.PmRead(m.pmid))
+                            }.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(if (m.read) "✉" else "📩", fontSize = 18.sp)
+                            Text(when { m.folder == 3 -> "📝"; m.read -> "✉"; else -> "📩" }, fontSize = 18.sp)
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(m.subject, color = board.link, fontWeight = if (m.read) FontWeight.Normal else FontWeight.Bold,
                                     fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                other?.let { UserName(it.username, it.groupColor, size = 12) }
+                                when (m.folder) {
+                                    2 -> Text("→ " + m.recipients.joinToString(", ") { it.username } +
+                                        (if (m.receipt) "  ·  ✓ Okundu ${m.readBy.size}/${m.recipients.size}" else ""),
+                                        fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    3 -> Text(if (m.draftTo.isBlank()) "(alıcı yok)" else "→ ${m.draftTo}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                    else -> m.from?.let { UserName(it.username, it.groupColor, size = 12) }
+                                }
                             }
                             Text(mybbDate(m.dateline), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                 }
             }
+            d?.let { Pager(it.page, it.pages) { p -> vm.loadPms(folder, p) } }
         }
+    }
+    if (manage) PmFoldersDialog(vm, s.data?.folders.orEmpty()) { manage = false }
+    if (askEmpty) Confirm("Çöp Kutusu boşaltılsın mı?", "İçindeki tüm mesajlar kalıcı olarak silinecek.",
+        onYes = { askEmpty = false; vm.emptyPmTrash() }, onNo = { askEmpty = false })
+}
+
+fun pmFolderIcon(id: Int) = when (id) { 1 -> "📥"; 2 -> "📤"; 3 -> "📝"; 4 -> "🗑"; else -> "📁" }
+
+/** Klasör ekle / yeniden adlandır / sil */
+@Composable
+private fun PmFoldersDialog(vm: ForumViewModel, folders: List<com.yerel.forum.data.PmFolder>, onClose: () -> Unit) {
+    var newName by rememberSaveable { mutableStateOf("") }
+    var renaming by remember { mutableStateOf<com.yerel.forum.data.PmFolder?>(null) }
+    var renameTo by remember { mutableStateOf("") }
+    var askDel by remember { mutableStateOf<com.yerel.forum.data.PmFolder?>(null) }
+    AlertDialog(
+        onDismissRequest = onClose,
+        title = { Text("ÖM klasörleri") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                folders.forEach { f ->
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("${pmFolderIcon(f.id)} ${f.name}  (${f.count})", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        if (f.custom) {
+                            TextButton(onClick = { renaming = f; renameTo = f.name }) { Text("Ad", fontSize = 12.sp) }
+                            TextButton(onClick = { askDel = f }) { Text("Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+                        }
+                    }
+                }
+                renaming?.let { f ->
+                    OutlinedTextField(renameTo, { renameTo = it.take(30) }, label = { Text("Yeni ad: ${f.name}") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                    Row {
+                        TextButton(onClick = { vm.pmFolder("rename", f.id, renameTo) { renaming = null } }, enabled = renameTo.isNotBlank() && !vm.accBusy) { Text("Kaydet") }
+                        TextButton(onClick = { renaming = null }) { Text("Vazgeç") }
+                    }
+                }
+                HorizontalDivider()
+                OutlinedTextField(newName, { newName = it.take(30) }, label = { Text("Yeni klasör adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                Button(onClick = { vm.pmFolder("create", 0, newName) { newName = "" } }, enabled = newName.isNotBlank() && !vm.accBusy,
+                    shape = MaterialTheme.shapes.small) { Text("+ Klasör ekle") }
+                vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            }
+        },
+        confirmButton = { TextButton(onClick = onClose) { Text("Kapat") } },
+    )
+    askDel?.let { f ->
+        Confirm("\"${f.name}\" silinsin mi?", "Klasördeki ${f.count} mesaj Gelen Kutusu'na taşınacak.",
+            onYes = { askDel = null; vm.pmFolder("delete", f.id) }, onNo = { askDel = null })
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
     val s = vm.pmRead
     val m = s.data?.takeIf { it.pmid == pmid }
     var askDelete by rememberSaveable { mutableStateOf(false) }
+    var askMove by rememberSaveable { mutableStateOf(false) }
     FormPage(vm) {
         when {
             m == null && s.error != null -> ErrorBox(s.error) { vm.loadPm(pmid) }
@@ -164,7 +234,7 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
                 TableBox(m.subject) {
                     Row(Modifier.fillMaxWidth().background(board.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
                         Text(mybbDate(m.dateline), fontSize = 12.sp, color = board.onTcat, modifier = Modifier.weight(1f))
-                        Text(if (m.folder == 2) "Gönderildi → ${m.to?.username ?: ""}" else "Özel Mesaj", fontSize = 12.sp, color = board.onTcat)
+                        Text(pmFolderIcon(m.folder) + " " + (vm.pmList.data?.folders?.find { it.id == m.folder }?.name ?: "Özel Mesaj"), fontSize = 12.sp, color = board.onTcat)
                     }
                     Row(Modifier.fillMaxWidth().background(board.trow2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(from?.username ?: "?", from?.groupColor, size = 44, url = from?.avatar ?: "")
@@ -174,42 +244,96 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
                             from?.let { Text(it.usertitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
                         }
                     }
+                    if (m.recipients.isNotEmpty()) Text("Alıcılar: " + m.recipients.joinToString(", ") { it.username },
+                        fontSize = 12.sp, modifier = Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 12.dp, vertical = 6.dp))
+                    if (m.folder == 2 && m.receipt) Column(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                        Text("Okundu bilgisi", fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        m.recipients.forEach { r ->
+                            val rb = m.readBy.find { it.uid == r.uid }
+                            Text((if (rb != null) "✓ ${r.username} · ${mybbDate(rb.readAt)}" else "○ ${r.username} · henüz okumadı"), fontSize = 12.sp,
+                                color = if (rb != null) androidx.compose.ui.graphics.Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
                     RowDivider()
                     BBText(m.message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp))
-                    Row(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { askDelete = true }) { Text("Sil", color = MaterialTheme.colorScheme.error) }
-                        if (m.folder == 1 && from != null) TextButton(onClick = {
+                    FlowRow(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+                        TextButton(onClick = { askDelete = true }) { Text(if (m.folder == 4) "Kalıcı sil" else "🗑 Sil", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = { askMove = true }) { Text("📁 Taşı") }
+                        TextButton(onClick = {
+                            val subj = if (m.subject.startsWith("Fw:", true)) m.subject else "Fw: ${m.subject}"
+                            vm.go(Screen.PmCompose(subject = subj, body = quoteFor(from?.username ?: "", m.message)))
+                        }) { Text("➦ İlet") }
+                        if (m.folder != 2 && from != null) {
                             val subj = if (m.subject.startsWith("RE:", true)) m.subject else "RE: ${m.subject}"
-                            vm.go(Screen.PmCompose(to = from.username, subject = subj, body = quoteFor(from.username, m.message)))
-                        }) { Text("↩ Yanıtla") }
+                            val others = m.recipients.filter { it.uid != vm.me?.first && it.uid != from.uid }
+                            if (others.isNotEmpty()) TextButton(onClick = {
+                                vm.go(Screen.PmCompose(to = (listOf(from) + others).joinToString(", ") { it.username }, subject = subj, body = quoteFor(from.username, m.message)))
+                            }) { Text("↩ Tümünü yanıtla") }
+                            TextButton(onClick = { vm.go(Screen.PmCompose(to = from.username, subject = subj, body = quoteFor(from.username, m.message))) }) { Text("↩ Yanıtla") }
+                        }
                     }
                 }
-                if (askDelete) Confirm("Mesajı sil?", "Bu özel mesaj kalıcı olarak silinecek.",
-                    onYes = { askDelete = false; vm.deletePm(pmid, if (m.folder == 2) "sent" else "inbox") }, onNo = { askDelete = false })
+                if (askDelete) Confirm("Mesajı sil?", if (m.folder == 4) "Bu özel mesaj kalıcı olarak silinecek." else "Mesaj Çöp Kutusu'na taşınacak.",
+                    onYes = { askDelete = false; vm.deletePm(pmid, m.folder) }, onNo = { askDelete = false })
+                if (askMove) {
+                    val targets = vm.pmList.data?.folders.orEmpty().filter { it.id != m.folder && it.id != 3 }
+                        .ifEmpty { listOf(com.yerel.forum.data.PmFolder(1, "Gelen Kutusu", false), com.yerel.forum.data.PmFolder(4, "Çöp Kutusu", false)).filter { it.id != m.folder } }
+                    AlertDialog(
+                        onDismissRequest = { askMove = false },
+                        title = { Text("Hangi klasöre?") },
+                        text = {
+                            Column {
+                                targets.forEach { f ->
+                                    Text("${pmFolderIcon(f.id)} ${f.name}", fontSize = 15.sp, modifier = Modifier.fillMaxWidth()
+                                        .clickable { askMove = false; vm.movePm(pmid, f.id, f.name) }.padding(vertical = 10.dp))
+                                }
+                            }
+                        },
+                        confirmButton = { TextButton(onClick = { askMove = false }) { Text("Vazgeç") } },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-fun PmComposeScreen(vm: ForumViewModel, to0: String, subject0: String, body0: String) {
+fun PmComposeScreen(vm: ForumViewModel, to0: String, subject0: String, body0: String, draftId0: Int = 0, receipt0: Boolean = false) {
     var to by rememberSaveable { mutableStateOf(to0) }
     var subject by rememberSaveable { mutableStateOf(subject0) }
     var body by rememberSaveable(stateSaver = TextFieldValue.Saver) { mutableStateOf(TextFieldValue(body0)) }
-    LaunchedEffect(Unit) { vm.clearPmError() }
+    var receipt by rememberSaveable { mutableStateOf(receipt0) }
+    var draftId by rememberSaveable { mutableStateOf(draftId0) }
+    // Taslaktan açıldıysa metni sunucudan çek
+    LaunchedEffect(draftId0) {
+        vm.clearPmError()
+        if (draftId0 > 0 && body0.isEmpty()) vm.loadPm(draftId0)
+    }
+    val loaded = vm.pmRead.data?.takeIf { it.pmid == draftId0 && draftId0 > 0 }
+    LaunchedEffect(loaded) { if (loaded != null && body.text.isEmpty()) body = TextFieldValue(loaded.message) }
     FormPage(vm) {
-        TableBox("Yeni Özel Mesaj") {
+        TableBox(if (draftId > 0) "Taslak — Özel Mesaj" else "Yeni Özel Mesaj") {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                OutlinedTextField(to, { to = it.take(30) }, label = { Text("Alıcı (kullanıcı adı)") }, singleLine = true,
+                OutlinedTextField(to, { to = it.take(160) }, label = { Text("Alıcılar (virgülle ayır, en fazla 5)") }, singleLine = true,
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(subject, { subject = it.take(120) }, label = { Text("Konu") }, singleLine = true,
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 BBEditor(body, { body = it }, "Mesajın…", minLines = 6)
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { receipt = !receipt }) {
+                    androidx.compose.material3.Checkbox(receipt, { receipt = it })
+                    Text("Okundu bilgisi iste", fontSize = 14.sp)
+                }
                 vm.pmError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
-                Button(onClick = { vm.sendPm(to, subject, body.text) }, enabled = !vm.pmBusy && to.isNotBlank() && body.text.isNotBlank(),
-                    shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
-                    if (vm.pmBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                    else Text("Mesajı Gönder")
+                vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { vm.savePmDraft(draftId, to, subject, body.text, receipt) { draftId = it } },
+                        enabled = !vm.accBusy && (body.text.isNotBlank() || subject.isNotBlank())) { Text("💾 Taslak") }
+                    Spacer(Modifier.weight(1f))
+                    Button(onClick = { vm.sendPm(to, subject, body.text, receipt, draftId) }, enabled = !vm.pmBusy && to.isNotBlank() && body.text.isNotBlank(),
+                        shape = MaterialTheme.shapes.small) {
+                        if (vm.pmBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
+                        else Text("Mesajı Gönder")
+                    }
                 }
             }
         }
@@ -256,6 +380,8 @@ fun UserCPScreen(vm: ForumViewModel) {
                     TextButton(onClick = { vm.go(Screen.Subscriptions) }) { Text("📌 Takip ettiğim konular") }
                     TextButton(onClick = { vm.go(Screen.UserContent(p.uid, "posts", p.username)) }) { Text("📝 Mesajlarım") }
                     TextButton(onClick = { vm.go(Screen.Drafts) }) { Text("💾 Taslaklarım") }
+                    TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("⚠ Uyarı durumum") }
+                    if (p.isMod) TextButton(onClick = { vm.go(Screen.ModCP) }) { Text("🛡 Moderatör Paneli") }
                     TextButton(onClick = { vm.go(Screen.Settings) }) { Text("⚙ Uygulama Ayarları") }
                     OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("Çıkış Yap") }
                 }

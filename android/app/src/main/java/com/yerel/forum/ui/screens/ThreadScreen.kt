@@ -114,6 +114,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         }
                         d.poll?.let { poll -> item { PollBox(vm, tid, poll) } }
                         if (d.thread.canModerate) item { ModBar(vm, d.thread) }
+                        if (vm.splitSel != null) item { SplitBar(vm, d.thread) }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         itemsIndexed(d.posts, key = { _, p -> p.pid }) { i, p ->
                             PostBit(vm, p, number = (d.page - 1) * 20 + i + 1)
@@ -143,7 +144,16 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         }
         return
     }
+    var warnOpen by remember { mutableStateOf(false) }
+    if (warnOpen) WarnDialog(vm, p.uid, p.username, p.pid) { warnOpen = false }
     TableBox(null) {
+        vm.splitSel?.let { sel ->
+            Row(Modifier.fillMaxWidth().background(if (p.pid in sel) b.sticky else b.trow1).clickable { vm.toggleSplit(p.pid) }.padding(horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Checkbox(checked = p.pid in sel, onCheckedChange = { vm.toggleSplit(p.pid) })
+                Text(if (p.pid in sel) "Yeni konuya taşınacak" else "Bölmek için seç", fontSize = 13.sp)
+            }
+        }
         // tcat: tarih ve mesaj numarası
         Row(Modifier.fillMaxWidth().background(b.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
             if (p.icon > 0) { PostIconView(vm.icons.find { it.id == p.icon }, 14); Spacer(Modifier.width(6.dp)) }
@@ -201,6 +211,8 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
                 Text(if (p.reported) "⚑ Bildirildi" else "⚑ Bildir", fontSize = 13.sp,
                     color = if (p.reported) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
             }
+            if (vm.isMod && p.uid > 0 && p.uid != vm.me?.first && a?.isMod != true)
+                TextButton(onClick = { vm.clearAccError(); warnOpen = true }) { Text("⚠ Uyar", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
             if (p.canEdit) {
                 TextButton(onClick = { askDelete = true }) { Text("Sil", fontSize = 13.sp, color = MaterialTheme.colorScheme.error) }
                 TextButton(onClick = { vm.startEdit(p) }) { Text("✎ Düzenle", fontSize = 13.sp) }
@@ -215,7 +227,8 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         if (askReport) ReportDialog(onSend = { reason -> vm.reportPost(p.pid, reason) { askReport = false } }, onClose = { askReport = false }, busy = vm.accBusy, error = vm.accError)
         if (askDelete) Confirm(
             title = if (number == 1) "Konuyu sil?" else "Mesajı sil?",
-            text = if (number == 1) "Bu ilk mesaj; silinirse konunun tamamı silinir." else "Bu mesaj kalıcı olarak silinecek.",
+            text = (if (number == 1) "Bu ilk mesaj; silinirse konunun tamamı silinir." else "Bu mesaj silinecek.") +
+                if (vm.isMod) " Moderatör Paneli → Silinenler'den geri alınabilir." else "",
             onYes = { askDelete = false; vm.deletePost(p) }, onNo = { askDelete = false },
         )
     }
@@ -267,6 +280,8 @@ private fun QuickReply(vm: ForumViewModel, canReply: Boolean, closed: Boolean) {
 @Composable
 private fun ModBar(vm: ForumViewModel, t: com.yerel.forum.data.ForumThread) {
     var askDelete by remember { mutableStateOf(false) }
+    var askMove by remember { mutableStateOf(false) }
+    var askMerge by remember { mutableStateOf(false) }
     TableBox(null) {
         Tcat("🛡 Moderasyon")
         FlowRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -277,13 +292,43 @@ private fun ModBar(vm: ForumViewModel, t: com.yerel.forum.data.ForumThread) {
             OutlinedButton(enabled = !busy, onClick = { vm.moderate(t.tid, if (t.closed) "open" else "close") }, shape = MaterialTheme.shapes.small) {
                 Text(if (t.closed) "🔓 Kilidi aç" else "🔒 Kilitle", fontSize = 13.sp)
             }
+            OutlinedButton(enabled = !busy, onClick = { askMove = true }, shape = MaterialTheme.shapes.small) { Text("➜ Taşı", fontSize = 13.sp) }
+            OutlinedButton(enabled = !busy, onClick = { askMerge = true }, shape = MaterialTheme.shapes.small) { Text("⧉ Birleştir", fontSize = 13.sp) }
+            OutlinedButton(enabled = !busy && vm.splitSel == null, onClick = { vm.startSplit() }, shape = MaterialTheme.shapes.small) { Text("✂ Böl", fontSize = 13.sp) }
             OutlinedButton(enabled = !busy, onClick = { askDelete = true }, shape = MaterialTheme.shapes.small) {
                 Text("🗑 Konuyu sil", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
             }
         }
     }
-    if (askDelete) Confirm("Konuyu sil?", "\"${t.subject}\" ve tüm yanıtları kalıcı olarak silinecek.",
+    if (askDelete) Confirm("Konuyu sil?", "\"${t.subject}\" ve tüm yanıtları silinecek. Moderatör Paneli → Silinenler'den geri alınabilir.",
         onYes = { askDelete = false; vm.moderate(t.tid, "delete") }, onNo = { askDelete = false })
+    if (askMove) ForumPickerDialog(vm, "Konuyu hangi foruma taşıyalım?", exclude = t.fid,
+        onPick = { fid, _ -> askMove = false; vm.moderate(t.tid, "move", fid = fid) }, onClose = { askMove = false })
+    if (askMerge) MergeDialog(onMerge = { askMerge = false; vm.moderate(t.tid, "merge", into = it) }, onClose = { askMerge = false })
+}
+
+/** Konu bölme: seçilen mesajlar yeni konuya */
+@Composable
+private fun SplitBar(vm: ForumViewModel, t: com.yerel.forum.data.ForumThread) {
+    val sel = vm.splitSel ?: return
+    var subject by remember { mutableStateOf("") }
+    var target by remember { mutableStateOf(t.fid to "Aynı forum") }
+    var pick by remember { mutableStateOf(false) }
+    TableBox("✂ Konuyu böl", subtitle = "${sel.size} mesaj seçildi · mesajların üstündeki kutuları işaretle") {
+        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.OutlinedTextField(subject, { subject = it.take(120) }, label = { Text("Yeni konunun başlığı") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            Text("Hedef forum: ${target.second}", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { pick = true })
+            vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
+            Row {
+                TextButton(onClick = vm::cancelSplit) { Text("Vazgeç") }
+                Spacer(Modifier.weight(1f))
+                Button(onClick = { vm.split(subject, target.first) }, enabled = sel.isNotEmpty() && subject.trim().length >= 3 && !vm.accBusy,
+                    shape = MaterialTheme.shapes.small) { Text("Böl") }
+            }
+        }
+    }
+    if (pick) ForumPickerDialog(vm, "Yeni konu hangi forumda olsun?", onPick = { fid, name -> target = fid to name; pick = false }, onClose = { pick = false })
 }
 
 @Composable

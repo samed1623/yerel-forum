@@ -86,6 +86,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                                 if (vm.me != null) TextButton(onClick = { vm.markRead(fid) }) { Text("✓ Okundu say", fontSize = 13.sp) }
                             }
                         }
+                        if (vm.isMod) item { BulkBar(vm, fid) }
                         item {
                             TableBox(d.name, subtitle = d.description) {
                                 Tcat("Konu / Başlatan", "Yanıt · Gösterim")
@@ -115,13 +116,15 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
 private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
     val b = board
     val fresh = System.currentTimeMillis() - t.lastpost.dateline < 24 * 3600_000L
+    val sel = vm.bulkSel
     Row(
         Modifier.fillMaxWidth()
-            .background(if (t.sticky) b.sticky else rowColor(i))
-            .clickable { vm.go(Screen.Thread(t.tid, unread = t.unread)) }
+            .background(if (sel != null && t.tid in sel) b.sticky.copy(alpha = 0.7f) else if (t.sticky) b.sticky else rowColor(i))
+            .clickable { if (sel != null) vm.toggleBulk(t.tid) else vm.go(Screen.Thread(t.tid, unread = t.unread)) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {
+        if (sel != null) androidx.compose.material3.Checkbox(checked = t.tid in sel, onCheckedChange = { vm.toggleBulk(t.tid) })
         StatusIcon(active = t.unread || (vm.me == null && fresh), locked = t.closed, sticky = t.sticky)
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
@@ -164,4 +167,34 @@ fun RatingStars(rating: Double, count: Int, size: Int = 12) {
     val full = rating.toInt(); val half = rating - full >= 0.5
     Text("★".repeat(full) + (if (half) "⯪" else "") + "☆".repeat((5 - full - (if (half) 1 else 0)).coerceAtLeast(0)) + "  ${"%.1f".format(rating)} ($count)",
         fontSize = size.sp, color = board.star)
+}
+
+/** Forum listesinde toplu moderasyon (MyBB "Satır içi moderasyon") */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun BulkBar(vm: ForumViewModel, fid: Int) {
+    val sel = vm.bulkSel
+    var askDelete by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    var askMove by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
+    if (sel == null) {
+        TextButton(onClick = vm::startBulk) { Text("☑ Toplu moderasyon", fontSize = 13.sp) }
+        return
+    }
+    TableBox("🛡 Toplu moderasyon", subtitle = "${sel.size} konu seçildi") {
+        androidx.compose.foundation.layout.FlowRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            val ok = sel.isNotEmpty() && !vm.accBusy
+            listOf("stick" to "📌 Sabitle", "unstick" to "Sabitlemeyi kaldır", "close" to "🔒 Kilitle", "open" to "🔓 Aç").forEach { (a, l) ->
+                androidx.compose.material3.OutlinedButton(onClick = { vm.bulk(a) }, enabled = ok, shape = MaterialTheme.shapes.small) { Text(l, fontSize = 12.sp) }
+            }
+            androidx.compose.material3.OutlinedButton(onClick = { askMove = true }, enabled = ok, shape = MaterialTheme.shapes.small) { Text("➜ Taşı", fontSize = 12.sp) }
+            androidx.compose.material3.OutlinedButton(onClick = { askDelete = true }, enabled = ok, shape = MaterialTheme.shapes.small) {
+                Text("🗑 Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+            TextButton(onClick = vm::cancelBulk) { Text("Vazgeç", fontSize = 12.sp) }
+        }
+        vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }
+    }
+    if (askDelete) Confirm("${sel.size} konu silinsin mi?", "Moderatör Paneli → Silinenler'den geri alınabilir.",
+        onYes = { askDelete = false; vm.bulk("delete") }, onNo = { askDelete = false })
+    if (askMove) ForumPickerDialog(vm, "${sel.size} konu hangi foruma?", exclude = fid,
+        onPick = { to, _ -> askMove = false; vm.bulk("move", to) }, onClose = { askMove = false })
 }

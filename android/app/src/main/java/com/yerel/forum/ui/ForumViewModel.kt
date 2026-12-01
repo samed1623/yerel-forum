@@ -52,9 +52,11 @@ sealed interface Screen {
     data object Search : Screen
     data class EditPost(val pid: Int) : Screen
     data object Members : Screen
-    data class PmList(val folder: String = "inbox") : Screen
+    /** folder: 1 Gelen, 2 Gönderilmiş, 3 Taslaklar, 4 Çöp Kutusu, 5+ özel klasör */
+    data class PmList(val folder: Int = 1) : Screen
     data class PmRead(val pmid: Int) : Screen
-    data class PmCompose(val to: String = "", val subject: String = "", val body: String = "") : Screen
+    data class PmCompose(val to: String = "", val subject: String = "", val body: String = "", val draftId: Int = 0, val receipt: Boolean = false) : Screen
+    data object ModCP : Screen
     data object UserCP : Screen
     data object Notices : Screen
     data object Subscriptions : Screen
@@ -102,11 +104,12 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Thread -> if (refresh || thread.data?.thread?.tid != s.tid) loadThread(s.tid, s.page, s.lastPage, s.unread)
             is Screen.Latest -> loadLatest(s.mode, 1)
             Screen.Drafts -> loadDrafts()
-            is Screen.Profile -> { loadProfile(s.uid); if (me != null) loadAccount() }
+            is Screen.Profile -> { loadProfile(s.uid); if (me != null) { loadAccount(); loadWarnings(s.uid) } }
             Screen.Members -> loadMembers()
             is Screen.PmList -> loadPms(s.folder)
             is Screen.PmRead -> loadPm(s.pmid)
             Screen.UserCP -> { loadMyProfile(); loadAccount() }
+            Screen.ModCP -> { loadModCp(); ensureForums() }
             Screen.Notices -> loadNotices()
             Screen.Subscriptions -> loadSubscriptions()
             is Screen.UserContent -> loadUserContent(s.uid, s.kind, 1)
@@ -171,7 +174,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun loadIndex() {
-        load({ index = it; it.data?.let { d -> refreshNoticeCount(); loadAccount(); if (d.icons.isNotEmpty()) icons = d.icons } }, index) { it.index() }
+        load({ index = it; it.data?.let { d -> refreshNoticeCount(); loadAccount(); if (myProfile == null) loadMyProfile(); if (d.icons.isNotEmpty()) icons = d.icons } }, index) { it.index() }
     }
 
     /** Forumda ön eke göre süzme (0 = hepsi) */
@@ -187,7 +190,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     fun loadThread(tid: Int, page: Int = 1, lastPage: Boolean = false, unread: Boolean = false) {
         if (lastPage) jumpToEnd = true
-        if (thread.data?.thread?.tid != tid) { composer = TextFieldValue(""); sendError = null; multiQuote = emptyMap(); replyDraftId = 0 }
+        if (thread.data?.thread?.tid != tid) { composer = TextFieldValue(""); sendError = null; multiQuote = emptyMap(); replyDraftId = 0; splitSel = null }
         load({ thread = it }, if (thread.data?.thread?.tid == tid) thread else Load()) { api ->
             api.thread(tid, page, when { unread -> "unread"; lastPage -> "last"; else -> null })
         }
@@ -215,10 +218,11 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         sending = true; sendError = null
         viewModelScope.launch {
             try {
-                api.reply(tp.thread.tid, text, composerHash, replyIcon, replyDraftId)
+                val p = api.reply(tp.thread.tid, text, composerHash, replyIcon, replyDraftId)
                 composer = TextFieldValue(""); composerHash = newPostHash(); replyIcon = 0; replyDraftId = 0; multiQuote = emptyMap()
                 sending = false
-                loadThread(tp.thread.tid, tp.pages, lastPage = true)
+                if (p.pending) notice = "Mesajın moderatör onayına gönderildi; onaylanınca görünecek ⏳"
+                else loadThread(tp.thread.tid, tp.pages, lastPage = true)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
@@ -237,7 +241,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val t = api.newThread(fid, subject.trim(), message.trim(), poll, posthash, prefix, icon, draftId)
                 creating = false
-                replace(Screen.Thread(t.tid))
+                if (t.pending) { back(); notice = "Konun moderatör onayına gönderildi; onaylanınca görünecek ⏳" }
+                else replace(Screen.Thread(t.tid))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
@@ -375,12 +380,12 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deletePost(p: Post) {
+    fun deletePost(p: Post, reason: String = "") {
         val api = api() ?: return
         modBusy = true
         viewModelScope.launch {
             try {
-                val r = api.deletePost(p.pid)
+                val r = api.deletePost(p.pid, reason.trim())
                 modBusy = false
                 if (r.deletedThread) { replace(Screen.Forum(r.fid)); notice = "Konu silindi" }
                 else { loadThread(p.tid, thread.data?.page ?: 1); notice = "Mesaj silindi" }
@@ -392,19 +397,22 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun moderate(tid: Int, action: String) {
+    fun moderate(tid: Int, action: String, fid: Int = 0, into: String = "") {
         val api = api() ?: return
         modBusy = true
         viewModelScope.launch {
             try {
-                val r = api.moderate(tid, action)
+                val r = api.moderate(tid, action, fid, into.trim())
                 modBusy = false
-                if (r.deletedThread) { replace(Screen.Forum(r.fid)); notice = "Konu silindi" }
-                else {
-                    loadThread(tid, thread.data?.page ?: 1)
-                    notice = when (action) {
-                        "stick" -> "Konu sabitlendi"; "unstick" -> "Sabitleme kaldırıldı"
-                        "close" -> "Konu kilitlendi"; "open" -> "Konunun kilidi açıldı"; else -> null
+                when {
+                    r.mergedInto > 0 -> { replace(Screen.Thread(r.mergedInto)); notice = "Konular birleştirildi" }
+                    r.deletedThread -> { replace(Screen.Forum(r.fid)); notice = "Konu silindi (Moderatör Paneli → Silinenler'den geri alınabilir)" }
+                    else -> {
+                        loadThread(tid, thread.data?.page ?: 1)
+                        notice = when (action) {
+                            "stick" -> "Konu sabitlendi"; "unstick" -> "Sabitleme kaldırıldı"
+                            "close" -> "Konu kilitlendi"; "open" -> "Konunun kilidi açıldı"; "move" -> "Konu taşındı"; else -> null
+                        }
                     }
                 }
             } catch (e: CancellationException) {
@@ -707,19 +715,19 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var pmError by mutableStateOf<String?>(null); private set
     val unreadPms: Int get() = pmList.data?.unread ?: index.data?.unreadPms ?: 0
 
-    fun loadPms(folder: String, page: Int = 1) = load({ pmList = it }, Load(pmList.data)) { it.pms(folder, page) }
+    fun loadPms(folder: Int, page: Int = 1) = load({ pmList = it }, Load(pmList.data?.takeIf { it.folder == folder })) { it.pms(folder, page) }
     fun loadPm(pmid: Int) = load({ pmRead = it }, Load()) { it.pm(pmid) }
     fun clearPmError() { pmError = null }
 
-    fun sendPm(to: String, subject: String, message: String) {
+    fun sendPm(to: String, subject: String, message: String, receipt: Boolean = false, draftId: Int = 0) {
         val api = api() ?: return
         pmBusy = true; pmError = null
         viewModelScope.launch {
             try {
-                api.sendPm(to.trim(), subject.trim(), message.trim())
+                api.sendPm(to.trim(), subject.trim(), message.trim(), receipt, draftId)
                 pmBusy = false
                 notice = "Mesaj gönderildi"
-                replace(Screen.PmList("inbox"))
+                replace(Screen.PmList(2))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
@@ -730,12 +738,11 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun deletePm(pmid: Int, folder: String) {
+    fun deletePm(pmid: Int, folder: Int) {
         val api = api() ?: return
         viewModelScope.launch {
             try {
-                api.deletePm(pmid)
-                notice = "Mesaj silindi"
+                notice = if (api.deletePm(pmid)) "Mesaj Çöp Kutusu'na taşındı" else "Mesaj kalıcı olarak silindi"
                 if (screen is Screen.PmRead) back()
                 loadPms(folder)
             } catch (e: CancellationException) {
@@ -745,6 +752,104 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ================= Parti 3: özel mesajlar ve moderasyon =================
+    /** Giriş yapan üye moderatör mü (menüde Moderatör Paneli, forumda toplu seçim) */
+    val isMod: Boolean get() = me != null && myProfile?.isMod == true
+
+    fun movePm(pmid: Int, folder: Int, folderName: String) = accAction("Mesaj \"$folderName\" klasörüne taşındı") { api ->
+        api.movePm(pmid, folder)
+        if (screen is Screen.PmRead) back()
+        (screen as? Screen.PmList)?.let { loadPms(it.folder) }
+    }
+
+    fun pmFolder(op: String, id: Int = 0, name: String = "", onDone: () -> Unit = {}) =
+        accAction(when (op) { "create" -> "Klasör oluşturuldu"; "rename" -> "Klasör adı değiştirildi"; else -> "Klasör silindi; içindekiler Gelen Kutusu'na taşındı" }) { api ->
+            api.pmFolder(op, id, name.trim())
+            val cur = (screen as? Screen.PmList)?.folder ?: 1
+            if (op == "delete" && cur == id) replace(Screen.PmList(1)) else loadPms(cur)
+            onDone()
+        }
+
+    fun emptyPmTrash() = accAction("Çöp Kutusu boşaltıldı") { api -> api.emptyPmTrash(); loadPms(4) }
+
+    fun savePmDraft(pmid: Int, to: String, subject: String, message: String, receipt: Boolean, onSaved: (Int) -> Unit) =
+        accAction("Taslak kaydedildi 💾") { api -> onSaved(api.savePmDraft(pmid, to.trim(), subject.trim(), message, receipt).pmid) }
+
+    // ---- konu moderasyonu: böl ----
+    /** Bölme modunda seçilen mesajlar (null = kapalı) */
+    var splitSel by mutableStateOf<Set<Int>?>(null); private set
+    fun startSplit() { splitSel = emptySet() }
+    fun cancelSplit() { splitSel = null }
+    fun toggleSplit(pid: Int) { splitSel = splitSel?.let { if (pid in it) it - pid else it + pid } }
+    fun split(subject: String, fid: Int) {
+        val tp = thread.data ?: return
+        val pids = splitSel?.toList().orEmpty()
+        accAction(null) { api ->
+            val nt = api.splitThread(tp.thread.tid, pids, subject.trim(), fid)
+            splitSel = null
+            notice = "${pids.size} mesaj yeni konuya taşındı"
+            replace(Screen.Thread(nt.tid))
+        }
+    }
+
+    /** Taşıma/bölme için forum listesi (kategori hariç) */
+    val forumChoices: List<Pair<Int, String>>
+        get() = index.data?.categories.orEmpty().flatMap { c ->
+            c.forums.flatMap { f -> listOf(f.fid to "${c.name} › ${f.name}") + f.subforums.map { s -> s.fid to "${c.name} › ${f.name} › ${s.name}" } }
+        }
+    fun ensureForums() { if (index.data == null && !index.loading) loadIndex() }
+
+    // ---- forumda toplu moderasyon ----
+    var bulkSel by mutableStateOf<Set<Int>?>(null); private set
+    fun startBulk() { bulkSel = emptySet() }
+    fun cancelBulk() { bulkSel = null }
+    fun toggleBulk(tid: Int) { bulkSel = bulkSel?.let { if (tid in it) it - tid else it + tid } }
+    fun bulk(action: String, fid: Int = 0) {
+        val tids = bulkSel?.toList().orEmpty()
+        if (tids.isEmpty()) return
+        val f = forum.data ?: return
+        accAction(null) { api ->
+            val n = api.bulkModerate(tids, action, fid)
+            bulkSel = null
+            notice = "$n konu: " + when (action) {
+                "stick" -> "sabitlendi"; "unstick" -> "sabitleme kaldırıldı"; "close" -> "kilitlendi"; "open" -> "kilidi açıldı"
+                "move" -> "taşındı"; else -> "silindi (Moderatör Paneli → Silinenler'den geri alınabilir)"
+            }
+            loadForum(f.fid, f.page)
+        }
+    }
+
+    // ---- moderatör paneli ----
+    var modcp by mutableStateOf(Load<com.yerel.forum.data.ModCp>()); private set
+    fun loadModCp(logPage: Int = 1) = load({ modcp = it }, Load(modcp.data)) { it.modcp(logPage) }
+    fun closeReport(rid: Int) = accAction("Rapor kapatıldı") { api -> api.closeReport(rid); modcp = Load(api.modcp()) }
+    fun modEntry(where: String, id: Int, action: String) = accAction(when (action) {
+        "approve" -> "Onaylandı ✓"; "delete" -> "Reddedildi (Silinenler'e taşındı)"; "restore" -> "Geri alındı ↺"; else -> "Kalıcı olarak silindi"
+    }) { api -> api.modEntry(where, id, action); modcp = Load(api.modcp()) }
+
+    // ---- uyarı ve yasak ----
+    var warnInfo by mutableStateOf(Load<com.yerel.forum.data.WarnInfo>()); private set
+    fun loadWarnings(uid: Int) {
+        if (me == null) { warnInfo = Load(); return }
+        load({ warnInfo = it }, Load()) { it.warnings(uid) }
+    }
+    fun warn(uid: Int, points: Int, reason: String, days: Int, pid: Int = 0, onDone: () -> Unit) = accAction(null) { api ->
+        val r = api.warn(uid, points, reason.trim(), days, pid)
+        notice = "Uyarı verildi · seviye %${r.percent.toInt()}" + if (r.autoBanned) " · üye 7 gün yasaklandı" else ""
+        onDone()
+        if (screen is Screen.Profile) { loadProfile(uid); loadWarnings(uid) }
+    }
+    fun revokeWarning(uid: Int, wid: Int, reason: String) = accAction("Uyarı geri alındı") { api ->
+        api.revokeWarning(wid, reason.trim()); warnInfo = Load(api.warnings(uid))
+    }
+    fun setBan(uid: Int, on: Boolean, days: Int = 0, reason: String = "", onDone: () -> Unit = {}) =
+        accAction(if (on) "Üye yasaklandı ⛔" else "Yasak kaldırıldı") { api ->
+            profile = Load(api.setBan(uid, on, days, reason.trim()))
+            onDone()
+            if (screen is Screen.Profile) loadWarnings(uid)
+            if (screen == Screen.ModCP) modcp = Load(api.modcp())
+        }
 
     // ---------------- kullanıcı kontrol paneli ----------------
     var ucpBusy by mutableStateOf(false); private set
@@ -792,6 +897,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 if (s.isConfigured) store.saveSession(s.baseUrl, session)
                 else demoMe = session.user.uid to session.user.username
                 authBusy = false
+                myProfile = null; modcp = Load(); bulkSel = null; splitSel = null
                 back()
                 when (val cur = screen) {
                     Screen.Index -> loadIndex()
@@ -812,6 +918,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         val s = settings.value ?: return
         if (s.isConfigured) viewModelScope.launch { store.saveSession(s.baseUrl, null) }
         else { demo.logout(); demoMe = null }
+        myProfile = null; modcp = Load(); warnInfo = Load(); bulkSel = null; splitSel = null
         resetTo(Screen.Index)
     }
 
@@ -871,6 +978,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 notices = Load(); subscriptions = Load(); unreadNotices = 0
                 account = null; captcha = null; userContent = Load()
                 latest = Load(); drafts = Load(); icons = emptyList(); multiQuote = emptyMap()
+                modcp = Load(); warnInfo = Load(); splitSel = null; bulkSel = null
                 composer = TextFieldValue("")
                 if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
                 loadInfo()
