@@ -81,6 +81,11 @@ sealed interface UpdateState {
     data object Checking : UpdateState
     data object UpToDate : UpdateState
     data class Available(val info: UpdateInfo) : UpdateState
+    data class Downloading(val info: UpdateInfo, val progress: Float) : UpdateState
+    /** İndirildi; kurulum için "bilinmeyen uygulamaları yükle" izni bekleniyor */
+    data class NeedPermission(val info: UpdateInfo, val file: java.io.File) : UpdateState
+    /** İndirildi, kurulum ekranı açıldı */
+    data class Ready(val info: UpdateInfo, val file: java.io.File) : UpdateState
     data class Error(val message: String) : UpdateState
 }
 
@@ -1060,9 +1065,37 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Uygulama içinde indir → izin gerekiyorsa izin ekranı → sistemin kurulum ekranı. Uygulamayı silmeye gerek yok. */
     fun installUpdate() {
-        val u = update as? UpdateState.Available ?: return
-        Updater.openDownload(getApplication(), u.info)
+        val info = when (val u = update) {
+            is UpdateState.Available -> u.info
+            is UpdateState.Error -> return checkUpdate()
+            is UpdateState.NeedPermission -> { Updater.openInstallPermission(getApplication()); return }
+            else -> return
+        }
+        val ctx = getApplication<android.app.Application>()
+        update = UpdateState.Downloading(info, 0f)
+        viewModelScope.launch {
+            try {
+                val f = Updater.download(ctx, info) { p -> update = UpdateState.Downloading(info, p) }
+                if (Updater.canInstall(ctx)) { update = UpdateState.Ready(info, f); Updater.launchInstaller(ctx, f) }
+                else { update = UpdateState.NeedPermission(info, f); Updater.openInstallPermission(ctx) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                update = UpdateState.Error("Güncelleme indirilemedi: ${e.niceMessage()}")
+            }
+        }
+    }
+
+    /** İzin ekranından dönünce (ya da "Kur" düğmesiyle) kurulumu başlat */
+    fun continueInstall() {
+        val ctx = getApplication<android.app.Application>()
+        when (val u = update) {
+            is UpdateState.NeedPermission -> if (Updater.canInstall(ctx)) { update = UpdateState.Ready(u.info, u.file); Updater.launchInstaller(ctx, u.file) }
+            is UpdateState.Ready -> if (u.file.exists()) Updater.launchInstaller(ctx, u.file) else update = UpdateState.Available(u.info)
+            else -> Unit
+        }
     }
 
     // init en sonda: tüm durum alanları önce oluşturulsun

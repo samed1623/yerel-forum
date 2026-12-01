@@ -22,7 +22,7 @@ import com.yerel.forum.ui.theme.LeafShapeFlip
 @Composable
 fun UpdateBanner(vm: ForumViewModel) {
     val u = vm.update
-    if (u !is UpdateState.Available) return
+    if (u !is UpdateState.Available && u !is UpdateState.Downloading && u !is UpdateState.NeedPermission && u !is UpdateState.Ready) return
     Surface(shape = LeafShape, color = MaterialTheme.colorScheme.primaryContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             UpdateBody(vm, u)
@@ -67,10 +67,35 @@ fun UpdateSection(vm: ForumViewModel) {
 
 @Composable
 private fun UpdateBody(vm: ForumViewModel, u: UpdateState) {
-    if (u !is UpdateState.Available) return
-    Text("🚀 Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
-    if (u.info.notes.isNotBlank()) Text(u.info.notes, style = MaterialTheme.typography.bodySmall, maxLines = 3)
-    Text("Tarayıcıda indirilir. İndirilenler'de adı YerelForum-v${u.info.version}.apk olan dosyaya dokun (eski sürümlerin dosyalarına değil). Uygulamayı silme.", style = MaterialTheme.typography.bodySmall,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("İndir ve güncelle") }
+    // İzin ekranından geri dönülünce kurulum kendiliğinden devam etsin
+    androidx.lifecycle.compose.LifecycleResumeEffect(u) {
+        if (u is UpdateState.NeedPermission) vm.continueInstall()
+        onPauseOrDispose { }
+    }
+    when (u) {
+        is UpdateState.Available -> {
+            Text("🚀 Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
+            if (u.info.notes.isNotBlank()) Text(u.info.notes, style = MaterialTheme.typography.bodySmall, maxLines = 3)
+            Text("Uygulama içinde indirilir ve kurulum ekranı açılır. Uygulamayı silmene gerek yok.", style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("Güncelle") }
+        }
+        is UpdateState.Downloading -> {
+            Text("⬇ v${u.info.version} indiriliyor… %${(u.progress * 100).toInt()}", style = MaterialTheme.typography.titleMedium)
+            androidx.compose.material3.LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth())
+        }
+        is UpdateState.NeedPermission -> {
+            Text("Bir kerelik izin gerekiyor", style = MaterialTheme.typography.titleMedium)
+            Text("Açılan ekranda \"Bu kaynaktan izin ver\" seçeneğini aç ve geri dön; kurulum kendiliğinden başlar.",
+                style = MaterialTheme.typography.bodySmall)
+            Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("İzin ekranını aç") }
+            OutlinedButton(onClick = vm::continueInstall, shape = LeafShapeFlip) { Text("İzni verdim, kur") }
+        }
+        is UpdateState.Ready -> {
+            Text("✓ v${u.info.version} indirildi", style = MaterialTheme.typography.titleMedium)
+            Text("Açılan ekranda \"Güncelle\"ye bas. Ekran açılmadıysa aşağıdaki düğmeye dokun.", style = MaterialTheme.typography.bodySmall)
+            Button(onClick = vm::continueInstall, shape = LeafShapeFlip) { Text("Kurulumu aç") }
+        }
+        else -> Unit
+    }
 }
