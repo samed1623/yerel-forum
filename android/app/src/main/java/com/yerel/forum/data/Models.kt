@@ -16,6 +16,10 @@ data class ServerInfo(
     val requireEmail: Boolean = false,
     /** MyBB: şifre sıfırlama sitede yapılır */
     val lostpwUrl: String? = null,
+    /** Bakım modu (yöneticiler yine girebilir) */
+    val closed: Boolean = false,
+    val closedMessage: String = "",
+    val description: String = "",
 )
 
 data class Captcha(val id: String, val question: String)
@@ -58,6 +62,7 @@ data class BoardIndex(
     val unreadPms: Int = 0,
     val onlineBuddies: List<User> = emptyList(),
     val icons: List<PostIcon> = emptyList(),
+    val announcements: List<Announcement> = emptyList(),
 )
 
 data class LatestThread(val thread: ForumThread, val forumName: String)
@@ -90,6 +95,9 @@ data class User(
     val profile: ProfileFields = ProfileFields(),
     val banned: Boolean = false,
     val bannedUntil: Long = 0,
+    val isAdmin: Boolean = false,
+    /** Birincil grup (yönetim panelinde grup değiştirme için) */
+    val gid: Int = 0,
 )
 
 data class MemberPage(val members: List<User>, val page: Int, val pages: Int, val total: Int)
@@ -129,6 +137,19 @@ data class ModEntry(val id: Int, val kind: String, val tid: Int, val fid: Int, v
 data class BannedEntry(val user: User?, val by: String, val reason: String, val dateline: Long, val until: Long)
 data class ModLogEntry(val lid: Int, val username: String, val action: String, val tid: Int, val fid: Int, val pid: Int, val info: String, val dateline: Long)
 data class ModCounts(val reports: Int, val queue: Int, val trash: Int, val banned: Int)
+// ---- Parti 4: yönetim paneli ----
+data class Announcement(val aid: Int, val fid: Int, val forumName: String, val subject: String, val message: String,
+                        val author: User?, val dateline: Long, val end: Long)
+data class BadWord(val id: Int, val find: String, val replace: String)
+data class AdminGroup(val gid: Int, val name: String, val color: String, val isMod: Boolean, val isAdmin: Boolean,
+                      val builtin: Boolean, val members: Int, val perms: Map<String, Boolean>)
+data class AdminForum(val fid: Int, val type: String, val pid: Int, val name: String, val description: String, val depth: Int,
+                      val modposts: Boolean, val modthreads: Boolean, val perms: Map<Int, Map<String, Boolean>>, val threads: Int)
+data class BoardSettings(val boardName: String, val description: String, val closed: Boolean, val closedMessage: String,
+                         val registration: Boolean, val floodSeconds: Int?, val nameChangeDays: Int?, val minMessageLength: Int)
+data class AdminData(val stats: Map<String, Int>, val settings: BoardSettings, val groups: List<AdminGroup>, val permKeys: List<String>,
+                     val forumPermKeys: List<String>, val forums: List<AdminForum>, val announcements: List<Announcement>, val badwords: List<BadWord>)
+
 data class ModCp(val counts: ModCounts, val reports: List<Report>, val queue: List<ModEntry>, val trash: List<ModEntry>,
                  val banned: List<BannedEntry>, val log: List<ModLogEntry>, val logPage: Int, val logPages: Int, val isAdmin: Boolean)
 
@@ -194,6 +215,9 @@ data class ForumPage(
     val page: Int,
     val pages: Int,
     val prefixes: List<Prefix> = emptyList(),
+    val announcements: List<Announcement> = emptyList(),
+    /** Giriş yapan üye bu foruma konu açabilir mi (misafirde: giriş istenir) */
+    val canPostThreads: Boolean = true,
 )
 
 data class Post(
@@ -270,7 +294,37 @@ internal fun JSONObject.toInfo() = ServerInfo(
     email = optBoolean("email"),
     requireEmail = optBoolean("requireEmail"),
     lostpwUrl = strOrNull("lostpwUrl"),
+    closed = optBoolean("closed"),
+    closedMessage = str("closedMessage"),
+    description = str("description"),
 )
+
+private fun JSONObject.bools(): Map<String, Boolean> = keys().asSequence().associateWith { optBoolean(it) }
+private fun JSONArray?.strings(): List<String> = if (this == null) emptyList() else (0 until length()).map { optString(it) }
+private fun JSONObject.intOrNull(k: String): Int? = if (!has(k) || isNull(k)) null else optInt(k)
+
+internal fun JSONObject.toAnnouncement() = Announcement(optInt("aid"), optInt("fid"), str("forumName"), str("subject"), str("message"),
+    optJSONObject("author")?.toUser(), optLong("dateline"), optLong("end"))
+internal fun JSONObject.toBadWord() = BadWord(optInt("id"), str("find"), str("replace"))
+internal fun JSONObject.toAdminGroup(keys: List<String>) = AdminGroup(optInt("gid"), str("name"), str("color"), optBoolean("isMod"), optBoolean("isAdmin"),
+    optBoolean("builtin"), optInt("members"), keys.associateWith { optBoolean(it) })
+internal fun JSONObject.toAdminForum(): AdminForum {
+    val pr = optJSONObject("perms")
+    val perms = pr?.keys()?.asSequence()?.mapNotNull { k -> k.toIntOrNull()?.let { it to (pr.optJSONObject(k)?.bools() ?: emptyMap()) } }?.toMap() ?: emptyMap()
+    return AdminForum(optInt("fid"), str("type", "f"), optInt("pid"), str("name"), str("description"), optInt("depth"),
+        optBoolean("modposts"), optBoolean("modthreads"), perms, optInt("threads"))
+}
+internal fun JSONObject.toSettings() = BoardSettings(str("boardName"), str("description"), optBoolean("closed"), str("closedMessage"),
+    optBoolean("registration", true), intOrNull("floodSeconds"), intOrNull("nameChangeDays"), optInt("minMessageLength", 2))
+val DEFAULT_PERM_KEYS = listOf("canView", "canPostThreads", "canPostReplies", "canPm", "canSearch", "canUpload", "canRate", "canGiveRep", "canEditOwn", "canDeleteOwn")
+internal fun JSONObject.toAdmin(): AdminData {
+    val keys = optJSONArray("permKeys").strings().ifEmpty { DEFAULT_PERM_KEYS }
+    val st = optJSONObject("stats") ?: JSONObject()
+    return AdminData(st.keys().asSequence().associateWith { st.optInt(it) }, (optJSONObject("settings") ?: JSONObject()).toSettings(),
+        optJSONArray("groups").list { it.toAdminGroup(keys) }, keys, optJSONArray("forumPermKeys").strings().ifEmpty { keys.take(3) },
+        optJSONArray("forums").list { it.toAdminForum() }, optJSONArray("announcements").list { it.toAnnouncement() },
+        optJSONArray("badwords").list { it.toBadWord() })
+}
 
 internal fun JSONObject.toCaptcha() = Captcha(getString("id"), str("question"))
 
@@ -325,6 +379,8 @@ internal fun JSONObject.toUser() = User(
     profile = optJSONObject("profile")?.let { ProfileFields(it.str("location"), it.str("birthday"), it.str("website"), it.str("bio")) } ?: ProfileFields(),
     banned = optBoolean("banned"),
     bannedUntil = optLong("bannedUntil"),
+    isAdmin = optBoolean("isAdmin"),
+    gid = optInt("gid"),
 )
 
 internal fun JSONObject.toMembers() = MemberPage(
@@ -392,6 +448,7 @@ internal fun JSONObject.toIndex(): BoardIndex {
         unreadPms = optInt("unreadPms"),
         onlineBuddies = optJSONArray("onlineBuddies").list { it.toUser() },
         icons = optJSONArray("icons").list { it.toIcon() },
+        announcements = optJSONArray("announcements").list { it.toAnnouncement() },
     )
 }
 
@@ -427,6 +484,8 @@ internal fun JSONObject.toForumPage(): ForumPage {
         threads = optJSONArray("threads").list { it.toThread() },
         page = optInt("page", 1), pages = optInt("pages", 1),
         prefixes = optJSONArray("prefixes").list { it.toPrefix() },
+        announcements = optJSONArray("announcements").list { it.toAnnouncement() },
+        canPostThreads = f.optBoolean("canPostThreads", true),
     )
 }
 

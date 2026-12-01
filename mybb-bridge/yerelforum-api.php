@@ -98,6 +98,7 @@ function yf_user($u, $full = false) {
         'stars' => max(0, min(10, $stars)), 'postnum' => (int)$u['postnum'], 'regdate' => yf_ms($u['regdate']),
         'groupName' => $g['title'] ?? 'Üye', 'groupColor' => yf_group_color($gid),
         'isMod' => !empty($g['cancp']) || !empty($g['issupermod']) || !empty($g['canmodcp']),
+        'isAdmin' => !empty(($groups[(int)$u['usergroup']] ?? [])['cancp']), 'gid' => (int)$u['usergroup'],
         'avatar' => yf_avatar_url($u['avatar'] ?? ''), 'signature' => (string)($u['signature'] ?? ''),
         'reputation' => (int)($u['reputation'] ?? 0),
     ];

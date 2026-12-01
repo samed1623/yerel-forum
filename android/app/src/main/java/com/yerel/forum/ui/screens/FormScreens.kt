@@ -36,6 +36,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -277,6 +278,12 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                                 Text(if (isIgnored) "🚫 Engeli kaldır" else "🚫 Engelle", color = if (isIgnored) Color.Unspecified else MaterialTheme.colorScheme.error)
                             }
                         }
+                    }
+                    if (vm.isAdmin && me?.first != uid) {
+                        var groupOpen by remember { mutableStateOf(false) }
+                        OutlinedButton(onClick = { vm.clearAccError(); groupOpen = true }, shape = MaterialTheme.shapes.small,
+                            modifier = Modifier.padding(horizontal = 14.dp)) { Text("👑 Grubu değiştir (${u.groupName})") }
+                        if (groupOpen) UserGroupDialog(vm, uid, u.username, u.gid) { groupOpen = false }
                     }
                     Row(Modifier.padding(horizontal = 6.dp)) {
                         TextButton(onClick = { vm.go(Screen.UserContent(uid, "posts", u.username)) }) { Text("Tüm mesajları") }

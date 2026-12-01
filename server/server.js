@@ -166,7 +166,7 @@ function publicUser(u, full = false) {
   if (!u) return null;
   const r = rankOf(u);
   const o = { uid: u.uid, username: u.username, usertitle: u.customTitle || r.usertitle, stars: r.stars, postnum: r.postnum,
-    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u),
+    regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u), isAdmin: isAdmin(u), gid: u.usergroup,
     avatar: u.avatar || '', signature: u.signature || '', reputation: repOf(u.uid) };
   if (u.banned) { o.groupName = 'Yasaklı'; o.groupColor = '#777777'; o.usertitle = 'Yasaklı'; o.banned = true; o.bannedUntil = u.banned.until || 0; }
   if (full) {

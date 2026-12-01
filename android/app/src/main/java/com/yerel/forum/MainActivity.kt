@@ -151,6 +151,8 @@ class MainActivity : ComponentActivity() {
                             is Screen.PmRead -> PmReadScreen(vm, screen.pmid)
                             is Screen.PmCompose -> PmComposeScreen(vm, screen.to, screen.subject, screen.body, screen.draftId, screen.receipt)
                             Screen.ModCP -> com.yerel.forum.ui.screens.ModCPScreen(vm)
+                            Screen.Admin -> com.yerel.forum.ui.screens.AdminScreen(vm)
+                            is Screen.Announcement -> com.yerel.forum.ui.screens.AnnouncementScreen(vm, screen.aid)
                             Screen.UserCP -> UserCPScreen(vm)
                             Screen.Notices -> NoticesScreen(vm)
                             Screen.Subscriptions -> SubscriptionsScreen(vm)

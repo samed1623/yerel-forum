@@ -193,6 +193,36 @@ if tap_text "👥 Üye Listesi"; then
   back
 fi
 
+front
+# Parti 4: yönetim paneli (yönetici olarak)
+if tap_text "KP"; then
+  if tap_text "⚙ Yönetim Paneli"; then
+    tap_text "Forumlar"
+    if tap_text "+ Forum"; then tap_text "Ad" && type_text "Test%sForumu"; hide_kb; tap_text "Kaydet"; sleep 2; fi
+    tap_text "Gruplar"
+    tap_text "Duyurular"
+    if tap_text "📢 Yeni duyuru"; then
+      tap_text "Başlık" && type_text "Deneme%sduyurusu"; hide_kb
+      tap_text "Metin (BBCode kullanılabilir)" && type_text "Merhaba"; hide_kb
+      tap_text "Yayınla"; sleep 2
+    fi
+    tap_text "Kelime Filtresi"
+    tap_text "Genel"
+    back
+  fi
+  back
+fi
+front
+if tap_text "👥 Üye Listesi"; then
+  if tap_text "mert"; then
+    if tap_text "👑 Grubu değiştir (Üye)"; then tap_text "Moderatör"; sleep 2; fi
+    back
+  fi
+  back
+fi
+front
+tap_text "Deneme duyurusu" && back
+
 CRASH=$(adb logcat -d -b crash)
 RUNNING=$(adb shell pidof $PKG || true)
 if [ -n "$CRASH" ]; then

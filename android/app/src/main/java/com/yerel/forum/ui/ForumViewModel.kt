@@ -57,6 +57,8 @@ sealed interface Screen {
     data class PmRead(val pmid: Int) : Screen
     data class PmCompose(val to: String = "", val subject: String = "", val body: String = "", val draftId: Int = 0, val receipt: Boolean = false) : Screen
     data object ModCP : Screen
+    data object Admin : Screen
+    data class Announcement(val aid: Int) : Screen
     data object UserCP : Screen
     data object Notices : Screen
     data object Subscriptions : Screen
@@ -110,6 +112,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.PmRead -> loadPm(s.pmid)
             Screen.UserCP -> { loadMyProfile(); loadAccount() }
             Screen.ModCP -> { loadModCp(); ensureForums() }
+            Screen.Admin -> loadAdmin()
+            is Screen.Announcement -> loadAnnouncement(s.aid)
             Screen.Notices -> loadNotices()
             Screen.Subscriptions -> loadSubscriptions()
             is Screen.UserContent -> loadUserContent(s.uid, s.kind, 1)
@@ -753,6 +757,44 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ================= Parti 4: yönetim paneli =================
+    val isAdmin: Boolean get() = me != null && myProfile?.isAdmin == true
+    var admin by mutableStateOf(Load<com.yerel.forum.data.AdminData>()); private set
+    fun loadAdmin() = load({ admin = it }, Load(admin.data)) { it.admin() }
+    private fun patchAdmin(f: (com.yerel.forum.data.AdminData) -> com.yerel.forum.data.AdminData) { admin.data?.let { admin = Load(f(it)) } }
+
+    fun saveSettings(values: Map<String, Any?>) = accAction("Ayarlar kaydedildi") { api ->
+        api.saveSettings(values); admin = Load(api.admin()); loadInfo()
+    }
+    fun addForum(type: String, name: String, description: String, pid: Int, onDone: () -> Unit = {}) =
+        accAction(if (type == "c") "Kategori eklendi" else "Forum eklendi") { api ->
+            val fs = api.addForum(type, name.trim(), description.trim(), pid); patchAdmin { it.copy(forums = fs) }; onDone(); index = Load()
+        }
+    fun forumAction(fid: Int, action: String, body: Map<String, Any?> = emptyMap(), onDone: () -> Unit = {}) =
+        accAction(when (action) { "delete" -> "Forum silindi"; "perms" -> "Forum izinleri kaydedildi"; "edit" -> "Forum güncellendi"; else -> null }) { api ->
+            val fs = api.forumAction(fid, action, body); patchAdmin { it.copy(forums = fs) }; onDone(); index = Load()
+        }
+    fun groupAction(gid: Int, action: String, body: Map<String, Any?> = emptyMap(), onDone: () -> Unit = {}) =
+        accAction(when (action) { "create" -> "Grup eklendi"; "delete" -> "Grup silindi; üyeleri \"Üye\" grubuna alındı"; else -> "Grup kaydedildi" }) { api ->
+            val gs = api.groupAction(gid, action, body); patchAdmin { it.copy(groups = gs) }; onDone()
+        }
+    fun setUserGroup(uid: Int, gid: Int, name: String) = accAction("Grubu değişti: $name") { api ->
+        profile = Load(api.setUserGroup(uid, gid))
+    }
+    fun saveAnnouncement(aid: Int, fid: Int, subject: String, message: String, days: Int, onDone: () -> Unit) =
+        accAction(if (aid > 0) "Duyuru güncellendi" else "Duyuru yayınlandı 📢") { api ->
+            val l = api.saveAnnouncement(aid, fid, subject.trim(), message.trim(), days); patchAdmin { it.copy(announcements = l) }; onDone()
+        }
+    fun deleteAnnouncement(aid: Int) = accAction("Duyuru silindi") { api ->
+        val l = api.deleteAnnouncement(aid); patchAdmin { it.copy(announcements = l) }
+    }
+    fun badword(id: Int, find: String, replace: String, onDone: () -> Unit = {}) =
+        accAction(if (find.isBlank()) "Kelime filtreden çıkarıldı" else "Kelime filtreye eklendi") { api ->
+            val l = api.badword(id, find, replace); patchAdmin { it.copy(badwords = l) }; onDone()
+        }
+    var announcement by mutableStateOf(Load<com.yerel.forum.data.Announcement>()); private set
+    fun loadAnnouncement(aid: Int) = load({ announcement = it }, Load()) { it.announcement(aid) }
+
     // ================= Parti 3: özel mesajlar ve moderasyon =================
     /** Giriş yapan üye moderatör mü (menüde Moderatör Paneli, forumda toplu seçim) */
     val isMod: Boolean get() = me != null && myProfile?.isMod == true
@@ -918,7 +960,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         val s = settings.value ?: return
         if (s.isConfigured) viewModelScope.launch { store.saveSession(s.baseUrl, null) }
         else { demo.logout(); demoMe = null }
-        myProfile = null; modcp = Load(); warnInfo = Load(); bulkSel = null; splitSel = null
+        myProfile = null; modcp = Load(); warnInfo = Load(); bulkSel = null; splitSel = null; admin = Load()
         resetTo(Screen.Index)
     }
 
@@ -978,7 +1020,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 notices = Load(); subscriptions = Load(); unreadNotices = 0
                 account = null; captcha = null; userContent = Load()
                 latest = Load(); drafts = Load(); icons = emptyList(); multiQuote = emptyMap()
-                modcp = Load(); warnInfo = Load(); splitSel = null; bulkSel = null
+                modcp = Load(); warnInfo = Load(); splitSel = null; bulkSel = null; admin = Load(); announcement = Load()
                 composer = TextFieldValue("")
                 if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
                 loadInfo()

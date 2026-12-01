@@ -62,6 +62,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                     d == null -> item { LoadingBox() }
                     else -> {
                         item { Breadcrumb(vm, d.breadcrumb.dropLast(1), d.name) }
+                        if (d.announcements.isNotEmpty()) item { AnnouncementsBox(vm, d.announcements) }
                         if (d.subforums.isNotEmpty()) item {
                             TableBox("Alt Forumlar") {
                                 Tcat("Forum", "Son Mesaj")
@@ -71,10 +72,10 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                         item {
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f)) { Pager(d.page, d.pages) { vm.loadForum(fid, it) } }
-                                Button(onClick = { if (vm.me == null) vm.go(Screen.Login()) else vm.go(Screen.NewThread(fid)) },
+                                if (vm.me == null || d.canPostThreads) Button(onClick = { if (vm.me == null) vm.go(Screen.Login()) else vm.go(Screen.NewThread(fid)) },
                                     shape = MaterialTheme.shapes.small) {
                                     Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Yeni Konu")
-                                }
+                                } else Text("🔒 Bu foruma konu açamazsın", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         if (d.prefixes.isNotEmpty()) item {

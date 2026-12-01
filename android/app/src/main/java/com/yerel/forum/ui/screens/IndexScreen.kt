@@ -57,6 +57,8 @@ fun IndexScreen(vm: ForumViewModel) {
                     d == null && s.error != null -> item { ErrorBox(s.error, vm::loadIndex) }
                     d == null -> item { LoadingBox() }
                     else -> {
+                        if (vm.info?.closed == true) item { InfoBar("🔧 Forum kapalı (bakım modu). Sadece yöneticiler görebiliyor.", "Ayarlar") { vm.go(Screen.Admin) } }
+                        if (d.announcements.isNotEmpty()) item { AnnouncementsBox(vm, d.announcements) }
                         items(d.categories, key = { it.fid }) { cat ->
                             TableBox(cat.name) {
                                 Tcat("Forum", "Son Mesaj")

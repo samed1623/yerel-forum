@@ -15,7 +15,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     private fun ago(ms: Long) = System.currentTimeMillis() - ms
 
     // ---- üyeler ----
-    private data class U(val uid: Int, var name: String, val group: Int, val reg: Long, var last: Long,
+    private data class U(val uid: Int, var name: String, var group: Int, val reg: Long, var last: Long,
                          var sig: String = "", var avatar: String = "",
                          var title: String = "", var profile: ProfileFields = ProfileFields(),
                          val buddies: MutableSet<Int> = mutableSetOf(), val ignored: MutableSet<Int> = mutableSetOf(),
@@ -31,9 +31,11 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         U(6, "ece", 2, ago(6 * day), ago(12 * min)),
     )
 
-    private data class F(val fid: Int, val pid: Int, val cat: Boolean, val name: String, val desc: String)
+    private data class F(val fid: Int, var pid: Int, val cat: Boolean, var name: String, var desc: String, var order: Int = fid,
+                         var modposts: Boolean = false, var modthreads: Boolean = false,
+                         val perms: MutableMap<Int, MutableMap<String, Boolean>> = mutableMapOf())
 
-    private val forums = listOf(
+    private val forums = mutableListOf(
         F(1, 0, true, "Genel", ""),
         F(2, 1, false, "Duyurular", "Forumla ilgili duyurular ve kurallar."),
         F(3, 1, false, "Sohbet", "Her konudan serbest sohbet."),
@@ -142,9 +144,11 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
 
     private fun userOut(u: U, full: Boolean = false): User {
         val postnum = posts.count { it.uid == u.uid }
-        val (title, stars) = when (u.group) {
-            4 -> "Yönetici" to 5
-            3 -> "Moderatör" to 4
+        val g = groupOf(u)
+        val (title, stars) = when {
+            g.isAdmin -> g.name to 5
+            g.isMod -> g.name to 4
+            g.gid != 2 -> g.name to 2
             else -> when {
                 postnum >= 100 -> "Kıdemli Üye" to 4
                 postnum >= 50 -> "Aktif Üye" to 3
@@ -152,17 +156,13 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
                 else -> "Yeni Üye" to 1
             }
         }
-        val (gname, gcolor) = when (u.group) {
-            4 -> "Yönetici" to "#CC0000"
-            3 -> "Moderatör" to "#1E9E4A"
-            else -> "Üye" to null
-        }.let { if (isBanned(u.uid)) "Yasaklı" to "#777777" else it }
+        val (gname, gcolor) = (g.name to g.color.ifBlank { null }).let { if (isBanned(u.uid)) "Yasaklı" to "#777777" else it }
         return User(u.uid, u.name, u.title.ifBlank { title }, stars, postnum, u.reg, gname, gcolor,
             threadnum = if (full) threads.count { it.uid == u.uid } else 0,
             lastactive = if (u.invisible) 0 else u.last,
-            online = !u.invisible && System.currentTimeMillis() - u.last < 15 * min, isMod = u.group >= 3,
+            online = !u.invisible && System.currentTimeMillis() - u.last < 15 * min, isMod = u.isModU,
             avatar = u.avatar, signature = u.sig, reputation = reps.filter { it.uid == u.uid }.sumOf { it.value },
-            profile = u.profile, banned = isBanned(u.uid), bannedUntil = bans[u.uid]?.until ?: 0)
+            profile = u.profile, banned = isBanned(u.uid), bannedUntil = bans[u.uid]?.until ?: 0, isAdmin = u.isAdminU, gid = u.group)
     }
 
     private fun userBy(uid: Int) = users.first { it.uid == uid }
@@ -172,7 +172,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val last = ps.maxByOrNull { it.date }
         val rs = ratings[tid].orEmpty()
         val first = ps.minByOrNull { it.date }
-        return ForumThread(tid, fid, subject, uid, userBy(uid).name, ps.minOf { it.date }, ps.size - 1, views, sticky, closed,
+        return ForumThread(tid, fid, filt(subject), uid, userBy(uid).name, ps.minOf { it.date }, ps.size - 1, views, sticky, closed,
             ThreadLast(last?.uid ?: uid, last?.let { userBy(it.uid).name } ?: "", last?.date ?: 0),
             prefix = prefixList.find { it.id == prefix }, icon = first?.icon ?: 0,
             rating = if (rs.isEmpty()) 0.0 else Math.round(rs.values.average() * 10) / 10.0, numratings = rs.size,
@@ -190,7 +190,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val lt = last?.let { l -> threads.first { it.tid == l.tid } }
         return Forum(fid, name, desc, ts.size, ps.size,
             last?.let { LastPost(lt!!.tid, lt.subject, it.uid, userBy(it.uid).name, it.date) },
-            forums.filter { it.pid == fid }.map { ForumRef(it.fid, it.name) },
+            kids(fid).map { ForumRef(it.fid, it.name) },
             unread = ts.any { it.out().unread })
     }
 
@@ -208,39 +208,46 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     }
 
     // ---- API ----
-    override suspend fun info(): ServerInfo { lag(); return ServerInfo("Demo Forum", "demo", true, null) }
+    override suspend fun info(): ServerInfo { lag(); return ServerInfo(boardName, "demo", registration, null, closed = boardClosed,
+        closedMessage = if (boardClosed) closedMessage else "") }
 
     override suspend fun index(): BoardIndex {
         lag()
+        checkOpen()
         me?.let { it.last = System.currentTimeMillis() }
         val now = System.currentTimeMillis()
         return BoardIndex(
-            categories = forums.filter { it.cat }.map { c -> Category(c.fid, c.name, forums.filter { it.pid == c.fid }.map { it.out() }) },
+            categories = kids(0).filter { it.cat }.map { c -> Category(c.fid, c.name, kids(c.fid).map { it.out() }) },
+            announcements = annsFor(0),
             stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
             online = users.filter { now - it.last < 15 * min && (!it.invisible || it == me) }.map { userOut(it) },
             onlineBuddies = me?.let { m -> users.filter { it.uid in m.buddies && !it.invisible && now - it.last < 15 * min }.map { userOut(it) } } ?: emptyList(),
             unreadPms = me?.let { m -> pmsList.count { it.owner == m.uid && it.folder !in 2..4 && !it.read } } ?: 0,
             icons = iconList,
-            latest = threads.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
+            latest = threads.filter { canSee(me, it.fid) }.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(5)
                 .map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) },
         )
     }
 
     override suspend fun forum(fid: Int, page: Int, prefix: Int): ForumPage {
         lag()
+        checkOpen()
         val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Forum bulunamadı")
+        if (!canSee(me, fid)) throw if (me == null) AuthRequiredException("Bu forumu görmek için giriş yapmalısın") else IOException("Bu forumu görme iznin yok")
         val list = threads.filter { it.fid == fid && (prefix == 0 || it.prefix == prefix) }.map { it.out() }
             .sortedWith(compareByDescending<ForumThread> { it.sticky }.thenByDescending { it.lastpost.dateline })
         val size = me?.tpp ?: perPage
         val pages = maxOf(1, (list.size + size - 1) / size)
         val p = page.coerceIn(1, pages)
-        return ForumPage(fid, f.name, f.desc, crumb(fid), forums.filter { it.pid == fid }.map { it.out() },
-            list.drop((p - 1) * size).take(size), p, pages, prefixesFor(fid))
+        return ForumPage(fid, f.name, f.desc, crumb(fid), kids(fid).map { it.out() },
+            list.drop((p - 1) * size).take(size), p, pages, prefixesFor(fid), annsFor(fid), me == null || canDo(me, "canPostThreads", fid))
     }
 
     override suspend fun thread(tid: Int, page: Int, goto: String?): ThreadPage {
         lag()
+        checkOpen()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        if (!canSee(me, t.fid)) throw if (me == null) AuthRequiredException("Bu konuyu görmek için giriş yapmalısın") else IOException("Bu konuyu görme iznin yok")
         t.views++
         val all = posts.filter { it.tid == tid }.sortedBy { it.date }
         val size = me?.ppp ?: perPage
@@ -253,10 +260,10 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             pg = i / size + 1; focus = all.getOrNull(i)?.pid ?: 0
         } else if (goto == "last") { pg = pages; focus = all.lastOrNull()?.pid ?: 0 }
         val p = pg.coerceIn(1, pages)
-        val mod = (me?.group ?: 0) >= 3
+        val mod = me?.isModU == true
         val out = all.drop((p - 1) * size).take(size).map {
             val u = userBy(it.uid)
-            Post(it.pid, it.tid, u.uid, u.name, it.message, it.date, userOut(u),
+            Post(it.pid, it.tid, u.uid, u.name, filt(it.message), it.date, userOut(u),
                 canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser,
                 ignored = me?.ignored?.contains(it.uid) == true, icon = it.icon, editreason = it.reason,
                 hasHistory = it.history.isNotEmpty() && me != null && (me?.uid == it.uid || mod),
@@ -266,7 +273,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val before = t.out()
         me?.let { m -> shown.lastOrNull()?.let { reads.getOrPut(m.uid) { mutableMapOf() }[tid] = maxOf(reads[m.uid]?.get(tid) ?: 0L, it.date) } }
         return ThreadPage(
-            before.copy(canModerate = mod, canReply = me != null && (!t.closed || mod), subscribed = me?.let { (it.uid to tid) in subs } ?: false,
+            before.copy(canModerate = mod, canReply = me != null && (!t.closed || mod) && canDo(me, "canPostReplies", t.fid), subscribed = me?.let { (it.uid to tid) in subs } ?: false,
                 myRating = me?.let { m -> ratings[tid]?.get(m.uid) } ?: 0, canEditPrefix = me != null && (me?.uid == t.uid || mod),
                 prefixes = prefixesFor(t.fid)),
             crumb(t.fid), out, p, pages, pollOut(t), focus,
@@ -277,8 +284,9 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
                                    prefix: Int, icon: Int, draftId: Int): ForumThread {
         lag()
         val u = requireMe()
+        if (!canSee(u, fid) || !canDo(u, "canPostThreads", fid)) throw IOException("Bu foruma konu açma iznin yok")
         if (subject.trim().length < 3) throw IOException("Konu başlığı en az 3 karakter olmalı")
-        if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
+        if (message.trim().length < minMsg) throw IOException("Mesaj en az $minMsg karakter olmalı")
         val opts = poll?.options?.map { it.trim() }?.filter { it.isNotEmpty() }.orEmpty()
         if (poll != null && poll.question.isNotBlank()) {
             if (poll.question.trim().length < 3) throw IOException("Anket sorusu en az 3 karakter olmalı")
@@ -288,7 +296,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val t = T((threads.maxOf { it.tid }) + 1, fid, subject.trim(), u.uid, 0, prefix = prefix)
         val first = P(nextPid++, t.tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
         if (draftId > 0) drafts.removeAll { it.did == draftId }
-        if (u.group < 3 && (warnPoints(u.uid) >= 5 || fid in modPosts)) {
+        if !u.isModU && (warnPoints(u.uid) >= 5 || forumF(fid)?.let { it.modposts || it.modthreads } == true)) {
             queue.add(Entry(nextEntry++, "thread", t, listOf(first), t.tid, "", "", first.date))
             return ForumThread(t.tid, fid, t.subject, u.uid, u.name, first.date, 0, 0, false, false, ThreadLast(u.uid, u.name, first.date), pending = true)
         }
@@ -381,11 +389,12 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         val u = requireMe()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
-        if (t.closed && u.group == 2) throw IOException("Bu konu kilitli")
-        if (message.trim().length < 2) throw IOException("Mesaj çok kısa")
+        if (t.closed && !u.isModU) throw IOException("Bu konu kilitli")
+        if (!canSee(u, t.fid) || !canDo(u, "canPostReplies", t.fid)) throw IOException("Bu konuya yanıt verme iznin yok")
+        if (message.trim().length < minMsg) throw IOException("Mesaj en az $minMsg karakter olmalı")
         val p = P(nextPid++, tid, u.uid, message.trim(), System.currentTimeMillis(), icon = icon)
         if (draftId > 0) drafts.removeAll { it.did == draftId }
-        if (u.group < 3 && (warnPoints(u.uid) >= 5 || t.fid in modPosts)) {
+        if !u.isModU && (warnPoints(u.uid) >= 5 || forumF(t.fid)?.modposts == true)) {
             queue.add(Entry(nextEntry++, "post", null, listOf(p), tid, "", "", p.date))
             return Post(p.pid, tid, u.uid, u.name, p.message, p.date, userOut(u), pending = true)
         }
@@ -418,6 +427,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         if (captchaId.isNotEmpty() && (captchaId != lastCaptcha.first || captchaAnswer.trim() != lastCaptcha.second.toString()))
             throw IOException("Güvenlik sorusunun cevabı yanlış")
+        if (!registration) throw IOException("Şu an yeni üye alınmıyor")
         if (users.any { it.name.equals(username.trim(), true) }) throw IOException("Bu kullanıcı adı alınmış")
         if (password.length < 6) throw IOException("Şifre en az 6 karakter olmalı")
         val s = login(username, password)
@@ -449,7 +459,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val n = username.trim()
         if (!Regex("^[\\p{L}\\p{N}_.-]{3,20}$").matches(n)) throw IOException("Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir")
         if (users.any { it !== u && it.name.equals(n, true) }) throw IOException("Bu kullanıcı adı alınmış")
-        if (u.group < 3 && System.currentTimeMillis() - u.nameChanged < 30 * day) throw IOException("Kullanıcı adını 30 günde bir değiştirebilirsin")
+        if !u.isModU && System.currentTimeMillis() - u.nameChanged < 30 * day) throw IOException("Kullanıcı adını 30 günde bir değiştirebilirsin")
         u.name = n; u.nameChanged = System.currentTimeMillis()
         return userOut(u, true)
     }
@@ -520,6 +530,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val since = if (filter.days > 0) System.currentTimeMillis() - filter.days * day else 0L
         val list = threads.sortedByDescending { it.tid }.mapNotNull { t ->
             if (fids != null && t.fid !in fids) return@mapNotNull null
+            if (!canSee(me, t.fid)) return@mapNotNull null
             val ps = posts.filter { it.tid == t.tid && it.date >= since && (author == null || it.uid == author.uid) }.sortedBy { it.date }
             if (ps.isEmpty()) return@mapNotNull null
             val hit = when {
@@ -540,7 +551,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
 
     private fun canTouch(p: P): U {
         val u = requireMe()
-        if (p.uid != u.uid && u.group < 3) throw IOException("Bu mesajı değiştirme iznin yok")
+        if (p.uid != u.uid && !u.isModU) throw IOException("Bu mesajı değiştirme iznin yok")
         return u
     }
 
@@ -563,7 +574,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         val u = requireMe()
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
-        if (t.uid != u.uid && u.group < 3) throw IOException("Bu konunun ön ekini değiştiremezsin")
+        if (t.uid != u.uid && !u.isModU) throw IOException("Bu konunun ön ekini değiştiremezsin")
         if (prefix != 0 && prefixesFor(t.fid).none { it.id == prefix }) throw IOException("Bu forumda bu ön ek kullanılamaz")
         t.prefix = prefix
         return t.out()
@@ -592,7 +603,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     override suspend fun latest(mode: String, page: Int): LatestPage {
         lag()
         if (mode == "new") requireMe()
-        val list = threads.map { it.out() }.filter { if (mode == "new") it.unread else it.lastpost.dateline > System.currentTimeMillis() - day }
+        val list = threads.filter { canSee(me, it.fid) }.map { it.out() }.filter { if (mode == "new") it.unread else it.lastpost.dateline > System.currentTimeMillis() - day }
             .sortedByDescending { it.lastpost.dateline }.map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) }
         return LatestPage(list, 1, 1, list.size)
     }
@@ -686,7 +697,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         val u = requireMe()
         if (customTitle != null) {
-            if (customTitle.isNotBlank() && u.group < 3 && posts.count { it.uid == u.uid } < 50) throw IOException("Özel unvan için en az 50 mesaj gerekir")
+            if (customTitle.isNotBlank() && !u.isModU && posts.count { it.uid == u.uid } < 50) throw IOException("Özel unvan için en az 50 mesaj gerekir")
             u.title = customTitle.trim().take(40)
         }
         if (profile != null) {
@@ -750,6 +761,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         val m = requireMe()
         val names = to.split(',', ';').map { it.trim() }.filter { it.isNotEmpty() }
+        if (!canDo(m, "canPm")) throw IOException("Özel mesaj gönderme iznin yok")
         if (names.isEmpty()) throw IOException("Alıcı yaz")
         val tos = names.map { n -> users.find { it.name.equals(n, true) } ?: throw IOException("Alıcı bulunamadı: $n") }.distinct()
         if (tos.size > 5) throw IOException("En fazla 5 alıcıya aynı anda gönderebilirsin")
@@ -842,7 +854,6 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
     private data class Ban(val by: String, val reason: String, val date: Long, val until: Long)
     private val bans = mutableMapOf<Int, Ban>()
     private val modlog = mutableListOf<ModLogEntry>()
-    private val modPosts = mutableSetOf<Int>()   // fid: mesajlar onaya düşer
 
     private fun warnPoints(uid: Int) = warnList.filter { it.uid == uid && !it.revoked && (it.expires == 0L || it.expires > System.currentTimeMillis()) }
         .sumOf { it.points }.coerceAtMost(10)
@@ -851,7 +862,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         if (b.until in 1..System.currentTimeMillis()) { bans.remove(uid); return false }
         return true
     }
-    private fun requireMod(): U { val u = requireMe(); if (u.group < 3) throw IOException("Bu işlem için moderatör olmalısın"); return u }
+    private fun requireMod(): U { val u = requireMe(); if !u.isModU) throw IOException("Bu işlem için moderatör olmalısın"); return u }
     private fun log(u: U, action: String, tid: Int = 0, info: String = "") {
         modlog.add(0, ModLogEntry(modlog.size + 1, u.name, action, tid, threads.find { it.tid == tid }?.fid ?: 0, 0, info.take(200), System.currentTimeMillis()))
     }
@@ -928,7 +939,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val pages = maxOf(1, (modlog.size + 49) / 50)
         val lp = logPage.coerceIn(1, pages)
         return ModCp(ModCounts(reps.size, queue.size, trash.size, banned.size), reps, queue.map { it.out() }, trash.map { it.out() },
-            banned, modlog.drop((lp - 1) * 50).take(50), lp, pages, me?.group == 4)
+            banned, modlog.drop((lp - 1) * 50).take(50), lp, pages, me?.isAdminU == true)
     }
 
     override suspend fun closeReport(rid: Int) {
@@ -961,10 +972,10 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         val m = requireMe()
         val t = users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı")
-        if (m.uid != uid && m.group < 3) throw IOException("Bu üyenin uyarılarını göremezsin")
+        if (m.uid != uid && !m.isModU) throw IOException("Bu üyenin uyarılarını göremezsin")
         val now = System.currentTimeMillis()
         val pts = warnPoints(uid)
-        return WarnInfo(uid, pts, 10, pts * 10.0, m.group >= 3 && m.uid != uid,
+        return WarnInfo(uid, pts, 10, pts * 10.0, m.isModU && m.uid != uid,
             if (isBanned(uid)) bans[uid]!!.let { BanInfo(it.by, it.reason, it.until) } else null,
             warnList.filter { it.uid == t.uid }.sortedByDescending { it.date }.map {
                 Warning(it.wid, it.points, it.reason, it.by, it.date, it.expires, it.revoked, it.revokeReason,
@@ -974,7 +985,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
 
     private fun canPunish(m: U, t: U) {
         if (t.uid == m.uid) throw IOException("Kendine bu işlemi yapamazsın")
-        if (t.group == 4 || (t.group == 3 && m.group != 4)) throw IOException("Bu üyeye bu işlemi yapamazsın")
+        if (t.isAdminU || ((t.isModU && !t.isAdminU) && !m.isAdminU)) throw IOException("Bu üyeye bu işlemi yapamazsın")
     }
 
     override suspend fun warn(uid: Int, points: Int, reason: String, days: Int, pid: Int): WarnResult {
@@ -1034,6 +1045,243 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         warnList.add(W(1, 5, 2, "Reklam içerikli mesaj", "deniz", now - 2 * day, now + 28 * day))
         modlog.add(ModLogEntry(1, "deniz", "Mesaj silindi", 8, 9, 0, "ece: Bu arada kim pizza ısmarlıyor?", now - 2 * hour))
         modlog.add(ModLogEntry(2, "deniz", "Üye uyarıldı", 0, 0, 0, "kaan +2 puan: Reklam içerikli mesaj", now - 2 * day))
+    }
+
+
+    // ================= Parti 4: yönetim paneli (demo) =================
+    private data class G(val gid: Int, var name: String, var color: String, var isMod: Boolean, val isAdmin: Boolean,
+                         val perms: MutableMap<String, Boolean>)
+    private fun allPerms(v: Boolean) = DEFAULT_PERM_KEYS.associateWith { v }.toMutableMap()
+    private val groups = mutableListOf(
+        G(1, "Misafir", "", false, false, allPerms(false).apply { this["canView"] = true; this["canSearch"] = true }),
+        G(2, "Üye", "", false, false, allPerms(true)),
+        G(3, "Moderatör", "#1E9E4A", true, false, allPerms(true)),
+        G(4, "Yönetici", "#CC0000", true, true, allPerms(true)),
+    )
+    private fun groupOf(u: U?) = groups.find { it.gid == (u?.group ?: 1) } ?: groups[1]
+    private val U.isModU get() = groupOf(this).let { it.isMod || it.isAdmin }
+    private val U.isAdminU get() = groupOf(this).isAdmin
+    private fun forumF(fid: Int) = forums.find { it.fid == fid }
+    private fun canDo(u: U?, key: String, fid: Int = 0): Boolean {
+        val g = groupOf(u)
+        if (g.isAdmin) return true
+        var v = g.perms[key] == true
+        if (fid > 0 && key in listOf("canView", "canPostThreads", "canPostReplies")) {
+            var f = forumF(fid)
+            while (f != null) { val o = f.perms[g.gid]?.get(key); if (o != null) { v = o; break }; f = forumF(f.pid) }
+        }
+        return v
+    }
+    private fun canSee(u: U?, fid: Int): Boolean {
+        if (groupOf(u).isAdmin) return true
+        if (!canDo(u, "canView")) return false
+        var f = forumF(fid)
+        while (f != null) { if (!canDo(u, "canView", f.fid)) return false; f = forumF(f.pid) }
+        return true
+    }
+    private fun kids(pid: Int) = forums.filter { it.pid == pid && canSee(me, it.fid) }.sortedBy { it.order }
+
+    private var boardName = "Demo Forum"
+    private var boardClosed = false
+    private var closedMessage = "Forum kısa bir bakımda, birazdan döneceğiz."
+    private var registration = true
+    private var floodSec: Int? = null
+    private var nameDays: Int? = null
+    private var minMsg = 2
+    private fun checkOpen() { if (boardClosed && me?.isAdminU != true) throw IOException(closedMessage) }
+
+    private data class A(val aid: Int, var fid: Int, var subject: String, var message: String, val uid: Int, val date: Long, var end: Long)
+    private val anns = mutableListOf(A(1, 0, "Uygulamamıza hoş geldiniz 📢", "Bu bir [b]duyuru[/b]. Yöneticiler Yönetim Paneli → Duyurular'dan ekler.", 1, ago(3 * day), 0))
+    private fun A.out() = Announcement(aid, fid, if (fid > 0) forumF(fid)?.name ?: "" else "", subject, message, userOut(userBy(uid)), date, end)
+    private fun annsFor(fid: Int) = anns.filter { (it.fid == 0 || it.fid == fid) && (it.end == 0L || it.end > System.currentTimeMillis()) && (it.fid == 0 || canSee(me, it.fid)) }
+        .sortedByDescending { it.date }.map { it.out() }
+
+    private val badList = mutableListOf<BadWord>()
+    private fun requireAdmin(): U { val u = requireMe(); if (!u.isAdminU) throw IOException("Sadece yöneticiler"); return u }
+
+    private fun forumTree(): List<AdminForum> {
+        val out = mutableListOf<AdminForum>()
+        fun walk(pid: Int, depth: Int) {
+            forums.filter { it.pid == pid }.sortedBy { it.order }.forEach { f ->
+                out += AdminForum(f.fid, if (f.cat) "c" else "f", f.pid, f.name, f.desc, depth, f.modposts, f.modthreads,
+                    f.perms.mapValues { it.value.toMap() }, threads.count { it.fid == f.fid })
+                walk(f.fid, depth + 1)
+            }
+        }
+        walk(0, 0)
+        return out
+    }
+    private fun groupsOut() = groups.map { g -> AdminGroup(g.gid, g.name, g.color, g.isMod, g.isAdmin, g.gid <= 4, users.count { it.group == g.gid }, g.perms.toMap()) }
+    private fun settingsOut() = BoardSettings(boardName, "", boardClosed, closedMessage, registration, floodSec, nameDays, minMsg)
+
+    override suspend fun admin(): AdminData {
+        lag(); requireAdmin()
+        return AdminData(mapOf("users" to users.size, "threads" to threads.size, "posts" to posts.size, "pms" to pmsList.size, "queue" to queue.size,
+            "reports" to reportList.count { it.open }, "banned" to bans.size, "online" to users.count { System.currentTimeMillis() - it.last < 15 * min }),
+            settingsOut(), groupsOut(), DEFAULT_PERM_KEYS, DEFAULT_PERM_KEYS.take(3), forumTree(), anns.sortedByDescending { it.date }.map { it.out() }, badList.toList())
+    }
+
+    override suspend fun saveSettings(values: Map<String, Any?>) {
+        lag(); val u = requireAdmin()
+        fun num(k: String, lo: Int, hi: Int): Int? {
+            val v = values[k] ?: return null
+            val n = v.toString().toIntOrNull() ?: throw IOException("$k bir sayı olmalı")
+            if (n !in lo..hi) throw IOException("$k $lo-$hi arasında olmalı")
+            return n
+        }
+        values["boardName"]?.let { boardName = it.toString().trim().take(60).ifBlank { "Demo Forum" } }
+        values["closed"]?.let { boardClosed = it == true }
+        values["closedMessage"]?.let { closedMessage = it.toString().take(300).ifBlank { closedMessage } }
+        values["registration"]?.let { registration = it == true }
+        if ("floodSeconds" in values) floodSec = num("floodSeconds", 0, 600)
+        if ("nameChangeDays" in values) nameDays = num("nameChangeDays", 0, 365)
+        if ("minMessageLength" in values) minMsg = num("minMessageLength", 1, 1000) ?: 2
+        log(u, "Genel ayarlar değişti", 0, values.keys.joinToString())
+    }
+
+    override suspend fun addForum(type: String, name: String, description: String, pid: Int): List<AdminForum> {
+        lag(); val u = requireAdmin()
+        if (name.trim().length < 2) throw IOException("Forum adı en az 2 karakter olmalı")
+        val cat = type == "c"
+        val p = if (cat) 0 else pid
+        if (!cat && forumF(p) == null) throw IOException("Forum bir kategorinin ya da forumun altında olmalı")
+        forums.add(F(forums.maxOf { it.fid } + 1, p, cat, name.trim().take(80), description.trim().take(300), order = (forums.filter { it.pid == p }.maxOfOrNull { it.order } ?: 0) + 1))
+        log(u, if (cat) "Kategori eklendi" else "Forum eklendi", 0, name.trim())
+        return forumTree()
+    }
+
+    override suspend fun forumAction(fid: Int, action: String, body: Map<String, Any?>): List<AdminForum> {
+        lag(); val u = requireAdmin()
+        val f = forumF(fid) ?: throw IOException("Forum bulunamadı")
+        when (action) {
+            "edit" -> {
+                (body["name"] as? String)?.let { if (it.trim().length < 2) throw IOException("Forum adı en az 2 karakter olmalı"); f.name = it.trim().take(80) }
+                (body["description"] as? String)?.let { f.desc = it.take(300) }
+                (body["modposts"] as? Boolean)?.let { f.modposts = it }
+                (body["modthreads"] as? Boolean)?.let { f.modthreads = it }
+                (body["pid"] as? Int)?.let { np ->
+                    if (!f.cat && np != f.pid) {
+                        if (forumF(np) == null) throw IOException("Üst forum bulunamadı")
+                        if (np == f.fid || np in descendants(f.fid)) throw IOException("Forum kendi altına taşınamaz")
+                        f.pid = np; f.order = (forums.filter { it.pid == np }.maxOfOrNull { it.order } ?: 0) + 1
+                    }
+                }
+                log(u, "Forum düzenlendi", 0, f.name)
+            }
+            "delete" -> {
+                if (forums.any { it.pid == fid }) throw IOException("Önce alt forumları sil ya da taşı")
+                val n = threads.count { it.fid == fid }
+                if (n > 0) throw IOException("Bu forumda $n konu var; önce konuları başka foruma taşı ya da sil")
+                forums.remove(f); anns.removeAll { it.fid == fid }
+                log(u, "Forum silindi", 0, f.name)
+            }
+            "up", "down" -> {
+                val sib = forums.filter { it.pid == f.pid }.sortedBy { it.order }
+                sib.forEachIndexed { i, x -> x.order = i + 1 }
+                val i = sib.indexOf(f); val j = if (action == "up") i - 1 else i + 1
+                if (j in sib.indices) { val o = sib[i].order; sib[i].order = sib[j].order; sib[j].order = o }
+            }
+            "perms" -> {
+                val gid = (body["gid"] as? Int) ?: throw IOException("Grup bulunamadı")
+                val g = groups.find { it.gid == gid } ?: throw IOException("Grup bulunamadı")
+                if (g.isAdmin) throw IOException("Yöneticiler her forumu görür; izinleri değiştirilemez")
+                if (body["reset"] == true) f.perms.remove(gid)
+                else f.perms[gid] = listOf("canView", "canPostThreads", "canPostReplies").mapNotNull { k -> (body[k] as? Boolean)?.let { k to it } }.toMap().toMutableMap()
+                log(u, "Forum izinleri değişti", 0, "${f.name} · ${g.name}")
+            }
+            else -> throw IOException("Geçersiz işlem")
+        }
+        return forumTree()
+    }
+
+    override suspend fun groupAction(gid: Int, action: String, body: Map<String, Any?>): List<AdminGroup> {
+        lag(); val u = requireAdmin()
+        when (action) {
+            "create" -> {
+                val name = (body["name"] as? String)?.trim().orEmpty()
+                if (name.length < 2) throw IOException("Grup adı en az 2 karakter olmalı")
+                if (groups.any { it.name.equals(name, true) }) throw IOException("Bu adda bir grup var")
+                val base = groups.find { it.gid == ((body["copyFrom"] as? Int) ?: 2) } ?: groups[1]
+                groups.add(G(groups.maxOf { it.gid }.coerceAtLeast(4) + 1, name.take(40), (body["color"] as? String).orEmpty(), base.isMod && !base.isAdmin, false, base.perms.toMutableMap()))
+                log(u, "Grup eklendi", 0, name)
+            }
+            "delete" -> {
+                if (gid <= 4) throw IOException("Hazır gruplar silinemez")
+                val g = groups.find { it.gid == gid } ?: throw IOException("Grup bulunamadı")
+                users.filter { it.group == gid }.forEach { it.group = 2 }
+                forums.forEach { it.perms.remove(gid) }
+                groups.remove(g); log(u, "Grup silindi", 0, g.name)
+            }
+            else -> {
+                val g = groups.find { it.gid == gid } ?: throw IOException("Grup bulunamadı")
+                (body["name"] as? String)?.let { if (it.trim().length < 2) throw IOException("Grup adı en az 2 karakter olmalı"); g.name = it.trim().take(40) }
+                (body["color"] as? String)?.let { if (it.isNotEmpty() && !Regex("^#[0-9a-fA-F]{6}$").matches(it)) throw IOException("Renk #RRGGBB biçiminde olmalı"); g.color = it }
+                (body["isMod"] as? Boolean)?.let { if (gid != 1 && !g.isAdmin) g.isMod = it }
+                DEFAULT_PERM_KEYS.forEach { k -> (body[k] as? Boolean)?.let { v ->
+                    if (g.isAdmin) throw IOException("Yönetici grubunun izinleri kısıtlanamaz")
+                    if (gid == 1 && v && k !in listOf("canView", "canSearch")) throw IOException("Misafirler sadece görebilir ve arayabilir")
+                    g.perms[k] = v } }
+                log(u, "Grup düzenlendi", 0, g.name)
+            }
+        }
+        return groupsOut()
+    }
+
+    override suspend fun setUserGroup(uid: Int, gid: Int): User {
+        lag(); val m = requireAdmin()
+        val t = users.find { it.uid == uid } ?: throw IOException("Üye bulunamadı")
+        val g = groups.find { it.gid == gid } ?: throw IOException("Grup bulunamadı")
+        if (gid == 1) throw IOException("Üye misafir grubuna alınamaz")
+        if (t.uid == m.uid) throw IOException("Kendi grubunu değiştiremezsin (en az bir yönetici kalmalı)")
+        val old = groupOf(t).name
+        t.group = gid
+        log(m, "Üyenin grubu değişti", 0, "${t.name}: $old → ${g.name}")
+        return userOut(t, true)
+    }
+
+    override suspend fun saveAnnouncement(aid: Int, fid: Int, subject: String, message: String, days: Int): List<Announcement> {
+        lag(); val u = requireAdmin()
+        if (subject.trim().length < 3) throw IOException("Duyuru başlığı en az 3 karakter olmalı")
+        if (message.isBlank()) throw IOException("Duyuru metni boş olamaz")
+        if (fid > 0 && forumF(fid)?.cat != false) throw IOException("Forum bulunamadı")
+        val now = System.currentTimeMillis()
+        val a = anns.find { it.aid == aid } ?: A((anns.maxOfOrNull { it.aid } ?: 0) + 1, fid, "", "", u.uid, now, 0).also { anns.add(it) }
+        a.fid = fid; a.subject = subject.trim().take(120); a.message = message.trim(); a.end = if (days > 0) a.date + days * day else 0
+        log(u, if (aid > 0) "Duyuru düzenlendi" else "Duyuru eklendi", 0, a.subject)
+        return anns.sortedByDescending { it.date }.map { it.out() }
+    }
+
+    override suspend fun deleteAnnouncement(aid: Int): List<Announcement> {
+        lag(); val u = requireAdmin()
+        anns.removeAll { it.aid == aid }; log(u, "Duyuru silindi", 0, "#$aid")
+        return anns.sortedByDescending { it.date }.map { it.out() }
+    }
+
+    override suspend fun announcement(aid: Int): Announcement {
+        lag(); checkOpen()
+        val a = anns.find { it.aid == aid } ?: throw IOException("Duyuru bulunamadı")
+        if (a.fid > 0 && !canSee(me, a.fid)) throw IOException("Bu duyuruyu görme iznin yok")
+        return a.out()
+    }
+
+    override suspend fun badword(id: Int, find: String, replace: String): List<BadWord> {
+        lag(); requireAdmin()
+        if (find.isBlank()) badList.removeAll { it.id == id }
+        else {
+            if (find.replace("*", "").trim().length < 2) throw IOException("Filtrelenecek kelime en az 2 harf olmalı")
+            if (badList.any { it.find.equals(find.trim(), true) }) throw IOException("Bu kelime zaten listede")
+            badList.add(BadWord((badList.maxOfOrNull { it.id } ?: 0) + 1, find.trim().take(50), replace.trim().ifBlank { "****" }.take(50)))
+        }
+        return badList.toList()
+    }
+    /** Demo kelime filtresi: '*' joker, kelime sınırında, büyük/küçük harf duyarsız */
+    private fun filt(text: String): String {
+        var out = text
+        for (w in badList) {
+            val pat = Regex.escape(w.find).replace("*", "\\E[\\p{L}\\p{N}]*\\Q")
+            out = out.replace(Regex("(?<![\\p{L}\\p{N}])$pat(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE), w.replace)
+        }
+        return out
     }
 
     /** Kayıtlı demo oturumunu geri yükle */

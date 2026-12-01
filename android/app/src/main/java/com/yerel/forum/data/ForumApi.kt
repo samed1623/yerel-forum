@@ -95,6 +95,23 @@ interface ForumBackend {
     suspend fun revokeWarning(wid: Int, reason: String)
     /** on: yasakla (days 0 = süresiz) / kaldır */
     suspend fun setBan(uid: Int, on: Boolean, days: Int = 0, reason: String = ""): User
+
+    // ---- Parti 4: yönetim paneli ----
+    suspend fun admin(): AdminData
+    /** Değeri null olan ayar "varsayılana dön" demektir */
+    suspend fun saveSettings(values: Map<String, Any?>)
+    /** type: "c" kategori | "f" forum */
+    suspend fun addForum(type: String, name: String, description: String, pid: Int): List<AdminForum>
+    /** action: edit | delete | up | down | perms */
+    suspend fun forumAction(fid: Int, action: String, body: Map<String, Any?> = emptyMap()): List<AdminForum>
+    /** gid 0 + create: yeni grup; edit | delete */
+    suspend fun groupAction(gid: Int, action: String, body: Map<String, Any?> = emptyMap()): List<AdminGroup>
+    suspend fun setUserGroup(uid: Int, gid: Int): User
+    suspend fun saveAnnouncement(aid: Int, fid: Int, subject: String, message: String, days: Int): List<Announcement>
+    suspend fun deleteAnnouncement(aid: Int): List<Announcement>
+    suspend fun announcement(aid: Int): Announcement
+    /** find boşsa id'yi siler */
+    suspend fun badword(id: Int, find: String, replace: String): List<BadWord>
 }
 
 /**
@@ -277,6 +294,30 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun moderate(tid: Int, action: String, fid: Int, into: String) =
         obj("/api/thread/$tid/moderate", JSONObject().put("action", action).put("fid", fid).put("into", into)).toDelete().copy(tid = tid)
+
+    // ---- Parti 4 ----
+    private fun jsonOf(m: Map<String, Any?>) = JSONObject().apply { m.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }
+    override suspend fun admin() = obj("/api/admin").toAdmin()
+    override suspend fun saveSettings(values: Map<String, Any?>) { obj("/api/admin/settings", jsonOf(values)) }
+    override suspend fun addForum(type: String, name: String, description: String, pid: Int) =
+        obj("/api/admin/forums", JSONObject().put("type", type).put("name", name).put("description", description).put("pid", pid))
+            .optJSONArray("forums").list { it.toAdminForum() }
+    override suspend fun forumAction(fid: Int, action: String, body: Map<String, Any?>) =
+        obj("/api/admin/forums/$fid/$action", jsonOf(body)).optJSONArray("forums").list { it.toAdminForum() }
+    override suspend fun groupAction(gid: Int, action: String, body: Map<String, Any?>): List<AdminGroup> {
+        val o = obj(if (action == "create") "/api/admin/groups" else "/api/admin/groups/$gid/$action", jsonOf(body))
+        return o.optJSONArray("groups").list { it.toAdminGroup(DEFAULT_PERM_KEYS) }
+    }
+    override suspend fun setUserGroup(uid: Int, gid: Int) = obj("/api/admin/users/$uid/group", JSONObject().put("gid", gid)).toUser()
+    override suspend fun saveAnnouncement(aid: Int, fid: Int, subject: String, message: String, days: Int) =
+        obj("/api/admin/announcements", JSONObject().put("aid", aid).put("fid", fid).put("subject", subject).put("message", message).put("days", days))
+            .optJSONArray("announcements").list { it.toAnnouncement() }
+    override suspend fun deleteAnnouncement(aid: Int) =
+        obj("/api/admin/announcements/$aid/delete", JSONObject()).optJSONArray("announcements").list { it.toAnnouncement() }
+    override suspend fun announcement(aid: Int) = obj("/api/announcement/$aid").toAnnouncement()
+    override suspend fun badword(id: Int, find: String, replace: String) =
+        obj("/api/admin/badwords", if (find.isBlank()) JSONObject().put("delete", id) else JSONObject().put("find", find).put("replace", replace))
+            .optJSONArray("badwords").list { it.toBadWord() }
 
     // ---- Parti 3 ----
     override suspend fun pmFolder(op: String, id: Int, name: String) = obj("/api/pm/folders", JSONObject().apply {

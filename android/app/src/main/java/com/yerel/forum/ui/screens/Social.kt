@@ -382,6 +382,7 @@ fun UserCPScreen(vm: ForumViewModel) {
                     TextButton(onClick = { vm.go(Screen.Drafts) }) { Text("💾 Taslaklarım") }
                     TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("⚠ Uyarı durumum") }
                     if (p.isMod) TextButton(onClick = { vm.go(Screen.ModCP) }) { Text("🛡 Moderatör Paneli") }
+                    if (p.isAdmin) TextButton(onClick = { vm.go(Screen.Admin) }) { Text("⚙ Yönetim Paneli") }
                     TextButton(onClick = { vm.go(Screen.Settings) }) { Text("⚙ Uygulama Ayarları") }
                     OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("Çıkış Yap") }
                 }
