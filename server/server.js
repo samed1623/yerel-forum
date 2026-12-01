@@ -48,7 +48,7 @@ const DEFAULT_GROUPS = [
   { gid: 4, name: 'Yönetici', color: '#CC0000', isMod: true, isAdmin: true, ...allPerms(true) },
 ];
 const DEFAULT_SETTINGS = { boardName: '', description: '', closed: false, closedMessage: 'Forum kısa bir bakımda, birazdan döneceğiz.',
-  registration: true, floodSeconds: null, nameChangeDays: null, minMessageLength: 2 };
+  registration: true, floodSeconds: null, nameChangeDays: null, minMessageLength: 2, portalForums: [] };
 const RANKS = [ // [en az mesaj, unvan, yıldız]
   [0, 'Yeni Üye', 1], [10, 'Üye', 2], [50, 'Aktif Üye', 3], [100, 'Kıdemli Üye', 4], [250, 'Efsane', 5],
 ];
@@ -111,7 +111,9 @@ db.reputation = db.reputation || [];
 db.groups = db.groups || DEFAULT_GROUPS.map((g) => ({ ...g }));
 for (const g of db.groups) for (const k of PERM_KEYS) if (g[k] === undefined) g[k] = g.gid !== 1;
 db.settings = { ...DEFAULT_SETTINGS, ...(db.settings || {}) };
-db.announcements = db.announcements || [];   // { aid, fid (0 = tüm forumlar), subject, message, uid, start, end, dateline }
+db.announcements = db.announcements || [];
+db.events = db.events || [];      // takvim: { eid, uid, name, description, date YYYY-AA-GG, endDate, time, private, dateline }
+db.next.eid = db.next.eid || 1;   // { aid, fid (0 = tüm forumlar), subject, message, uid, start, end, dateline }
 db.next.aid = db.next.aid || 1; db.next.gid = Math.max(db.next.gid || 0, 5);
 for (const f of db.forums) f.perms = f.perms || {};   // { gid: { canView, canPostThreads, canPostReplies } } — grup izinlerini ezer
 // Parti 3: silinen/onay bekleyen içerik ana listelerin dışında tutulur → geri alınabilir
@@ -227,6 +229,66 @@ function threadOut(t) {
     lastpost: { uid: last.uid, username: last.username, dateline: last.dateline },
     prefix: prefixOut(t.prefix), icon: (ps[0] && ps[0].icon) || 0, ...ratingOf(t.tid) };
 }
+
+
+// ---------- Parti 5: kimler çevrimiçi (konum takibi), doğum günleri ----------
+const guests = new Map();   // ip → { path, at } (bellekte; kişisel bilgi saklanmaz)
+const NO_TRACK = new Set(['/api/notifications', '/api/info', '/api/captcha', '/api/me', '/api/prefixes']);
+function track(req, url) {
+  if (req.method !== 'GET' || NO_TRACK.has(url.pathname)) return;
+  const u = currentUser(req);
+  const where = url.pathname;
+  if (u) { u.lastWhere = where; return; }
+  const ip = clientIp(req);
+  guests.set(ip, { path: where, at: now() });
+  if (guests.size > 5000) for (const [k, v] of guests) if (now() - v.at > ONLINE_MS) guests.delete(k);
+}
+const onlineGuests = () => { let n = 0; for (const [k, v] of guests) { if (now() - v.at < ONLINE_MS) n++; else guests.delete(k); } return n; };
+/** Yolu "ne yapıyor" metnine çevirir; görme izni olmayan forum/konu adları gizlenir */
+function whereText(path, viewer) {
+  let m;
+  if (!path || path === '/api/index') return { text: 'Ana sayfaya bakıyor', type: 'index', id: 0 };
+  if ((m = path.match(/^\/api\/forum\/(\d+)/))) {
+    const fid = Number(m[1]);
+    return canSee(viewer, fid) ? { text: `Forumu görüntülüyor: ${forumName(fid)}`, type: 'forum', id: fid } : { text: 'Bir forumu görüntülüyor', type: '', id: 0 };
+  }
+  if ((m = path.match(/^\/api\/thread\/(\d+)/))) {
+    const t = db.threads.find((x) => x.tid === Number(m[1]));
+    return t && canSee(viewer, t.fid) ? { text: `Konuyu okuyor: ${filterText(t.subject)}`, type: 'thread', id: t.tid } : { text: 'Bir konuyu okuyor', type: '', id: 0 };
+  }
+  if ((m = path.match(/^\/api\/user\/(\d+)/))) {
+    const u = userById(Number(m[1]));
+    return { text: `Profile bakıyor: ${u ? u.username : '?'}`, type: 'user', id: u ? u.uid : 0 };
+  }
+  const map = { '/api/search': 'Arama yapıyor', '/api/members': 'Üye listesine bakıyor', '/api/pm': 'Özel mesajlarına bakıyor', '/api/portal': 'Portala bakıyor',
+    '/api/calendar': 'Takvime bakıyor', '/api/team': 'Forum ekibine bakıyor', '/api/online': 'Kimler çevrimiçi sayfasında', '/api/latest': 'Yeni mesajlara bakıyor',
+    '/api/subscriptions': 'Takip ettiği konulara bakıyor', '/api/ucp/lists': 'Kontrol panelinde', '/api/modcp': 'Moderatör panelinde', '/api/admin': 'Yönetim panelinde',
+    '/api/drafts': 'Taslaklarına bakıyor', '/api/birthdays': 'Doğum günlerine bakıyor' };
+  for (const [k, v] of Object.entries(map)) if (path.startsWith(k)) return { text: v, type: '', id: 0 };
+  if (path.startsWith('/api/announcement')) return { text: 'Bir duyuruyu okuyor', type: '', id: 0 };
+  return { text: 'Forumda geziniyor', type: '', id: 0 };
+}
+function recordMostOnline() {
+  const n = db.users.filter((u) => now() - (u.lastactive || 0) < ONLINE_MS).length + onlineGuests();
+  if (!db.mostOnline || n > db.mostOnline.count) { db.mostOnline = { count: n, at: now() }; save(); }
+}
+/** YYYY-AA-GG doğum gününden bu yılki yaş; bugün mü? */
+function birthdayInfo(u, date = new Date()) {
+  const b = (u.profile && u.profile.birthday) || '';
+  const mm = b.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (!mm) return null;
+  const tz = new Date(date.toLocaleString('en-US', { timeZone: 'Europe/Istanbul' }));
+  return { year: Number(mm[1]), month: Number(mm[2]), day: Number(mm[3]), age: tz.getFullYear() - Number(mm[1]) };
+}
+function birthdaysOn(month, day) {
+  return db.users.map((u) => ({ u, b: birthdayInfo(u) })).filter((x) => x.b && x.b.month === month && x.b.day === day)
+    .map((x) => ({ user: publicUser(x.u), age: x.b.age }));
+}
+const todayTR = () => { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Istanbul' })); return { y: d.getFullYear(), m: d.getMonth() + 1, d: d.getDate() }; };
+const isoDate = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+const isoPlus = (days) => { const t = todayTR(); return new Date(Date.UTC(t.y, t.m - 1, t.d + days)).toISOString().slice(0, 10); };
+const eventOut = (e) => ({ eid: e.eid, name: e.name, description: e.description, date: e.date, endDate: e.endDate || '', time: e.time || '',
+  private: !!e.private, author: publicUser(userById(e.uid)), dateline: e.dateline });
 
 // Duyurular: forumun kendi duyuruları + tüm forumlara olanlar (fid 0), süresi geçmemiş
 function activeAnnouncements(fid, u) {
@@ -612,6 +674,8 @@ async function api(req, url) {
       online,
       onlineBuddies: me ? online.filter((x) => me.buddies.includes(x.uid)) : [],
       unreadPms: me ? pmUnreadOf(me) : 0,
+      birthdays: (() => { recordMostOnline(); const t = todayTR(); return birthdaysOn(t.m, t.d); })(),
+      guests: onlineGuests(), mostOnline: db.mostOnline || null,
       latest: db.threads.filter((t) => canSee(me, t.fid)).map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
         .map((t) => ({ ...t, forumName: forumName(t.fid) })),
     };
@@ -1182,6 +1246,114 @@ async function api(req, url) {
     return publicUser(target, true);
   }
 
+  // ================= Parti 5: topluluk sayfaları =================
+  // Portal (portal.php): duyuru forumundaki son konular + özet kutular
+  if (M === 'GET' && p === '/api/portal') {
+    const u = currentUser(req);
+    const pf = (db.settings.portalForums && db.settings.portalForums.length ? db.settings.portalForums : [2]).filter((fid) => canSee(u, fid));
+    const news = db.threads.filter((t) => pf.includes(t.fid)).sort((a, b) => b.dateline - a.dateline).slice(0, 5).map((t) => {
+      const first = postsOf(t.tid)[0] || { message: '', pid: 0 };
+      return { ...threadOut(t), forumName: forumName(t.fid), message: filterText(first.message), pid: first.pid, author: publicUser(userById(t.uid)) };
+    });
+    const t = todayTR();
+    const upcoming = db.events.filter((e) => e.date >= isoDate(t.y, t.m, t.d) && e.date <= isoPlus(7) && (!e.private || (u && e.uid === u.uid)))
+      .sort((a, b) => a.date.localeCompare(b.date)).slice(0, 5).map(eventOut);
+    recordMostOnline();
+    return {
+      news, upcoming, birthdays: birthdaysOn(t.m, t.d),
+      latest: db.threads.filter((x) => canSee(u, x.fid)).map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 10)
+        .map((x) => ({ ...x, forumName: forumName(x.fid) })),
+      stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
+        online: db.users.filter((x) => now() - (x.lastactive || 0) < ONLINE_MS).length, guests: onlineGuests() },
+      me: u ? { ...publicUser(u, true), unreadPms: pmUnreadOf(u) } : null,
+    };
+  }
+
+  // Doğum günleri: bugün + önümüzdeki 7 gün
+  if (M === 'GET' && p === '/api/birthdays') {
+    const t = todayTR();
+    const days = [];
+    for (let i = 0; i < 8; i++) {
+      const d = new Date(Date.UTC(t.y, t.m - 1, t.d + i));
+      const list = birthdaysOn(d.getUTCMonth() + 1, d.getUTCDate());
+      if (list.length) days.push({ date: d.toISOString().slice(0, 10), users: list });
+    }
+    return { today: birthdaysOn(t.m, t.d), days };
+  }
+
+  // Takvim (calendar.php): ay görünümü, etkinlikler ve doğum günleri
+  if (M === 'GET' && p === '/api/calendar') {
+    const u = currentUser(req);
+    const t = todayTR();
+    const y = Number(url.searchParams.get('year')) || t.y, mo = Number(url.searchParams.get('month')) || t.m;
+    if (mo < 1 || mo > 12 || y < 1900 || y > 3000) fail(400, 'Geçersiz tarih');
+    const prefix = `${y}-${String(mo).padStart(2, '0')}-`;
+    const events = db.events.filter((e) => e.date.startsWith(prefix) && (!e.private || (u && e.uid === u.uid))).sort((a, b) => a.date.localeCompare(b.date)).map(eventOut);
+    const birthdays = [];
+    for (const x of db.users) { const b = birthdayInfo(x); if (b && b.month === mo) birthdays.push({ day: b.day, user: publicUser(x), age: y - b.year }); }
+    return { year: y, month: mo, today: isoDate(t.y, t.m, t.d), events, birthdays: birthdays.sort((a, b) => a.day - b.day), canAdd: !!u };
+  }
+
+  if (M === 'GET' && (m = p.match(/^\/api\/calendar\/event\/(\d+)$/))) {
+    const u = currentUser(req);
+    const e = db.events.find((x) => x.eid === Number(m[1]));
+    if (!e || (e.private && (!u || e.uid !== u.uid))) fail(404, 'Etkinlik bulunamadı');
+    return { ...eventOut(e), canEdit: !!u && (u.uid === e.uid || isMod(u)) };
+  }
+
+  if (M === 'POST' && p === '/api/calendar') {
+    const u = requirePoster(req), b = await readBody(req);
+    const name = clean(b.name, 120), description = clean(b.description, 5000);
+    if (name.length < 3) fail(400, 'Etkinlik adı en az 3 karakter olmalı');
+    const date = clean(b.date, 10), end = clean(b.endDate, 10);
+    const valid = (d) => { const mm = d.match(/^(\d{4})-(\d{2})-(\d{2})$/); if (!mm) return false; const x = new Date(Date.UTC(+mm[1], +mm[2] - 1, +mm[3])); return x.getUTCDate() === +mm[3]; };
+    if (!valid(date)) fail(400, 'Tarih YYYY-AA-GG biçiminde olmalı');
+    if (end && (!valid(end) || end < date)) fail(400, 'Bitiş tarihi başlangıçtan önce olamaz');
+    const time = clean(b.time, 5);
+    if (time && !/^([01]\d|2[0-3]):[0-5]\d$/.test(time)) fail(400, 'Saat SS:DD biçiminde olmalı');
+    let e = b.eid ? db.events.find((x) => x.eid === Number(b.eid)) : null;
+    if (b.eid && !e) fail(404, 'Etkinlik bulunamadı');
+    if (e && e.uid !== u.uid && !isMod(u)) fail(403, 'Bu etkinliği düzenleyemezsin');
+    if (!e) { floodCheck(u); markPosted(u); e = { eid: db.next.eid++, uid: u.uid, dateline: now() }; db.events.push(e); }
+    Object.assign(e, { name, description, date, endDate: end || '', time: time || '', private: !!b.private });
+    save();
+    return eventOut(e);
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/calendar\/event\/(\d+)\/delete$/))) {
+    const u = requireUser(req);
+    const e = db.events.find((x) => x.eid === Number(m[1])) || fail(404, 'Etkinlik bulunamadı');
+    if (e.uid !== u.uid && !isMod(u)) fail(403, 'Bu etkinliği silemezsin');
+    db.events = db.events.filter((x) => x !== e);
+    if (e.uid !== u.uid) modlog(u, 'Etkinlik silindi', { info: e.name });
+    save();
+    return { ok: true };
+  }
+
+  // Forum ekibi (showteam.php)
+  if (M === 'GET' && p === '/api/team') {
+    const groups = db.groups.filter((g) => g.isAdmin || g.isMod).sort((a, b) => Number(b.isAdmin) - Number(a.isAdmin))
+      .map((g) => ({ gid: g.gid, name: g.name, color: g.color || null,
+        members: db.users.filter((x) => x.usergroup === g.gid).sort((a, b) => a.username.localeCompare(b.username, 'tr')).map((x) => publicUser(x, true)) }))
+      .filter((g) => g.members.length);
+    return { groups };
+  }
+
+  // Kimler çevrimiçi (online.php): kim, ne zaman, nerede
+  if (M === 'GET' && p === '/api/online') {
+    const me = currentUser(req), mod = isMod(me);
+    recordMostOnline();
+    const act = db.users.filter((x) => now() - (x.lastactive || 0) < ONLINE_MS).sort((a, b) => b.lastactive - a.lastactive);
+    const hidden = act.filter((x) => x.invisible && !(mod || (me && me.uid === x.uid))).length;
+    const members = act.filter((x) => !x.invisible || mod || (me && me.uid === x.uid))
+      .map((x) => ({ user: publicUser(x), invisible: !!x.invisible, at: x.lastactive, where: whereText(x.lastWhere, me) }));
+    const guestList = [];
+    for (const v of guests.values()) if (now() - v.at < ONLINE_MS) guestList.push({ at: v.at, where: whereText(v.path, me) });
+    guestList.sort((a, b) => b.at - a.at);
+    return { members, guests: guestList.length, guestList: guestList.slice(0, 50), hidden, minutes: ONLINE_MS / 60000,
+      mostOnline: db.mostOnline || { count: 0, at: 0 } };
+  }
+
   // ================= Parti 4: Yönetim Paneli (admin/index.php) =================
   const groupOut = (g) => ({ ...g, members: db.users.filter((u) => u.usergroup === g.gid).length, builtin: g.gid <= 4 });
   const forumTree = () => {
@@ -1222,6 +1394,7 @@ async function api(req, url) {
     };
     if (b.floodSeconds !== undefined) st.floodSeconds = num(b.floodSeconds, 0, 600, 'Flood süresi');
     if (b.nameChangeDays !== undefined) st.nameChangeDays = num(b.nameChangeDays, 0, 365, 'Ad değiştirme aralığı');
+    if (Array.isArray(b.portalForums)) st.portalForums = b.portalForums.map(Number).filter((fid) => db.forums.some((f) => f.fid === fid && f.type === 'f')).slice(0, 10);
     if (b.minMessageLength !== undefined) st.minMessageLength = num(b.minMessageLength, 1, 1000, 'En kısa mesaj') ?? 2;
     modlog(u, 'Genel ayarlar değişti', { info: Object.keys(b).join(', ') });
     save();
@@ -1879,7 +2052,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, 'http://x');
   try {
     if (req.method === 'OPTIONS') return send(res, 204, {});
-    if (url.pathname.startsWith('/api/')) return send(res, 200, await api(req, url));
+    if (url.pathname.startsWith('/api/')) { const out = await api(req, url); try { track(req, url); } catch {} return send(res, 200, out); }
     if (url.pathname.startsWith('/uploads/files/')) {
       const stored = path.basename(url.pathname);
       const full = path.join(UPLOAD_DIR, 'files', stored);

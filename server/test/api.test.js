@@ -696,3 +696,67 @@ test('yönetim: duyurular ve genel ayarlar (kapalı forum, kayıt, flood)', asyn
   await ok('POST', '/api/admin/settings', { token: admin, body: { closed: false, registration: true, boardName: '', minMessageLength: 2 } });
   await ok('GET', '/api/index', { token: veli });
 });
+
+// ---------- Parti 5: topluluk sayfaları ----------
+const trToday = () => { const d = new Date(new Date().toLocaleString('en-US', { timeZone: 'Europe/Istanbul' })); return [d.getFullYear(), d.getMonth() + 1, d.getDate()]; };
+const iso = (y, m, d) => `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+
+test('doğum günleri: bugün doğanlar, yaş, takvimde görünür', async () => {
+  const [y, m, d] = trToday();
+  const dogan = await reg('dogan');
+  await ok('POST', '/api/ucp/profile', { token: dogan.token, body: { profile: { birthday: iso(y - 25, m, d) } } });
+  const idx = await ok('GET', '/api/index');
+  const b = idx.birthdays.find((x) => x.user.username === 'dogan');
+  assert.equal(b.age, 25);
+  const bd = await ok('GET', '/api/birthdays');
+  assert.ok(bd.today.some((x) => x.user.username === 'dogan'));
+  const cal = await ok('GET', `/api/calendar?year=${y}&month=${m}`);
+  assert.ok(cal.birthdays.some((x) => x.day === d && x.user.username === 'dogan'));
+});
+
+test('takvim: etkinlik ekle, özel etkinlik, düzenle, sil, izin', async () => {
+  const [y, m] = trToday();
+  await failsWith(401, 'POST', '/api/calendar', { body: { name: 'Misafir', date: iso(y, m, 1) } });
+  await failsWith(400, 'POST', '/api/calendar', { token: ali, body: { name: 'Bozuk tarih', date: `${y}-02-30` } });
+  await failsWith(400, 'POST', '/api/calendar', { token: ali, body: { name: 'Ters', date: iso(y, m, 10), endDate: iso(y, m, 5) } });
+  const e = await ok('POST', '/api/calendar', { token: ali, body: { name: 'Forum buluşması', description: 'Kafede', date: iso(y, m, 15), time: '19:30' } });
+  const priv = await ok('POST', '/api/calendar', { token: ali, body: { name: 'Gizli not', date: iso(y, m, 16), private: true } });
+  let cal = await ok('GET', `/api/calendar?year=${y}&month=${m}`, { token: veli });
+  assert.ok(cal.events.some((x) => x.eid === e.eid && x.time === '19:30'));
+  assert.ok(!cal.events.some((x) => x.eid === priv.eid), 'özel etkinliği başkası görmez');
+  assert.ok((await ok('GET', `/api/calendar?year=${y}&month=${m}`, { token: ali })).events.some((x) => x.eid === priv.eid));
+  await failsWith(404, 'GET', `/api/calendar/event/${priv.eid}`, { token: veli });
+  await failsWith(403, 'POST', '/api/calendar', { token: veli, body: { eid: e.eid, name: 'Ele geçir', date: iso(y, m, 15) } });
+  await ok('POST', '/api/calendar', { token: ali, body: { eid: e.eid, name: 'Forum buluşması (ertelendi)', date: iso(y, m, 20) } });
+  assert.equal((await ok('GET', `/api/calendar/event/${e.eid}`)).date, iso(y, m, 20));
+  await failsWith(403, 'POST', `/api/calendar/event/${e.eid}/delete`, { token: veli });
+  await ok('POST', `/api/calendar/event/${e.eid}/delete`, { token: admin });   // moderatör silebilir
+  await ok('POST', `/api/calendar/event/${priv.eid}/delete`, { token: ali });
+  await failsWith(400, 'GET', '/api/calendar?year=2026&month=13');
+});
+
+test('portal, forum ekibi, kimler çevrimiçi (konum + gizli üye + misafir)', async () => {
+  const portal = await ok('GET', '/api/portal', { token: veli });
+  assert.ok(Array.isArray(portal.news) && portal.news.every((n) => n.fid === 2));
+  assert.equal(portal.me.username, 'veli');
+  const team = await ok('GET', '/api/team');
+  assert.equal(team.groups[0].name, 'Yönetici');
+  assert.ok(team.groups[0].members.some((u) => u.username === 'admin'));
+  // konum: veli bir konuyu okusun, ali görünmez olsun, misafir ana sayfada
+  await ok('GET', '/api/thread/1', { token: veli });
+  await ok('POST', '/api/ucp/prefs', { token: ali, body: { invisible: true } });
+  await ok('GET', '/api/index', { token: ali });
+  await ok('GET', '/api/index');
+  const on = await ok('GET', '/api/online', { token: veli });
+  const v = on.members.find((x) => x.user.username === 'veli');
+  assert.ok(v, 'veli listede');
+  assert.ok(!on.members.some((x) => x.user.username === 'ali'), 'görünmez üye listede yok');
+  assert.ok(on.hidden >= 1);
+  assert.ok(on.guests >= 1);
+  const asMod = await ok('GET', '/api/online', { token: admin });
+  assert.ok(asMod.members.some((x) => x.user.username === 'ali' && x.invisible), 'moderatör görünmezleri görür');
+  const veliMod = asMod.members.find((x) => x.user.username === 'veli');
+  assert.match(veliMod.where.text, /Çevrimiçi|Konuyu okuyor|sayfasında|bakıyor/);
+  assert.ok(asMod.mostOnline.count >= 2);
+  await ok('POST', '/api/ucp/prefs', { token: ali, body: { invisible: false } });
+});
