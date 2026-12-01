@@ -29,16 +29,26 @@ const MAX_FILE = 10 * 1024 * 1024;
 const ICONS = [null, '💡', '❓', '❗', '😀', '😢', '😡', '👍', '👎', '❤️', '🔥'];
 const PER_PAGE = 20;
 const ONLINE_MS = 15 * 60 * 1000;
-const floodSeconds = () => Number(process.env.FLOOD_SECONDS ?? 15);      // iki mesaj arası en az süre (moderatörler hariç)
+// Yönetim panelindeki genel ayarlar ortam değişkenlerinin önüne geçer (boş bırakılırsa ortam değişkeni kullanılır)
+const setting = (k) => (db && db.settings && db.settings[k] !== null && db.settings[k] !== undefined && db.settings[k] !== '' ? db.settings[k] : undefined);
+const floodSeconds = () => Number(setting('floodSeconds') ?? process.env.FLOOD_SECONDS ?? 15);      // iki mesaj arası en az süre (moderatörler hariç)
 const requireEmailVerify = () => process.env.REQUIRE_EMAIL_VERIFY === '1';   // SMTP ayarlıysa yeni üyeler e-postayı doğrulamadan yazamaz
-const NAME_CHANGE_DAYS = Number(process.env.NAME_CHANGE_DAYS ?? 30);
+const nameChangeDays = () => Number(setting('nameChangeDays') ?? process.env.NAME_CHANGE_DAYS ?? 30);
+const boardName = () => setting('boardName') ?? FORUM_NAME;
+const minMessage = () => Math.max(1, Number(setting('minMessageLength') ?? 2));
 
-// MyBB'deki gibi kullanıcı grupları ve mesaj sayısına göre rütbeler
-const GROUPS = {
-  2: { name: 'Üye', color: null },
-  3: { name: 'Moderatör', color: '#1E9E4A' },
-  4: { name: 'Yönetici', color: '#CC0000' },
-};
+// MyBB'deki gibi kullanıcı grupları (izinleriyle) ve mesaj sayısına göre rütbeler
+const PERM_KEYS = ['canView', 'canPostThreads', 'canPostReplies', 'canPm', 'canSearch', 'canUpload', 'canRate', 'canGiveRep', 'canEditOwn', 'canDeleteOwn'];
+const FORUM_PERM_KEYS = ['canView', 'canPostThreads', 'canPostReplies'];
+const allPerms = (v) => Object.fromEntries(PERM_KEYS.map((k) => [k, v]));
+const DEFAULT_GROUPS = [
+  { gid: 1, name: 'Misafir', color: '', isMod: false, isAdmin: false, ...allPerms(false), canView: true, canSearch: true },
+  { gid: 2, name: 'Üye', color: '', isMod: false, isAdmin: false, ...allPerms(true) },
+  { gid: 3, name: 'Moderatör', color: '#1E9E4A', isMod: true, isAdmin: false, ...allPerms(true) },
+  { gid: 4, name: 'Yönetici', color: '#CC0000', isMod: true, isAdmin: true, ...allPerms(true) },
+];
+const DEFAULT_SETTINGS = { boardName: '', description: '', closed: false, closedMessage: 'Forum kısa bir bakımda, birazdan döneceğiz.',
+  registration: true, floodSeconds: null, nameChangeDays: null, minMessageLength: 2 };
 const RANKS = [ // [en az mesaj, unvan, yıldız]
   [0, 'Yeni Üye', 1], [10, 'Üye', 2], [50, 'Aktif Üye', 3], [100, 'Kıdemli Üye', 4], [250, 'Efsane', 5],
 ];
@@ -97,6 +107,13 @@ db.reports = db.reports || [];        // { rid, pid, tid, uid, reason, dateline,
 db.badwords = db.badwords || [];      // { id, find, replace }
 db.next.did = db.next.did || 1; db.next.rid = db.next.rid || 1; db.next.bwid = db.next.bwid || 1;
 db.reputation = db.reputation || [];
+// Parti 4: yönetim paneli
+db.groups = db.groups || DEFAULT_GROUPS.map((g) => ({ ...g }));
+for (const g of db.groups) for (const k of PERM_KEYS) if (g[k] === undefined) g[k] = g.gid !== 1;
+db.settings = { ...DEFAULT_SETTINGS, ...(db.settings || {}) };
+db.announcements = db.announcements || [];   // { aid, fid (0 = tüm forumlar), subject, message, uid, start, end, dateline }
+db.next.aid = db.next.aid || 1; db.next.gid = Math.max(db.next.gid || 0, 5);
+for (const f of db.forums) f.perms = f.perms || {};   // { gid: { canView, canPostThreads, canPostReplies } } — grup izinlerini ezer
 // Parti 3: silinen/onay bekleyen içerik ana listelerin dışında tutulur → geri alınabilir
 db.queue = db.queue || [];            // onay kuyruğu { qid, kind: 'thread'|'post', thread?, poll?, posts, uid, dateline }
 db.trash = db.trash || [];            // silinenler { xid, kind, thread?, poll?, posts, deletedBy, deletedByName, reason, dateline }
@@ -139,8 +156,8 @@ function rankOf(u) {
   const postnum = db.posts.filter((p) => p.uid === u.uid).length;
   let r = RANKS[0];
   for (const x of RANKS) if (postnum >= x[0]) r = x;
-  const g = GROUPS[u.usergroup] || GROUPS[2];
-  return { postnum, usertitle: u.usergroup !== 2 ? g.name : r[1], stars: u.usergroup === 4 ? 5 : r[2], group: g };
+  const g = groupOf(u);
+  return { postnum, usertitle: g.gid !== 2 ? g.name : r[1], stars: g.isAdmin ? 5 : g.isMod ? Math.max(4, r[2]) : r[2], group: { ...g, color: g.color || null } };
 }
 
 const repOf = (uid) => db.reputation.filter((x) => x.uid === uid).reduce((a, x) => a + x.value, 0);
@@ -211,6 +228,15 @@ function threadOut(t) {
     prefix: prefixOut(t.prefix), icon: (ps[0] && ps[0].icon) || 0, ...ratingOf(t.tid) };
 }
 
+// Duyurular: forumun kendi duyuruları + tüm forumlara olanlar (fid 0), süresi geçmemiş
+function activeAnnouncements(fid, u) {
+  const t = now();
+  return db.announcements.filter((a) => (a.fid === 0 || a.fid === fid) && (!a.end || a.end > t) && (!a.fid || canSee(u, a.fid)))
+    .sort((a, b) => b.dateline - a.dateline);
+}
+const annOut = (a) => ({ aid: a.aid, fid: a.fid, forumName: a.fid ? forumName(a.fid) : '', subject: filterText(a.subject), message: a.message,
+  author: publicUser(userById(a.uid)), dateline: a.dateline, end: a.end || 0 });
+
 const isSubscribed = (uid, tid) => db.subs.some((x) => x.uid === uid && x.tid === tid);
 function subscribe(uid, tid, on = true) {
   db.subs = db.subs.filter((x) => !(x.uid === uid && x.tid === tid));
@@ -228,7 +254,7 @@ function pollOut(t, u) {
 }
 
 function forumOut(f, u = null) {
-  const fids = [f.fid, ...descendants(f.fid)];
+  const fids = [f.fid, ...descendants(f.fid)].filter((x) => canSee(u, x));
   const threads = db.threads.filter((t) => fids.includes(t.fid));
   const unread = !!u && threads.some((t) => { const ps = postsOf(t.tid); const l = ps[ps.length - 1]; return l && l.uid !== u.uid && l.dateline > readTime(u, t.tid); });
   const tids = new Set(threads.map((t) => t.tid));
@@ -237,7 +263,7 @@ function forumOut(f, u = null) {
   const lt = last && db.threads.find((t) => t.tid === last.tid);
   return { fid: f.fid, name: f.name, description: f.description, threads: threads.length, posts: posts.length,
     lastpost: last ? { tid: lt.tid, subject: filterText(lt.subject), uid: last.uid, username: last.username, dateline: last.dateline } : null,
-    subforums: childForums(f.fid).map((s) => ({ fid: s.fid, name: s.name })), unread };
+    subforums: childForums(f.fid).filter((s) => canSee(u, s.fid)).map((s) => ({ fid: s.fid, name: s.name })), unread };
 }
 
 function breadcrumb(fid) {
@@ -319,7 +345,35 @@ function currentUser(req) {
   if (u) { u.lastactive = now(); save(); }
   return u || null;
 }
-const isMod = (u) => !!u && (u.usergroup === 3 || u.usergroup === 4);
+const groupById = (gid) => db.groups.find((g) => g.gid === gid);
+const groupOf = (u) => (u ? groupById(u.usergroup) || groupById(2) : groupById(1));
+const isMod = (u) => !!u && (groupOf(u).isMod || groupOf(u).isAdmin);
+const isAdmin = (u) => !!u && groupOf(u).isAdmin;
+const requireAdmin = (req) => { const u = requireUser(req); if (!isAdmin(u)) fail(403, 'Sadece yöneticiler'); return u; };
+/** Grup izni (forum verilirse: forumun ve üst forumlarının özel izinleri grup iznini ezer) */
+function can(u, key, fid = 0) {
+  if (isAdmin(u)) return true;
+  const g = groupOf(u);
+  let val = !!g[key];
+  if (fid && FORUM_PERM_KEYS.includes(key)) {
+    let f = db.forums.find((x) => x.fid === fid);
+    while (f) {
+      const o = f.perms && f.perms[g.gid];
+      if (o && o[key] !== undefined) { val = !!o[key]; break; }
+      f = db.forums.find((x) => x.fid === f.pid);
+    }
+  }
+  return val;
+}
+/** Forum (ve tüm üst forumları) görülebilir mi */
+function canSee(u, fid) {
+  if (isAdmin(u)) return true;
+  if (!can(u, 'canView')) return false;
+  let f = db.forums.find((x) => x.fid === fid);
+  while (f) { if (!can(u, 'canView', f.fid)) return false; f = db.forums.find((x) => x.fid === f.pid); }
+  return true;
+}
+const requirePerm = (u, key, fid, msg) => { if (!can(u, key, fid)) fail(u ? 403 : 401, u ? msg : 'Bu işlem için giriş yapmalısın'); };
 const lower = (x) => String(x).toLocaleLowerCase('tr-TR');
 // Türkçe I/ı sorunu: hem tr hem genel küçük harfle karşılaştır ("VELI" = "veli")
 const sameName = (a, b) => lower(a) === lower(b) || String(a).toLowerCase() === String(b).toLowerCase();
@@ -530,11 +584,17 @@ async function api(req, url) {
   let m;
 
   if (M === 'GET' && p === '/api/info') {
-    return { name: FORUM_NAME, software: 'yerel-forum', version: 3, canRegister: true, captcha: true,
+    return { name: boardName(), description: db.settings.description, closed: !!db.settings.closed, closedMessage: db.settings.closed ? db.settings.closedMessage : '',
+      software: 'yerel-forum', version: 4, canRegister: !!db.settings.registration, captcha: true,
       email: mailer.enabled(), requireEmail: mailer.enabled() && requireEmailVerify(), floodSeconds: floodSeconds() };
   }
 
   if (M === 'GET' && p === '/api/captcha') return newCaptcha();
+
+  // Forum kapalıysa (bakım modu) sadece yöneticiler girebilir
+  if (db.settings.closed && !['/api/login', '/api/logout'].includes(p) && !isAdmin(currentUser(req))) {
+    fail(503, db.settings.closedMessage || 'Forum şu an kapalı');
+  }
 
   if (M === 'GET' && p === '/api/index') {
     const me = currentUser(req);
@@ -543,14 +603,16 @@ async function api(req, url) {
       .map((u) => publicUser(u));
     const newest = db.users.reduce((a, u) => (!a || u.regdate > a.regdate ? u : a), null);
     return {
-      categories: cats.map((c) => ({ fid: c.fid, name: c.name, description: c.description, forums: childForums(c.fid).map((f) => forumOut(f, me)) })),
+      categories: cats.filter((c) => canSee(me, c.fid)).map((c) => ({ fid: c.fid, name: c.name, description: c.description,
+        forums: childForums(c.fid).filter((f) => canSee(me, f.fid)).map((f) => forumOut(f, me)) })),
+      announcements: activeAnnouncements(0, me).map(annOut),
       icons: ICONS.map((e, i) => (i ? { id: i, emoji: e } : null)).filter(Boolean),
       stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
         newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
       online,
       onlineBuddies: me ? online.filter((x) => me.buddies.includes(x.uid)) : [],
       unreadPms: me ? pmUnreadOf(me) : 0,
-      latest: db.threads.map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
+      latest: db.threads.filter((t) => canSee(me, t.fid)).map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
         .map((t) => ({ ...t, forumName: forumName(t.fid) })),
     };
   }
@@ -558,18 +620,22 @@ async function api(req, url) {
   if (M === 'GET' && (m = p.match(/^\/api\/forum\/(\d+)$/))) {
     const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
     const fu = currentUser(req);
+    if (!canSee(fu, f.fid)) fail(fu ? 403 : 401, fu ? 'Bu forumu görme iznin yok' : 'Bu forumu görmek için giriş yapmalısın');
     const pf = Number(url.searchParams.get('prefix')) || 0;
     const list = db.threads.filter((t) => t.fid === f.fid && (!pf || t.prefix === pf)).map((t) => threadOutFor(t, fu))
       .sort((a, b) => (b.sticky - a.sticky) || (b.lastpost.dateline - a.lastpost.dateline));
     const pg = pageOf(list, page, (fu && fu.prefs.tpp) || PER_PAGE);
-    return { forum: { fid: f.fid, name: f.name, description: f.description, breadcrumb: breadcrumb(f.fid) },
+    return { forum: { fid: f.fid, name: f.name, description: f.description, breadcrumb: breadcrumb(f.fid),
+        canPostThreads: !!fu && can(fu, 'canPostThreads', f.fid) },
+      announcements: activeAnnouncements(f.fid, fu).map(annOut),
       prefixes: prefixesFor(f.fid).map((x) => prefixOut(x.id)),
-      subforums: childForums(f.fid).map((x) => forumOut(x, fu)), threads: pg.items, page: pg.page, pages: pg.pages };
+      subforums: childForums(f.fid).filter((x) => canSee(fu, x.fid)).map((x) => forumOut(x, fu)), threads: pg.items, page: pg.page, pages: pg.pages };
   }
 
   if (M === 'GET' && (m = p.match(/^\/api\/thread\/(\d+)$/))) {
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
     const u = currentUser(req), mod = isMod(u);
+    if (!canSee(u, t.fid)) fail(u ? 403 : 401, u ? 'Bu konuyu görme iznin yok' : 'Bu konuyu görmek için giriş yapmalısın');
     t.views++;
     const all = postsOf(t.tid), size = (u && u.prefs.ppp) || PER_PAGE;
     let pgNo = page, focusPid = 0;
@@ -589,7 +655,7 @@ async function api(req, url) {
     if (u && pg.items.length) markRead(u, t.tid, pg.items[pg.items.length - 1].dateline);
     save();
     const mine = u ? (db.ratings.find((x) => x.tid === t.tid && x.uid === u.uid) || {}).rating || 0 : 0;
-    return { perPage: pg.size, focusPid, thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod),
+    return { perPage: pg.size, focusPid, thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod) && can(u, 'canPostReplies', t.fid),
       subscribed: !!u && isSubscribed(u.uid, t.tid), myRating: mine, canEditPrefix: !!u && (u.uid === t.uid || mod),
       prefixes: prefixesFor(t.fid).map((x) => prefixOut(x.id)) },
       poll: pollOut(t, u),
@@ -603,9 +669,10 @@ async function api(req, url) {
     const u = requirePoster(req), b = await readBody(req);
     floodCheck(u);
     const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
+    if (!canSee(u, f.fid) || !can(u, 'canPostThreads', f.fid)) fail(403, 'Bu foruma konu açma iznin yok');
     const subject = clean(b.subject, 120), message = clean(b.message, 20000);
     if (subject.length < 3) fail(400, 'Konu başlığı en az 3 karakter olmalı');
-    if (message.length < 2) fail(400, 'Mesaj çok kısa');
+    if (message.length < minMessage()) fail(400, `Mesaj en az ${minMessage()} karakter olmalı`);
     let poll = null;
     if (b.poll && (b.poll.question || (b.poll.options || []).length)) {
       const question = clean(b.poll.question, 200);
@@ -641,10 +708,11 @@ async function api(req, url) {
   if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/reply$/))) {
     const u = requirePoster(req), b = await readBody(req);
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    if (!canSee(u, t.fid) || !can(u, 'canPostReplies', t.fid)) fail(403, 'Bu konuya yanıt verme iznin yok');
     if (t.closed && !isMod(u)) fail(403, 'Bu konu kilitli');
     floodCheck(u);
     const message = clean(b.message, 20000);
-    if (message.length < 2) fail(400, 'Mesaj çok kısa');
+    if (message.length < minMessage()) fail(400, `Mesaj en az ${minMessage()} karakter olmalı`);
     const icon = Number(b.icon) || 0;
     if (icon && !ICONS[icon]) fail(400, 'Geçersiz mesaj ikonu');
     const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message, icon };
@@ -667,6 +735,8 @@ async function api(req, url) {
   // Gelişmiş arama: q (kelime), author (kullanıcı adı), fid (forum + alt forumları), days (son N gün), titles=1 (sadece başlık), sort=date|replies
   if (M === 'GET' && p === '/api/search') {
     const sp = url.searchParams;
+    const su = currentUser(req);
+    requirePerm(su, 'canSearch', 0, 'Arama yapma iznin yok');
     const q = lower(clean(sp.get('q'), 100));
     const authorName = clean(sp.get('author'), 30);
     const fid = Number(sp.get('fid')) || 0, days = Number(sp.get('days')) || 0, titles = sp.get('titles') === '1';
@@ -677,6 +747,7 @@ async function api(req, url) {
     const results = [];
     for (const t of [...db.threads].sort((a, b) => b.dateline - a.dateline)) {
       if (fids && !fids.has(t.fid)) continue;
+      if (!canSee(su, t.fid)) continue;
       const ps = postsOf(t.tid).filter((x) => x.dateline >= since && (!author || x.uid === author.uid));
       if (!ps.length) continue;
       let hit = null;
@@ -719,6 +790,7 @@ async function api(req, url) {
     const r = Number(b.rating);
     if (!Number.isInteger(r) || r < 1 || r > 5) fail(400, 'Puan 1 ile 5 arasında olmalı');
     if (t.uid === u.uid) fail(403, 'Kendi konunu puanlayamazsın');
+    requirePerm(u, 'canRate', t.fid, 'Konu puanlama iznin yok');
     if (db.ratings.some((x) => x.tid === t.tid && x.uid === u.uid)) fail(409, 'Bu konuyu zaten puanladın');
     db.ratings.push({ tid: t.tid, uid: u.uid, rating: r }); save();
     return { ...ratingOf(t.tid), myRating: r };
@@ -742,7 +814,7 @@ async function api(req, url) {
     const u = currentUser(req);
     const mode = url.searchParams.get('mode') === 'new' ? 'new' : 'today';
     if (mode === 'new' && !u) fail(401, 'Yeni mesajları görmek için giriş yapmalısın');
-    const list = db.threads.map((t) => threadOutFor(t, u))
+    const list = db.threads.filter((t) => canSee(u, t.fid)).map((t) => threadOutFor(t, u))
       .filter((t) => (mode === 'new' ? t.unread : (t.lastpost.dateline || 0) > now() - 864e5))
       .sort((a, b) => b.lastpost.dateline - a.lastpost.dateline)
       .map((t) => ({ ...t, forumName: forumName(t.fid) }));
@@ -808,7 +880,7 @@ async function api(req, url) {
   // Kelime filtresi yönetimi (yönetici)
   if (p === '/api/admin/badwords') {
     const u = requireUser(req);
-    if (u.usergroup !== 4) fail(403, 'Sadece yöneticiler');
+    if (!isAdmin(u)) fail(403, 'Sadece yöneticiler');
     if (M === 'POST') {
       const b = await readBody(req);
       if (b.delete) db.badwords = db.badwords.filter((w) => w.id !== Number(b.delete));
@@ -827,10 +899,11 @@ async function api(req, url) {
     const u = requireUser(req), b = await readBody(req);
     const post = db.posts.find((x) => x.pid === Number(m[1])) || fail(404, 'Mesaj bulunamadı');
     if (post.uid !== u.uid && !isMod(u)) fail(403, 'Bu mesajı değiştirme iznin yok');
+    if (!isMod(u) && !can(u, m[2] === 'edit' ? 'canEditOwn' : 'canDeleteOwn')) fail(403, m[2] === 'edit' ? 'Mesaj düzenleme iznin yok' : 'Mesaj silme iznin yok');
     const t = db.threads.find((x) => x.tid === post.tid);
     if (m[2] === 'edit') {
       const message = clean(b.message, 20000);
-      if (message.length < 2) fail(400, 'Mesaj çok kısa');
+      if (message.length < minMessage()) fail(400, `Mesaj en az ${minMessage()} karakter olmalı`);
       if (message !== post.message) db.edits.push({ pid: post.pid, message: post.message, dateline: post.editdateline || post.dateline,
         uid: post.edituser ? (findByName(post.edituser) || {}).uid || 0 : post.uid, username: post.edituser || post.username, reason: post.editreason || '' });
       post.message = message; post.editdateline = now(); post.edituser = u.username; post.editreason = clean(b.reason, 150);
@@ -950,7 +1023,7 @@ async function api(req, url) {
       counts: { reports: db.reports.filter((r) => r.status === 'open').length, queue: db.queue.length, trash: db.trash.length, banned: banned.length },
       reports, queue: [...db.queue].reverse().map((e) => entryOut(e, 'qid')), trash: [...db.trash].reverse().slice(0, 100).map((e) => entryOut(e, 'xid')),
       banned, log: pg.items, logPage: pg.page, logPages: pg.pages,
-      isAdmin: u.usergroup === 4,
+      isAdmin: isAdmin(u),
     };
   }
 
@@ -1025,7 +1098,7 @@ async function api(req, url) {
   // Forumun onay ayarları (yönetici) — yönetim panelinde de kullanılır
   if (M === 'POST' && (m = p.match(/^\/api\/admin\/forums\/(\d+)\/settings$/))) {
     const u = requireUser(req), b = await readBody(req);
-    if (u.usergroup !== 4) fail(403, 'Sadece yöneticiler');
+    if (!isAdmin(u)) fail(403, 'Sadece yöneticiler');
     const f = db.forums.find((x) => x.fid === Number(m[1])) || fail(404, 'Forum bulunamadı');
     if (b.modposts !== undefined) f.modposts = !!b.modposts;
     if (b.modthreads !== undefined) f.modthreads = !!b.modthreads;
@@ -1039,7 +1112,7 @@ async function api(req, url) {
     expires: w.expires || 0, revoked: !!w.revoked, revokeReason: w.revokeReason || '', active: !w.revoked && (!w.expires || w.expires > now()) });
   const canPunish = (mod, target) => {
     if (target.uid === mod.uid) fail(400, 'Kendine bu işlemi yapamazsın');
-    if (target.usergroup === 4 || (isMod(target) && mod.usergroup !== 4)) fail(403, 'Bu üyeye bu işlemi yapamazsın');
+    if (isAdmin(target) || (isMod(target) && !isAdmin(mod))) fail(403, 'Bu üyeye bu işlemi yapamazsın');
   };
 
   if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)\/warnings$/))) {
@@ -1109,6 +1182,199 @@ async function api(req, url) {
     return publicUser(target, true);
   }
 
+  // ================= Parti 4: Yönetim Paneli (admin/index.php) =================
+  const groupOut = (g) => ({ ...g, members: db.users.filter((u) => u.usergroup === g.gid).length, builtin: g.gid <= 4 });
+  const forumTree = () => {
+    const out = [];
+    const walk = (pid, depth) => { for (const f of childForums(pid)) { out.push({ fid: f.fid, type: f.type, pid: f.pid, name: f.name, description: f.description || '',
+      disporder: f.disporder, depth, modposts: !!f.modposts, modthreads: !!f.modthreads, perms: f.perms || {},
+      threads: db.threads.filter((t) => t.fid === f.fid).length }); walk(f.fid, depth + 1); } };
+    walk(0, 0);
+    return out;
+  };
+
+  if (M === 'GET' && p === '/api/admin') {
+    requireAdmin(req);
+    return {
+      stats: { users: db.users.length, threads: db.threads.length, posts: db.posts.length, pms: db.pms.length, queue: db.queue.length,
+        reports: db.reports.filter((r) => r.status === 'open').length, banned: db.users.filter((u) => u.banned).length,
+        online: db.users.filter((u) => now() - (u.lastactive || 0) < ONLINE_MS).length },
+      settings: { ...db.settings, boardName: boardName(), floodSecondsEffective: floodSeconds(), nameChangeDaysEffective: nameChangeDays() },
+      groups: db.groups.map(groupOut), permKeys: PERM_KEYS, forumPermKeys: FORUM_PERM_KEYS,
+      forums: forumTree(), announcements: [...db.announcements].sort((a, b) => b.dateline - a.dateline).map(annOut),
+      badwords: db.badwords,
+    };
+  }
+
+  if (M === 'POST' && p === '/api/admin/settings') {
+    const u = requireAdmin(req), b = await readBody(req);
+    const st = db.settings;
+    if (b.boardName !== undefined) { const v = clean(b.boardName, 60); st.boardName = v; }
+    if (b.description !== undefined) st.description = clean(b.description, 200);
+    if (b.closed !== undefined) st.closed = !!b.closed;
+    if (b.closedMessage !== undefined) st.closedMessage = clean(b.closedMessage, 300) || DEFAULT_SETTINGS.closedMessage;
+    if (b.registration !== undefined) st.registration = !!b.registration;
+    const num = (v, lo, hi, name) => {
+      if (v === null || v === '') return null;
+      const n = Number(v);
+      if (!Number.isInteger(n) || n < lo || n > hi) fail(400, `${name} ${lo}-${hi} arasında bir sayı olmalı`);
+      return n;
+    };
+    if (b.floodSeconds !== undefined) st.floodSeconds = num(b.floodSeconds, 0, 600, 'Flood süresi');
+    if (b.nameChangeDays !== undefined) st.nameChangeDays = num(b.nameChangeDays, 0, 365, 'Ad değiştirme aralığı');
+    if (b.minMessageLength !== undefined) st.minMessageLength = num(b.minMessageLength, 1, 1000, 'En kısa mesaj') ?? 2;
+    modlog(u, 'Genel ayarlar değişti', { info: Object.keys(b).join(', ') });
+    save();
+    return { ...st, boardName: boardName() };
+  }
+
+  // Forum / kategori ekle
+  if (M === 'POST' && p === '/api/admin/forums') {
+    const u = requireAdmin(req), b = await readBody(req);
+    const type = b.type === 'c' ? 'c' : 'f';
+    const name = clean(b.name, 80);
+    if (name.length < 2) fail(400, 'Forum adı en az 2 karakter olmalı');
+    const pid = type === 'c' ? 0 : Number(b.pid) || 0;
+    if (type === 'f' && !db.forums.some((x) => x.fid === pid)) fail(400, 'Forum bir kategorinin ya da forumun altında olmalı');
+    const f = { fid: db.next.fid++, type, pid, disporder: Math.max(0, ...childForums(pid).map((x) => x.disporder)) + 1, name,
+      description: clean(b.description, 300), perms: {}, modposts: false, modthreads: false };
+    db.forums.push(f);
+    modlog(u, type === 'c' ? 'Kategori eklendi' : 'Forum eklendi', { fid: f.fid, info: name });
+    save();
+    return { forums: forumTree(), fid: f.fid };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/admin\/forums\/(\d+)\/(edit|delete|up|down|perms)$/))) {
+    const u = requireAdmin(req), b = await readBody(req);
+    const f = db.forums.find((x) => x.fid === Number(m[1])) || fail(404, 'Forum bulunamadı');
+    switch (m[2]) {
+      case 'edit': {
+        if (b.name !== undefined) { const n = clean(b.name, 80); if (n.length < 2) fail(400, 'Forum adı en az 2 karakter olmalı'); f.name = n; }
+        if (b.description !== undefined) f.description = clean(b.description, 300);
+        if (b.modposts !== undefined) f.modposts = !!b.modposts;
+        if (b.modthreads !== undefined) f.modthreads = !!b.modthreads;
+        if (b.pid !== undefined && f.type === 'f' && Number(b.pid) !== f.pid) {
+          const np = Number(b.pid);
+          if (!db.forums.some((x) => x.fid === np)) fail(400, 'Üst forum bulunamadı');
+          if (np === f.fid || descendants(f.fid).includes(np)) fail(400, 'Forum kendi altına taşınamaz');
+          f.pid = np; f.disporder = Math.max(0, ...childForums(np).filter((x) => x !== f).map((x) => x.disporder)) + 1;
+        }
+        modlog(u, 'Forum düzenlendi', { fid: f.fid, info: f.name });
+        break;
+      }
+      case 'delete': {
+        if (childForums(f.fid).length) fail(409, 'Önce alt forumları sil ya da taşı');
+        const n = db.threads.filter((t) => t.fid === f.fid).length + db.queue.filter((e) => (e.thread && e.thread.fid === f.fid)).length;
+        if (n) fail(409, `Bu forumda ${n} konu var; önce konuları başka foruma taşı (toplu moderasyon) ya da sil`);
+        db.forums = db.forums.filter((x) => x !== f);
+        db.announcements = db.announcements.filter((a) => a.fid !== f.fid);
+        modlog(u, 'Forum silindi', { info: f.name });
+        break;
+      }
+      case 'up': case 'down': {
+        const sib = childForums(f.pid);
+        const i = sib.indexOf(f), j = m[2] === 'up' ? i - 1 : i + 1;
+        if (j < 0 || j >= sib.length) break;
+        sib.forEach((x, k) => { x.disporder = k + 1; });
+        [sib[i].disporder, sib[j].disporder] = [sib[j].disporder, sib[i].disporder];
+        break;
+      }
+      case 'perms': {
+        const g = groupById(Number(b.gid)) || fail(400, 'Grup bulunamadı');
+        if (g.isAdmin) fail(400, 'Yöneticiler her forumu görür; izinleri değiştirilemez');
+        if (b.reset) delete f.perms[g.gid];
+        else {
+          const o = {};
+          for (const k of FORUM_PERM_KEYS) if (b[k] !== undefined) o[k] = !!b[k];
+          f.perms[g.gid] = o;
+        }
+        modlog(u, 'Forum izinleri değişti', { fid: f.fid, info: `${f.name} · ${g.name}` + (b.reset ? ': varsayılana döndü' : '') });
+        break;
+      }
+    }
+    save();
+    return { forums: forumTree() };
+  }
+
+  // Kullanıcı grupları
+  if (M === 'POST' && (p === '/api/admin/groups' || (m = p.match(/^\/api\/admin\/groups\/(\d+)\/(edit|delete)$/)))) {
+    const u = requireAdmin(req), b = await readBody(req);
+    if (p === '/api/admin/groups') {
+      const name = clean(b.name, 40);
+      if (name.length < 2) fail(400, 'Grup adı en az 2 karakter olmalı');
+      if (db.groups.some((g) => lower(g.name) === lower(name))) fail(409, 'Bu adda bir grup var');
+      const base = groupById(Number(b.copyFrom) || 2) || groupById(2);
+      const g = { ...base, gid: db.next.gid++, name, isAdmin: false, color: /^#[0-9a-fA-F]{6}$/.test(b.color || '') ? b.color : '' };
+      db.groups.push(g);
+      modlog(u, 'Grup eklendi', { info: name });
+    } else {
+      const g = groupById(Number(m[1])) || fail(404, 'Grup bulunamadı');
+      if (m[2] === 'delete') {
+        if (g.gid <= 4) fail(400, 'Hazır gruplar silinemez');
+        for (const x of db.users) if (x.usergroup === g.gid) x.usergroup = 2;
+        for (const f of db.forums) delete f.perms[g.gid];
+        db.groups = db.groups.filter((x) => x !== g);
+        modlog(u, 'Grup silindi', { info: g.name });
+      } else {
+        if (b.name !== undefined) { const n = clean(b.name, 40); if (n.length < 2) fail(400, 'Grup adı en az 2 karakter olmalı'); g.name = n; }
+        if (b.color !== undefined) { if (b.color && !/^#[0-9a-fA-F]{6}$/.test(b.color)) fail(400, 'Renk #RRGGBB biçiminde olmalı'); g.color = b.color || ''; }
+        if (b.isMod !== undefined && g.gid !== 1 && !g.isAdmin) g.isMod = !!b.isMod;
+        for (const k of PERM_KEYS) if (b[k] !== undefined) {
+          if (g.isAdmin) fail(400, 'Yönetici grubunun izinleri kısıtlanamaz');
+          if (g.gid === 1 && !['canView', 'canSearch'].includes(k) && b[k]) fail(400, 'Misafirler sadece görebilir ve arayabilir');
+          g[k] = !!b[k];
+        }
+        modlog(u, 'Grup düzenlendi', { info: g.name });
+      }
+    }
+    save();
+    return { groups: db.groups.map(groupOut) };
+  }
+
+  // Üyenin grubunu değiştir (moderatör / yönetici yap)
+  if (M === 'POST' && (m = p.match(/^\/api\/admin\/users\/(\d+)\/group$/))) {
+    const u = requireAdmin(req), b = await readBody(req);
+    const t = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    const g = groupById(Number(b.gid)) || fail(400, 'Grup bulunamadı');
+    if (g.gid === 1) fail(400, 'Üye misafir grubuna alınamaz');
+    if (t.uid === u.uid) fail(400, 'Kendi grubunu değiştiremezsin (en az bir yönetici kalmalı)');
+    const old = groupOf(t).name;
+    t.usergroup = g.gid;
+    modlog(u, 'Üyenin grubu değişti', { info: `${t.username}: ${old} → ${g.name}` });
+    save();
+    return publicUser(t, true);
+  }
+
+  // Duyurular (announcements.php)
+  if (M === 'POST' && (p === '/api/admin/announcements' || (m = p.match(/^\/api\/admin\/announcements\/(\d+)\/delete$/)))) {
+    const u = requireAdmin(req), b = await readBody(req);
+    if (m && p.endsWith('/delete')) {
+      const a = db.announcements.find((x) => x.aid === Number(m[1])) || fail(404, 'Duyuru bulunamadı');
+      db.announcements = db.announcements.filter((x) => x !== a);
+      modlog(u, 'Duyuru silindi', { info: a.subject });
+    } else {
+      const subject = clean(b.subject, 120), message = clean(b.message, 20000);
+      if (subject.length < 3) fail(400, 'Duyuru başlığı en az 3 karakter olmalı');
+      if (message.length < 2) fail(400, 'Duyuru metni boş olamaz');
+      const fid = Number(b.fid) || 0;
+      if (fid && !db.forums.some((f) => f.fid === fid && f.type === 'f')) fail(400, 'Forum bulunamadı');
+      const days = Math.max(0, Math.min(3650, Number(b.days) || 0));
+      let a = b.aid ? db.announcements.find((x) => x.aid === Number(b.aid)) : null;
+      if (!a) { a = { aid: db.next.aid++, uid: u.uid, dateline: now(), start: now() }; db.announcements.push(a); }
+      Object.assign(a, { subject, message, fid, end: days ? (a.start || now()) + days * 864e5 : 0 });
+      modlog(u, b.aid ? 'Duyuru düzenlendi' : 'Duyuru eklendi', { fid, info: subject });
+    }
+    save();
+    return { announcements: [...db.announcements].sort((x, y) => y.dateline - x.dateline).map(annOut) };
+  }
+
+  if (M === 'GET' && (m = p.match(/^\/api\/announcement\/(\d+)$/))) {
+    const u = currentUser(req);
+    const a = db.announcements.find((x) => x.aid === Number(m[1])) || fail(404, 'Duyuru bulunamadı');
+    if (a.fid && !canSee(u, a.fid)) fail(403, 'Bu duyuruyu görme iznin yok');
+    return { ...annOut(a), message: filterText(a.message) };
+  }
+
   // ---------- Anket oyu (polls.php) ----------
   if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/vote$/))) {
     const u = requireUser(req), b = await readBody(req);
@@ -1134,7 +1400,7 @@ async function api(req, url) {
 
   if (M === 'GET' && p === '/api/subscriptions') {
     const u = requireUser(req);
-    const list = db.subs.filter((x) => x.uid === u.uid).map((x) => db.threads.find((t) => t.tid === x.tid)).filter(Boolean)
+    const list = db.subs.filter((x) => x.uid === u.uid).map((x) => db.threads.find((t) => t.tid === x.tid)).filter((t) => t && canSee(u, t.fid))
       .map((t) => ({ ...threadOut(t), forumName: forumName(t.fid) })).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline);
     return { threads: list };
   }
@@ -1146,7 +1412,8 @@ async function api(req, url) {
     const since = Number(url.searchParams.get('since')) || now() - 7 * 864e5;
     const items = [];
     const myTids = new Set(db.subs.filter((x) => x.uid === u.uid).map((x) => x.tid));
-    const fresh = db.posts.filter((x) => x.dateline > since && x.uid !== u.uid);
+    const visTid = new Set(db.threads.filter((t) => canSee(u, t.fid)).map((t) => t.tid));
+    const fresh = db.posts.filter((x) => x.dateline > since && x.uid !== u.uid && visTid.has(x.tid));
     // Abone olunan konulara yanıtlar (konu başına en sonuncusu)
     const byThread = new Map();
     for (const x of fresh) if (myTids.has(x.tid)) byThread.set(x.tid, x);
@@ -1179,7 +1446,7 @@ async function api(req, url) {
 
   // ---------- Resim yükleme ----------
   if (M === 'POST' && p === '/api/upload') {
-    requirePoster(req);
+    requirePerm(requirePoster(req), 'canUpload', 0, 'Dosya yükleme iznin yok');
     const f = await saveUpload(req);
     if (f.isImage) return { url: f.url, bbcode: `[img]${f.url}[/img]`, isImage: true };
     return { url: f.url, isImage: false, filename: f.name, size: f.size,
@@ -1260,7 +1527,7 @@ async function api(req, url) {
     if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(name)) fail(400, 'Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir');
     if (db.users.some((x) => x.uid !== u.uid && sameName(x.username, name))) fail(409, 'Bu kullanıcı adı alınmış');
     const last = u.nameChangedAt || 0;
-    if (!isMod(u) && now() - last < NAME_CHANGE_DAYS * 864e5) fail(429, `Kullanıcı adını ${NAME_CHANGE_DAYS} günde bir değiştirebilirsin`);
+    if (!isMod(u) && now() - last < nameChangeDays() * 864e5) fail(429, `Kullanıcı adını ${nameChangeDays()} günde bir değiştirebilirsin`);
     const old = u.username;
     u.username = name; u.nameChangedAt = now();
     (u.nameHistory = u.nameHistory || []).push({ name: old, until: now() });
@@ -1302,15 +1569,17 @@ async function api(req, url) {
   // Üyenin mesajları / konuları
   if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)\/(posts|threads)$/))) {
     const t = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    const viewer = currentUser(req);
     let results;
     if (m[2] === 'threads') {
-      results = db.threads.filter((x) => x.uid === t.uid).sort((a, b) => b.dateline - a.dateline).map((x) => {
+      results = db.threads.filter((x) => x.uid === t.uid && canSee(viewer, x.fid)).sort((a, b) => b.dateline - a.dateline).map((x) => {
         const first = postsOf(x.tid)[0] || { message: '', pid: 0 };
         return { tid: x.tid, pid: first.pid, subject: x.subject, fid: x.fid, forumName: forumName(x.fid), uid: t.uid, username: t.username,
           dateline: x.dateline, snippet: first.message.replace(/\[[^\]]*\]/g, '').slice(0, 160) };
       });
     } else {
-      results = db.posts.filter((x) => x.uid === t.uid).sort((a, b) => b.dateline - a.dateline).map((x) => {
+      const visT = new Set(db.threads.filter((x) => canSee(viewer, x.fid)).map((x) => x.tid));
+      results = db.posts.filter((x) => x.uid === t.uid && visT.has(x.tid)).sort((a, b) => b.dateline - a.dateline).map((x) => {
         const th = db.threads.find((y) => y.tid === x.tid) || {};
         return { tid: x.tid, pid: x.pid, subject: th.subject || '', fid: th.fid || 0, forumName: forumName(th.fid), uid: t.uid,
           username: t.username, dateline: x.dateline, snippet: x.message.replace(/\[[^\]]*\]/g, '').slice(0, 160) };
@@ -1333,7 +1602,7 @@ async function api(req, url) {
     if (!u.email) fail(400, 'Önce e-posta adresini gir');
     if ((u.verifySentAt || 0) > now() - 60000) fail(429, 'Bir dakika sonra tekrar dene');
     u.verifyCode = makeCode(); u.verifySentAt = now(); u.verifyTries = 0; save();
-    await mailOrFail(u.email, `${FORUM_NAME} - e-posta doğrulama kodu`,
+    await mailOrFail(u.email, `${boardName()} - e-posta doğrulama kodu`,
       `Merhaba ${u.username},\n\nE-posta doğrulama kodun: ${u.verifyCode}\n\nBu kodu uygulamada KP → Hesap bölümüne gir.`);
     return { ok: true, email: u.email };
   }
@@ -1354,7 +1623,7 @@ async function api(req, url) {
     // Hesabın var olup olmadığını belli etme
     if (u && u.email && (u.resetSentAt || 0) < now() - 60000) {
       u.resetCode = makeCode(); u.resetSentAt = now(); u.resetTries = 0; save();
-      await mailOrFail(u.email, `${FORUM_NAME} - şifre sıfırlama kodu`,
+      await mailOrFail(u.email, `${boardName()} - şifre sıfırlama kodu`,
         `Merhaba ${u.username},\n\nŞifre sıfırlama kodun: ${u.resetCode}\n\nBu kod 30 dakika geçerlidir. Bu isteği sen yapmadıysan bu e-postayı yok say.`);
     }
     return { ok: true, message: 'Bu kullanıcıya kayıtlı bir e-posta varsa sıfırlama kodu gönderildi.' };
@@ -1384,6 +1653,7 @@ async function api(req, url) {
     const u = requireUser(req), b = await readBody(req);
     const target = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
     if (target.uid === u.uid) fail(400, 'Kendine itibar veremezsin');
+    requirePerm(u, 'canGiveRep', 0, 'İtibar verme iznin yok');
     const value = Number(b.value) > 0 ? 1 : Number(b.value) < 0 ? -1 : 0;
     db.reputation = db.reputation.filter((x) => !(x.uid === target.uid && x.adduid === u.uid));
     if (value !== 0) db.reputation.push({ uid: target.uid, adduid: u.uid, value, comment: clean(b.comment, 200), dateline: now() });
@@ -1494,6 +1764,7 @@ async function api(req, url) {
 
   if (M === 'POST' && p === '/api/pm/send') {
     const u = requirePoster(req), b = await readBody(req);
+    requirePerm(u, 'canPm', 0, 'Özel mesaj gönderme iznin yok');
     const tos = parseRecipients(u, b.to);
     const subject = clean(b.subject, 120) || '[Konusuz]', message = clean(b.message, 10000);
     if (message.length < 1) fail(400, 'Mesaj boş olamaz');
@@ -1548,6 +1819,7 @@ async function api(req, url) {
   }
 
   if (M === 'POST' && p === '/api/register') {
+    if (!db.settings.registration) fail(403, 'Şu an yeni üye alınmıyor');
     const b = await readBody(req);
     const key = 'reg:' + clientIp(req); checkLoginLock(key);
     const username = clean(b.username, 20), password = String(b.password || ''), email = clean(b.email, 120);
@@ -1566,7 +1838,7 @@ async function api(req, url) {
     db.users.push(u);
     if (needMail) {
       u.verifyCode = makeCode(); u.verifySentAt = now();
-      mailer.sendMail(email, `${FORUM_NAME} - e-posta doğrulama kodu`,
+      mailer.sendMail(email, `${boardName()} - e-posta doğrulama kodu`,
         `Merhaba ${username},\n\nHoş geldin! E-posta doğrulama kodun: ${u.verifyCode}\n\nBu kodu uygulamada KP → Hesap bölümüne gir.`).catch(() => {});
     }
     return newSession(u);
@@ -1642,7 +1914,7 @@ const server = http.createServer(async (req, res) => {
 
 module.exports = { server, flush: () => { if (saveTimer) writeNow(); } };
 if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
-  console.log(`\n  ${FORUM_NAME} çalışıyor 🚀\n`);
+  console.log(`\n  ${boardName()} çalışıyor 🚀\n`);
   console.log(`  Bu bilgisayar : http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces())) {
     for (const i of list || []) if (i.family === 'IPv4' && !i.internal) console.log(`  Yerel ağ      : http://${i.address}:${PORT}   ← uygulamaya bunu gir`);

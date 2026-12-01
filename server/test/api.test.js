@@ -598,3 +598,101 @@ test('uyarı ve yasaklama', async () => {
   await failsWith(400, 'POST', '/api/user/1/ban', { token: admin, body: { days: 1, reason: 'kendini' } });
   await ok('POST', `/api/user/${uid}/unban`, { token: admin });
 });
+
+// ---------- Parti 4: yönetim paneli ----------
+test('yönetim: forum/kategori ekle, düzenle, sırala, sil', async () => {
+  await failsWith(403, 'GET', '/api/admin', { token: ali });
+  let a = await ok('GET', '/api/admin', { token: admin });
+  assert.ok(a.groups.some((g) => g.gid === 4 && g.isAdmin));
+  const c = await ok('POST', '/api/admin/forums', { token: admin, body: { type: 'c', name: 'Yeni Kategori' } });
+  const f = await ok('POST', '/api/admin/forums', { token: admin, body: { type: 'f', name: 'Yeni Forum', pid: c.fid, description: 'açıklama' } });
+  const f2 = await ok('POST', '/api/admin/forums', { token: admin, body: { type: 'f', name: 'İkinci Forum', pid: c.fid } });
+  await failsWith(400, 'POST', '/api/admin/forums', { token: admin, body: { type: 'f', name: 'Boşta', pid: 999 } });
+  let idx = await ok('GET', '/api/index');
+  const cat = idx.categories.find((x) => x.fid === c.fid);
+  assert.deepEqual(cat.forums.map((x) => x.name), ['Yeni Forum', 'İkinci Forum']);
+  await ok('POST', `/api/admin/forums/${f2.fid}/up`, { token: admin });
+  idx = await ok('GET', '/api/index');
+  assert.deepEqual(idx.categories.find((x) => x.fid === c.fid).forums.map((x) => x.name), ['İkinci Forum', 'Yeni Forum']);
+  await ok('POST', `/api/admin/forums/${f.fid}/edit`, { token: admin, body: { name: 'Adı Değişti', pid: f2.fid } });
+  await failsWith(400, 'POST', `/api/admin/forums/${f2.fid}/edit`, { token: admin, body: { pid: f.fid } });   // kendi altına
+  assert.equal((await ok('GET', `/api/forum/${f.fid}`)).forum.breadcrumb.map((x) => x.name).join('>'), 'Yeni Kategori>İkinci Forum>Adı Değişti');
+  await ok('POST', `/api/forum/${f.fid}/newthread`, { token: ali, body: { subject: 'Silinmesin', message: 'içerik var' } });
+  await failsWith(409, 'POST', `/api/admin/forums/${f2.fid}/delete`, { token: admin });   // alt forum var
+  await failsWith(409, 'POST', `/api/admin/forums/${f.fid}/delete`, { token: admin });    // konu var
+  const t = (await ok('GET', `/api/forum/${f.fid}`)).threads[0];
+  await ok('POST', `/api/thread/${t.tid}/moderate`, { token: admin, body: { action: 'move', fid: 3 } });
+  await ok('POST', `/api/admin/forums/${f.fid}/delete`, { token: admin });
+  await ok('POST', `/api/admin/forums/${f2.fid}/delete`, { token: admin });
+  await ok('POST', `/api/admin/forums/${c.fid}/delete`, { token: admin });
+  assert.ok(!(await ok('GET', '/api/index')).categories.some((x) => x.fid === c.fid));
+});
+
+test('yönetim: gruplar, izinler, forum bazlı izin, üyeyi moderatör yapma', async () => {
+  const gizli = (await ok('POST', '/api/admin/forums', { token: admin, body: { type: 'f', name: 'Ekip Odası', pid: 1 } })).fid;
+  // misafir ve üyeler göremesin, moderatörler görsün
+  await ok('POST', `/api/admin/forums/${gizli}/perms`, { token: admin, body: { gid: 1, canView: false } });
+  await ok('POST', `/api/admin/forums/${gizli}/perms`, { token: admin, body: { gid: 2, canView: false } });
+  await failsWith(401, 'GET', `/api/forum/${gizli}`);
+  await failsWith(403, 'GET', `/api/forum/${gizli}`, { token: ali });
+  assert.ok(!(await ok('GET', '/api/index', { token: ali })).categories.flatMap((c) => c.forums).some((f) => f.fid === gizli));
+  const t = await ok('POST', `/api/forum/${gizli}/newthread`, { token: admin, body: { subject: 'Ekip konusu', message: 'gizli' } });
+  await failsWith(403, 'GET', `/api/thread/${t.tid}`, { token: ali });
+  assert.equal((await ok('GET', '/api/search?q=gizli', { token: ali })).results.length, 0);
+  // ali'yi moderatör yap → görür
+  const aliUid = (await ok('GET', '/api/me', { token: ali })).uid;
+  await failsWith(403, 'POST', `/api/admin/users/${aliUid}/group`, { token: veli, body: { gid: 3 } });
+  await failsWith(400, 'POST', '/api/admin/users/1/group', { token: admin, body: { gid: 2 } });   // kendini
+  assert.equal((await ok('POST', `/api/admin/users/${aliUid}/group`, { token: admin, body: { gid: 3 } })).groupName, 'Moderatör');
+  await ok('GET', `/api/thread/${t.tid}`, { token: ali });
+  await ok('GET', '/api/modcp', { token: ali });
+  await ok('POST', `/api/admin/users/${aliUid}/group`, { token: admin, body: { gid: 2 } });
+  // sadece okuma forumu: üyeler konu açamasın ama yanıt verebilsin
+  await ok('POST', '/api/admin/forums/2/perms', { token: admin, body: { gid: 2, canPostThreads: false } });
+  await failsWith(403, 'POST', '/api/forum/2/newthread', { token: veli, body: { subject: 'Olmamalı', message: 'yasak' } });
+  assert.equal((await ok('GET', '/api/forum/2', { token: veli })).forum.canPostThreads, false);
+  await ok('POST', '/api/admin/forums/2/perms', { token: admin, body: { gid: 2, reset: true } });
+  // özel grup: ÖM gönderemeyen "Çaylak"
+  const gs = (await ok('POST', '/api/admin/groups', { token: admin, body: { name: 'Çaylak', color: '#888888' } })).groups;
+  const cay = gs.find((g) => g.name === 'Çaylak');
+  assert.equal(cay.canPm, true);
+  await ok('POST', `/api/admin/groups/${cay.gid}/edit`, { token: admin, body: { canPm: false } });
+  const yeni = await reg('caylak1');
+  await ok('POST', `/api/admin/users/${yeni.user.uid}/group`, { token: admin, body: { gid: cay.gid } });
+  await failsWith(403, 'POST', '/api/pm/send', { token: yeni.token, body: { to: 'ali', message: 'merhaba' } });
+  assert.equal((await ok('GET', `/api/user/${yeni.user.uid}`)).groupName, 'Çaylak');
+  await failsWith(400, 'POST', '/api/admin/groups/4/edit', { token: admin, body: { canView: false } });
+  await failsWith(400, 'POST', '/api/admin/groups/2/delete', { token: admin });
+  await ok('POST', `/api/admin/groups/${cay.gid}/delete`, { token: admin });
+  assert.equal((await ok('GET', `/api/user/${yeni.user.uid}`)).groupName, 'Üye');
+  await ok('POST', `/api/admin/forums/${gizli}/delete`, { token: admin }).catch(() => {});
+});
+
+test('yönetim: duyurular ve genel ayarlar (kapalı forum, kayıt, flood)', async () => {
+  const an = await ok('POST', '/api/admin/announcements', { token: admin, body: { subject: 'Bakım duyurusu', message: 'Cumartesi bakım var', days: 7 } });
+  const aid = an.announcements[0].aid;
+  assert.equal((await ok('GET', '/api/forum/3')).announcements[0].subject, 'Bakım duyurusu');
+  assert.equal((await ok('GET', '/api/index')).announcements.length, 1);
+  await ok('POST', '/api/admin/announcements', { token: admin, body: { subject: 'Sohbet kuralı', message: 'sadece burada', fid: 3 } });
+  assert.equal((await ok('GET', '/api/forum/3')).announcements.length, 2);
+  assert.equal((await ok('GET', '/api/forum/5')).announcements.length, 1);
+  assert.equal((await ok('GET', `/api/announcement/${aid}`)).message, 'Cumartesi bakım var');
+  await failsWith(403, 'POST', '/api/admin/announcements', { token: ali, body: { subject: 'x', message: 'y' } });
+  for (const a of (await ok('GET', '/api/admin', { token: admin })).announcements)
+    await ok('POST', `/api/admin/announcements/${a.aid}/delete`, { token: admin });
+  // ayarlar
+  await failsWith(400, 'POST', '/api/admin/settings', { token: admin, body: { floodSeconds: -3 } });
+  await ok('POST', '/api/admin/settings', { token: admin, body: { boardName: 'Test Forumu', registration: false, minMessageLength: 5 } });
+  assert.equal((await ok('GET', '/api/info')).name, 'Test Forumu');
+  assert.equal((await ok('GET', '/api/info')).canRegister, false);
+  assert.equal((await register('kayitolamaz')).status, 403);
+  await failsWith(400, 'POST', '/api/thread/2/reply', { token: veli, body: { message: 'kısa' } });
+  await ok('POST', '/api/admin/settings', { token: admin, body: { closed: true, closedMessage: 'Bakımdayız' } });
+  const cl = await failsWith(503, 'GET', '/api/index', { token: veli });
+  assert.equal(cl.error, 'Bakımdayız');
+  assert.equal((await ok('GET', '/api/info')).closed, true);
+  await ok('GET', '/api/index', { token: admin });   // yönetici girebilir
+  await ok('POST', '/api/login', { body: { username: 'admin', password: 'admin-test-123' } });
+  await ok('POST', '/api/admin/settings', { token: admin, body: { closed: false, registration: true, boardName: '', minMessageLength: 2 } });
+  await ok('GET', '/api/index', { token: veli });
+});
