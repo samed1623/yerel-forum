@@ -6,6 +6,7 @@ const fs = require('fs');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
+const mailer = require('./mailer');
 
 const PORT = Number(process.env.PORT) || 3000;
 const FORUM_NAME = process.env.FORUM_NAME || 'Mahalle Forumu';
@@ -16,6 +17,9 @@ const MAX_UPLOAD = 5 * 1024 * 1024;
 const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
 const PER_PAGE = 20;
 const ONLINE_MS = 15 * 60 * 1000;
+const floodSeconds = () => Number(process.env.FLOOD_SECONDS ?? 15);      // iki mesaj arası en az süre (moderatörler hariç)
+const requireEmailVerify = () => process.env.REQUIRE_EMAIL_VERIFY === '1';   // SMTP ayarlıysa yeni üyeler e-postayı doğrulamadan yazamaz
+const NAME_CHANGE_DAYS = Number(process.env.NAME_CHANGE_DAYS ?? 30);
 
 // MyBB'deki gibi kullanıcı grupları ve mesaj sayısına göre rütbeler
 const GROUPS = {
@@ -70,7 +74,15 @@ db.subs = db.subs || [];          // konu abonelikleri: { uid, tid, dateline }
 db.next.pollid = db.next.pollid || 1;
 db.reputation = db.reputation || [];
 db.next.pmid = db.next.pmid || 1;
-for (const u of db.users) { u.avatar = u.avatar || ''; u.signature = u.signature || ''; }
+for (const u of db.users) {
+  u.avatar = u.avatar || ''; u.signature = u.signature || '';
+  u.profile = u.profile || { location: '', birthday: '', website: '', bio: '' };
+  u.customTitle = u.customTitle || '';
+  u.buddies = u.buddies || []; u.ignored = u.ignored || [];
+  u.invisible = !!u.invisible;
+  u.prefs = u.prefs || { ppp: 20, tpp: 20 };
+  if (u.emailVerified === undefined) u.emailVerified = true;   // eski üyeler doğrulanmış sayılır
+}
 
 function writeNow() {
   clearTimeout(saveTimer); saveTimer = null;
@@ -104,13 +116,14 @@ const repOf = (uid) => db.reputation.filter((x) => x.uid === uid).reduce((a, x) 
 function publicUser(u, full = false) {
   if (!u) return null;
   const r = rankOf(u);
-  const o = { uid: u.uid, username: u.username, usertitle: r.usertitle, stars: r.stars, postnum: r.postnum,
+  const o = { uid: u.uid, username: u.username, usertitle: u.customTitle || r.usertitle, stars: r.stars, postnum: r.postnum,
     regdate: u.regdate, groupName: r.group.name, groupColor: r.group.color, isMod: isMod(u),
     avatar: u.avatar || '', signature: u.signature || '', reputation: repOf(u.uid) };
   if (full) {
     o.threadnum = db.threads.filter((t) => t.uid === u.uid).length;
-    o.lastactive = u.lastactive;
-    o.online = now() - (u.lastactive || 0) < ONLINE_MS;
+    o.lastactive = u.invisible ? 0 : u.lastactive;
+    o.online = !u.invisible && now() - (u.lastactive || 0) < ONLINE_MS;
+    o.profile = u.profile;
   }
   return o;
 }
@@ -157,10 +170,10 @@ function breadcrumb(fid) {
   return out;
 }
 
-function pageOf(list, page) {
-  const pages = Math.max(1, Math.ceil(list.length / PER_PAGE));
+function pageOf(list, page, size = PER_PAGE) {
+  const pages = Math.max(1, Math.ceil(list.length / size));
   const p = Math.min(Math.max(1, page || 1), pages);
-  return { items: list.slice((p - 1) * PER_PAGE, p * PER_PAGE), page: p, pages };
+  return { items: list.slice((p - 1) * size, p * size), page: p, pages, size };
 }
 
 // ---------- HTTP yardımcıları ----------
@@ -240,23 +253,105 @@ function newSession(u) {
   return { token, user: publicUser(u, true) };
 }
 
+// ---------- Güvenlik yardımcıları ----------
+const clientIp = (req) => String(req.headers['x-forwarded-for'] || req.socket.remoteAddress || '').split(',')[0].trim();
+
+// Şifre deneme sınırı: aynı ad+IP için 15 dakikada 5 hatalı deneme → 15 dakika kilit
+const loginFails = new Map();
+function checkLoginLock(key) {
+  const f = loginFails.get(key);
+  if (f && f.until > now()) fail(429, `Çok fazla hatalı deneme. ${Math.ceil((f.until - now()) / 60000)} dakika sonra tekrar dene.`);
+}
+function loginFailed(key) {
+  const f = loginFails.get(key) || { n: 0, first: now(), until: 0 };
+  if (now() - f.first > 15 * 60000) { f.n = 0; f.first = now(); }
+  f.n++;
+  if (f.n >= 5) { f.until = now() + 15 * 60000; f.n = 0; f.first = now(); }
+  loginFails.set(key, f);
+}
+
+// Basit bot koruması: toplama sorusu (10 dk geçerli, tek kullanımlık)
+const captchas = new Map();
+function newCaptcha() {
+  for (const [k, v] of captchas) if (v.exp < now()) captchas.delete(k);
+  const a = crypto.randomInt(2, 10), b = crypto.randomInt(2, 10);
+  const id = crypto.randomBytes(8).toString('hex');
+  captchas.set(id, { answer: a + b, exp: now() + 10 * 60000 });
+  return { id, question: `${a} + ${b} = ?` };
+}
+function checkCaptcha(id, answer) {
+  const c = captchas.get(String(id || ''));
+  captchas.delete(String(id || ''));
+  if (!c || c.exp < now() || Number(answer) !== c.answer) fail(400, 'Güvenlik sorusunun cevabı yanlış');
+}
+
+// Flood koruması
+function floodCheck(u) {
+  if (isMod(u) || floodSeconds() <= 0) return;
+  const wait = Math.ceil(((u.lastPostTime || 0) + floodSeconds() * 1000 - now()) / 1000);
+  if (wait > 0) fail(429, `Çok hızlı yazıyorsun. ${wait} saniye bekle.`);
+}
+const markPosted = (u) => { u.lastPostTime = now(); };
+
+// E-posta doğrulaması gerekiyorsa yazmayı engelle
+function requirePoster(req) {
+  const u = requireUser(req);
+  if (!u.emailVerified) fail(403, 'Yazabilmek için önce e-posta adresini doğrula (KP → Hesap).');
+  return u;
+}
+
+function makeCode() { return String(crypto.randomInt(100000, 1000000)); }
+async function mailOrFail(to, subject, text) {
+  try { await mailer.sendMail(to, subject, text); } catch (e) { fail(502, 'E-posta gönderilemedi: ' + e.message); }
+}
+
+async function saveImage(req) {
+  let type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  let buf = await readRaw(req, MAX_UPLOAD + 64 * 1024);
+  if (type === 'multipart/form-data') {
+    const part = multipartFile(req.headers['content-type'], buf, 'file') || fail(400, 'Dosya alınamadı');
+    type = part.type; buf = part.data;
+  }
+  if (buf.length > MAX_UPLOAD) fail(413, 'Dosya en fazla 5 MB olabilir');
+  const ext = IMAGE_TYPES[type] || fail(415, 'Sadece JPG, PNG, GIF veya WEBP resim yüklenebilir');
+  if (buf.length < 16) fail(400, 'Dosya boş');
+  const sig = buf.subarray(0, 12).toString('hex');
+  const ok = (ext === 'jpg' && sig.startsWith('ffd8ff')) || (ext === 'png' && sig.startsWith('89504e47')) ||
+    (ext === 'gif' && sig.startsWith('47494638')) || (ext === 'webp' && sig.startsWith('52494646') && buf.subarray(8, 12).toString() === 'WEBP');
+  if (!ok) fail(415, 'Dosya içeriği resim değil');
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const name = `${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0];
+  return `${proto}://${req.headers.host}/uploads/${name}`;
+}
+
+const findByName = (name) => db.users.find((x) => sameName(x.username, clean(name, 30)));
+
 // ---------- API ----------
 async function api(req, url) {
   const p = url.pathname, M = req.method, page = Number(url.searchParams.get('page')) || 1;
   let m;
 
-  if (M === 'GET' && p === '/api/info') return { name: FORUM_NAME, software: 'yerel-forum', version: 2, canRegister: true };
+  if (M === 'GET' && p === '/api/info') {
+    return { name: FORUM_NAME, software: 'yerel-forum', version: 3, canRegister: true, captcha: true,
+      email: mailer.enabled(), requireEmail: mailer.enabled() && requireEmailVerify(), floodSeconds: floodSeconds() };
+  }
+
+  if (M === 'GET' && p === '/api/captcha') return newCaptcha();
 
   if (M === 'GET' && p === '/api/index') {
     const me = currentUser(req);
     const cats = childForums(0).filter((f) => f.type === 'c');
-    const online = db.users.filter((u) => now() - (u.lastactive || 0) < ONLINE_MS).map((u) => publicUser(u));
+    const online = db.users.filter((u) => now() - (u.lastactive || 0) < ONLINE_MS && (!u.invisible || isMod(me) || (me && me.uid === u.uid)))
+      .map((u) => publicUser(u));
     const newest = db.users.reduce((a, u) => (!a || u.regdate > a.regdate ? u : a), null);
     return {
       categories: cats.map((c) => ({ fid: c.fid, name: c.name, description: c.description, forums: childForums(c.fid).map(forumOut) })),
       stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
         newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
       online,
+      onlineBuddies: me ? online.filter((x) => me.buddies.includes(x.uid)) : [],
       unreadPms: me ? db.pms.filter((x) => x.uid === me.uid && x.folder === 1 && !x.read).length : 0,
       latest: db.threads.map(threadOut).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline).slice(0, 5)
         .map((t) => ({ ...t, forumName: forumName(t.fid) })),
@@ -267,7 +362,8 @@ async function api(req, url) {
     const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
     const list = db.threads.filter((t) => t.fid === f.fid).map(threadOut)
       .sort((a, b) => (b.sticky - a.sticky) || (b.lastpost.dateline - a.lastpost.dateline));
-    const pg = pageOf(list, page);
+    const fu = currentUser(req);
+    const pg = pageOf(list, page, (fu && fu.prefs.tpp) || PER_PAGE);
     return { forum: { fid: f.fid, name: f.name, description: f.description, breadcrumb: breadcrumb(f.fid) },
       subforums: childForums(f.fid).map(forumOut), threads: pg.items, page: pg.page, pages: pg.pages };
   }
@@ -276,16 +372,18 @@ async function api(req, url) {
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
     const u = currentUser(req), mod = isMod(u);
     t.views++; save();
-    const pg = pageOf(postsOf(t.tid), page);
-    return { thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod),
+    const pg = pageOf(postsOf(t.tid), page, (u && u.prefs.ppp) || PER_PAGE);
+    return { perPage: pg.size, thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod),
       subscribed: !!u && isSubscribed(u.uid, t.tid) },
       poll: pollOut(t, u),
-      posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod) })),
+      posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod),
+        ignored: !!u && u.ignored.includes(x.uid) })),
       page: pg.page, pages: pg.pages };
   }
 
   if (M === 'POST' && (m = p.match(/^\/api\/forum\/(\d+)\/newthread$/))) {
-    const u = requireUser(req), b = await readBody(req);
+    const u = requirePoster(req), b = await readBody(req);
+    floodCheck(u);
     const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
     const subject = clean(b.subject, 120), message = clean(b.message, 20000);
     if (subject.length < 3) fail(400, 'Konu başlığı en az 3 karakter olmalı');
@@ -304,19 +402,22 @@ async function api(req, url) {
     db.threads.push(t);
     db.posts.push({ pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message });
     subscribe(u.uid, t.tid);   // MyBB varsayılanı: kendi konuna abone olursun
+    markPosted(u);
     save();
     return threadOut(t);
   }
 
   if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/reply$/))) {
-    const u = requireUser(req), b = await readBody(req);
+    const u = requirePoster(req), b = await readBody(req);
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
-    if (t.closed && u.usergroup === 2) fail(403, 'Bu konu kilitli');
+    if (t.closed && !isMod(u)) fail(403, 'Bu konu kilitli');
+    floodCheck(u);
     const message = clean(b.message, 20000);
     if (message.length < 2) fail(400, 'Mesaj çok kısa');
     const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message };
     db.posts.push(post);
     if (b.subscribe !== false && !isSubscribed(u.uid, t.tid)) subscribe(u.uid, t.tid);
+    markPosted(u);
     save();
     return { ...post, author: publicUser(u) };
   }
@@ -455,28 +556,11 @@ async function api(req, url) {
 
   // ---------- Resim yükleme ----------
   if (M === 'POST' && p === '/api/upload') {
-    requireUser(req);
-    let type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
-    let buf = await readRaw(req, MAX_UPLOAD + 64 * 1024);
-    if (type === 'multipart/form-data') {
-      // Uygulama (ve MyBB köprüsü) "file" alanıyla multipart gönderir
-      const part = multipartFile(req.headers['content-type'], buf, 'file') || fail(400, 'Dosya alınamadı');
-      type = part.type; buf = part.data;
-    }
-    if (buf.length > MAX_UPLOAD) fail(413, 'Dosya en fazla 5 MB olabilir');
-    const ext = IMAGE_TYPES[type] || fail(415, 'Sadece JPG, PNG, GIF veya WEBP resim yüklenebilir');
-    if (buf.length < 16) fail(400, 'Dosya boş');
-    const sig = buf.subarray(0, 12).toString('hex');
-    const ok = (ext === 'jpg' && sig.startsWith('ffd8ff')) || (ext === 'png' && sig.startsWith('89504e47')) ||
-      (ext === 'gif' && sig.startsWith('47494638')) || (ext === 'webp' && sig.startsWith('52494646') && buf.subarray(8, 12).toString() === 'WEBP');
-    if (!ok) fail(415, 'Dosya içeriği resim değil');
-    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-    const name = `${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
-    fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
-    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0];
-    const url2 = `${proto}://${req.headers.host}/uploads/${name}`;
+    requirePoster(req);
+    const url2 = await saveImage(req);
     return { url: url2, bbcode: `[img]${url2}[/img]` };
   }
+
 
   // ---------- Üye listesi (memberlist.php) ----------
   if (M === 'GET' && p === '/api/members') {
@@ -499,9 +583,176 @@ async function api(req, url) {
       if (a && !/^https?:\/\/\S+$/i.test(a)) fail(400, 'Avatar adresi http:// veya https:// ile başlamalı');
       u.avatar = a;
     }
+    if (b.customTitle !== undefined) {
+      const t = clean(b.customTitle, 40);
+      if (t && !isMod(u) && rankOf(u).postnum < 50) fail(403, 'Özel unvan için en az 50 mesaj gerekir');
+      u.customTitle = t;
+    }
+    if (b.profile && typeof b.profile === 'object') {
+      const pr = b.profile;
+      if (pr.website !== undefined) {
+        const w = clean(pr.website, 200);
+        if (w && !/^https?:\/\/\S+$/i.test(w)) fail(400, 'Web sitesi http:// veya https:// ile başlamalı');
+        u.profile.website = w;
+      }
+      if (pr.birthday !== undefined) {
+        const d = clean(pr.birthday, 10);
+        if (d && !(/^\d{4}-\d{2}-\d{2}$/.test(d) && !isNaN(Date.parse(d)) && Date.parse(d) < now())) fail(400, 'Doğum tarihi YYYY-AA-GG biçiminde olmalı');
+        u.profile.birthday = d;
+      }
+      if (pr.location !== undefined) u.profile.location = clean(pr.location, 60);
+      if (pr.bio !== undefined) u.profile.bio = clean(pr.bio, 1000);
+    }
     save();
     return publicUser(u, true);
   }
+
+  // Avatar yükleme (dosya)
+  if (M === 'POST' && p === '/api/ucp/avatar') {
+    const u = requireUser(req);
+    u.avatar = await saveImage(req); save();
+    return publicUser(u, true);
+  }
+
+  // Şifre değiştirme: diğer oturumlar kapanır
+  if (M === 'POST' && p === '/api/ucp/password') {
+    const u = requireUser(req), b = await readBody(req);
+    const cur = String(b.current || ''), next = String(b.password || '');
+    if (!crypto.timingSafeEqual(Buffer.from(hashPw(cur, u.salt), 'hex'), Buffer.from(u.hash, 'hex'))) fail(403, 'Mevcut şifre yanlış');
+    if (next.length < 6) fail(400, 'Yeni şifre en az 6 karakter olmalı');
+    u.salt = crypto.randomBytes(8).toString('hex'); u.hash = hashPw(next, u.salt);
+    const mine = (req.headers.authorization || '').replace(/^Bearer /, '');
+    for (const k of Object.keys(db.sessions)) if (db.sessions[k] === u.uid && k !== mine) delete db.sessions[k];
+    save();
+    return { ok: true };
+  }
+
+  // Kullanıcı adı değiştirme (şifre onayı, NAME_CHANGE_DAYS günde bir)
+  if (M === 'POST' && p === '/api/ucp/username') {
+    const u = requireUser(req), b = await readBody(req);
+    if (!crypto.timingSafeEqual(Buffer.from(hashPw(String(b.password || ''), u.salt), 'hex'), Buffer.from(u.hash, 'hex'))) fail(403, 'Şifre yanlış');
+    const name = clean(b.username, 20);
+    if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(name)) fail(400, 'Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir');
+    if (db.users.some((x) => x.uid !== u.uid && sameName(x.username, name))) fail(409, 'Bu kullanıcı adı alınmış');
+    const last = u.nameChangedAt || 0;
+    if (!isMod(u) && now() - last < NAME_CHANGE_DAYS * 864e5) fail(429, `Kullanıcı adını ${NAME_CHANGE_DAYS} günde bir değiştirebilirsin`);
+    const old = u.username;
+    u.username = name; u.nameChangedAt = now();
+    (u.nameHistory = u.nameHistory || []).push({ name: old, until: now() });
+    for (const x of db.posts) if (x.uid === u.uid) x.username = name;
+    for (const x of db.threads) if (x.uid === u.uid) x.username = name;
+    save();
+    return publicUser(u, true);
+  }
+
+  // Tercihler + görünmezlik
+  if (M === 'POST' && p === '/api/ucp/prefs') {
+    const u = requireUser(req), b = await readBody(req);
+    const allowed = [10, 15, 20, 25, 30, 50];
+    if (b.ppp !== undefined) { if (!allowed.includes(Number(b.ppp))) fail(400, 'Geçersiz sayfa boyutu'); u.prefs.ppp = Number(b.ppp); }
+    if (b.tpp !== undefined) { if (!allowed.includes(Number(b.tpp))) fail(400, 'Geçersiz sayfa boyutu'); u.prefs.tpp = Number(b.tpp); }
+    if (b.invisible !== undefined) u.invisible = !!b.invisible;
+    save();
+    return { prefs: u.prefs, invisible: u.invisible };
+  }
+
+  // Arkadaş ve engel listeleri
+  if (M === 'GET' && p === '/api/ucp/lists') {
+    const u = requireUser(req);
+    const map = (ids) => ids.map(userById).filter(Boolean).map((x) => publicUser(x, true));
+    return { buddies: map(u.buddies), ignored: map(u.ignored), prefs: u.prefs, invisible: u.invisible, emailVerified: u.emailVerified, email: u.email || '' };
+  }
+  if (M === 'POST' && (m = p.match(/^\/api\/user\/(\d+)\/(buddy|ignore)$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    if (t.uid === u.uid) fail(400, 'Kendini ekleyemezsin');
+    const key = m[2] === 'buddy' ? 'buddies' : 'ignored';
+    const other = key === 'buddies' ? 'ignored' : 'buddies';
+    u[key] = u[key].filter((x) => x !== t.uid);
+    if (b.on !== false) { u[key].push(t.uid); u[other] = u[other].filter((x) => x !== t.uid); }
+    save();
+    return { buddies: u.buddies, ignored: u.ignored };
+  }
+
+  // Üyenin mesajları / konuları
+  if (M === 'GET' && (m = p.match(/^\/api\/user\/(\d+)\/(posts|threads)$/))) {
+    const t = userById(Number(m[1])) || fail(404, 'Üye bulunamadı');
+    let results;
+    if (m[2] === 'threads') {
+      results = db.threads.filter((x) => x.uid === t.uid).sort((a, b) => b.dateline - a.dateline).map((x) => {
+        const first = postsOf(x.tid)[0] || { message: '', pid: 0 };
+        return { tid: x.tid, pid: first.pid, subject: x.subject, fid: x.fid, forumName: forumName(x.fid), uid: t.uid, username: t.username,
+          dateline: x.dateline, snippet: first.message.replace(/\[[^\]]*\]/g, '').slice(0, 160) };
+      });
+    } else {
+      results = db.posts.filter((x) => x.uid === t.uid).sort((a, b) => b.dateline - a.dateline).map((x) => {
+        const th = db.threads.find((y) => y.tid === x.tid) || {};
+        return { tid: x.tid, pid: x.pid, subject: th.subject || '', fid: th.fid || 0, forumName: forumName(th.fid), uid: t.uid,
+          username: t.username, dateline: x.dateline, snippet: x.message.replace(/\[[^\]]*\]/g, '').slice(0, 160) };
+      });
+    }
+    const pg = pageOf(results, page);
+    return { query: t.username, results: pg.items, page: pg.page, pages: pg.pages, total: results.length };
+  }
+
+  // ---------- E-posta: doğrulama ve şifre sıfırlama ----------
+  if (M === 'POST' && p === '/api/verify/send') {
+    const u = requireUser(req), b = await readBody(req);
+    if (!mailer.enabled()) fail(503, 'Bu sunucuda e-posta ayarlı değil');
+    if (b.email !== undefined) {
+      const e = clean(b.email, 120);
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e)) fail(400, 'Geçersiz e-posta adresi');
+      if (db.users.some((x) => x.uid !== u.uid && lower(x.email || '') === lower(e))) fail(409, 'Bu e-posta başka bir hesapta kayıtlı');
+      u.email = e; u.emailVerified = false;
+    }
+    if (!u.email) fail(400, 'Önce e-posta adresini gir');
+    if ((u.verifySentAt || 0) > now() - 60000) fail(429, 'Bir dakika sonra tekrar dene');
+    u.verifyCode = makeCode(); u.verifySentAt = now(); u.verifyTries = 0; save();
+    await mailOrFail(u.email, `${FORUM_NAME} - e-posta doğrulama kodu`,
+      `Merhaba ${u.username},\n\nE-posta doğrulama kodun: ${u.verifyCode}\n\nBu kodu uygulamada KP → Hesap bölümüne gir.`);
+    return { ok: true, email: u.email };
+  }
+  if (M === 'POST' && p === '/api/verify') {
+    const u = requireUser(req), b = await readBody(req);
+    if (!u.verifyCode) fail(400, 'Önce kod iste');
+    if ((u.verifyTries = (u.verifyTries || 0) + 1) > 5) { u.verifyCode = null; save(); fail(429, 'Çok fazla hatalı deneme, yeni kod iste'); }
+    if (String(b.code || '').trim() !== u.verifyCode) { save(); fail(400, 'Kod yanlış'); }
+    u.emailVerified = true; u.verifyCode = null; save();
+    return { ok: true };
+  }
+  if (M === 'POST' && p === '/api/lostpw') {
+    const b = await readBody(req);
+    if (!mailer.enabled()) fail(503, 'Bu sunucuda e-posta ayarlı değil; şifre sıfırlamak için yöneticine başvur');
+    const key = 'lost:' + clientIp(req); checkLoginLock(key);
+    const q = clean(b.username || b.email, 120);
+    const u = db.users.find((x) => sameName(x.username, q) || (x.email && lower(x.email) === lower(q)));
+    // Hesabın var olup olmadığını belli etme
+    if (u && u.email && (u.resetSentAt || 0) < now() - 60000) {
+      u.resetCode = makeCode(); u.resetSentAt = now(); u.resetTries = 0; save();
+      await mailOrFail(u.email, `${FORUM_NAME} - şifre sıfırlama kodu`,
+        `Merhaba ${u.username},\n\nŞifre sıfırlama kodun: ${u.resetCode}\n\nBu kod 30 dakika geçerlidir. Bu isteği sen yapmadıysan bu e-postayı yok say.`);
+    }
+    return { ok: true, message: 'Bu kullanıcıya kayıtlı bir e-posta varsa sıfırlama kodu gönderildi.' };
+  }
+  if (M === 'POST' && p === '/api/resetpw') {
+    const b = await readBody(req);
+    const key = 'reset:' + clientIp(req); checkLoginLock(key);
+    const u = findByName(b.username);
+    const valid = u && u.resetCode && (u.resetSentAt || 0) > now() - 30 * 60000 && String(b.code || '').trim() === u.resetCode;
+    if (!valid) {
+      loginFailed(key);
+      if (u && u.resetCode && (u.resetTries = (u.resetTries || 0) + 1) >= 5) u.resetCode = null;
+      save();
+      fail(400, 'Kod yanlış veya süresi dolmuş');
+    }
+    if (String(b.password || '').length < 6) fail(400, 'Yeni şifre en az 6 karakter olmalı');
+    u.salt = crypto.randomBytes(8).toString('hex'); u.hash = hashPw(String(b.password), u.salt);
+    u.resetCode = null;
+    for (const k of Object.keys(db.sessions)) if (db.sessions[k] === u.uid) delete db.sessions[k];
+    u.lastactive = now();
+    return newSession(u);
+  }
+
 
   // ---------- İtibar (reputation.php) ----------
   if (M === 'POST' && (m = p.match(/^\/api\/user\/(\d+)\/rep$/))) {
@@ -549,9 +800,12 @@ async function api(req, url) {
   }
 
   if (M === 'POST' && p === '/api/pm/send') {
-    const u = requireUser(req), b = await readBody(req);
+    const u = requirePoster(req), b = await readBody(req);
     const to = db.users.find((x) => sameName(x.username, clean(b.to, 30))) || fail(404, 'Alıcı bulunamadı');
     if (to.uid === u.uid) fail(400, 'Kendine mesaj gönderemezsin');
+    if (to.ignored.includes(u.uid)) fail(403, 'Bu üye senden özel mesaj almıyor');
+    floodCheck(u);
+    markPosted(u);
     const subject = clean(b.subject, 120) || '[Konusuz]', message = clean(b.message, 10000);
     if (message.length < 1) fail(400, 'Mesaj boş olamaz');
     const t = now();
@@ -572,21 +826,37 @@ async function api(req, url) {
 
   if (M === 'POST' && p === '/api/register') {
     const b = await readBody(req);
-    const username = clean(b.username, 20), password = String(b.password || '');
+    const key = 'reg:' + clientIp(req); checkLoginLock(key);
+    const username = clean(b.username, 20), password = String(b.password || ''), email = clean(b.email, 120);
     if (!/^[\p{L}\p{N}_.-]{3,20}$/u.test(username)) fail(400, 'Kullanıcı adı 3-20 karakter; harf, rakam, _ . - olabilir');
     if (password.length < 6) fail(400, 'Şifre en az 6 karakter olmalı');
+    try { checkCaptcha(b.captchaId, b.captchaAnswer); } catch (e) { loginFailed(key); throw e; }
     if (db.users.some((u) => sameName(u.username, username))) fail(409, 'Bu kullanıcı adı alınmış');
+    const needMail = mailer.enabled() && requireEmailVerify();
+    if (email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) fail(400, 'Geçersiz e-posta adresi');
+    if (needMail && !email) fail(400, 'E-posta adresi gerekli');
+    if (email && db.users.some((u) => lower(u.email || '') === lower(email))) fail(409, 'Bu e-posta başka bir hesapta kayıtlı');
     const salt = crypto.randomBytes(8).toString('hex');
-    const u = { uid: db.next.uid++, username, email: clean(b.email, 120), salt, hash: hashPw(password, salt), usergroup: 2, regdate: now(), lastactive: now() };
+    const u = { uid: db.next.uid++, username, email, salt, hash: hashPw(password, salt), usergroup: 2, regdate: now(), lastactive: now(),
+      avatar: '', signature: '', profile: { location: '', birthday: '', website: '', bio: '' }, customTitle: '',
+      buddies: [], ignored: [], invisible: false, prefs: { ppp: 20, tpp: 20 }, emailVerified: !needMail };
     db.users.push(u);
+    if (needMail) {
+      u.verifyCode = makeCode(); u.verifySentAt = now();
+      mailer.sendMail(email, `${FORUM_NAME} - e-posta doğrulama kodu`,
+        `Merhaba ${username},\n\nHoş geldin! E-posta doğrulama kodun: ${u.verifyCode}\n\nBu kodu uygulamada KP → Hesap bölümüne gir.`).catch(() => {});
+    }
     return newSession(u);
   }
 
   if (M === 'POST' && p === '/api/login') {
     const b = await readBody(req);
+    const key = 'login:' + lower(clean(b.username, 20)) + '@' + clientIp(req);
+    checkLoginLock(key);
     const u = db.users.find((x) => sameName(x.username, clean(b.username, 20)));
     const ok = u && crypto.timingSafeEqual(Buffer.from(hashPw(String(b.password || ''), u.salt), 'hex'), Buffer.from(u.hash, 'hex'));
-    if (!ok) fail(401, 'Kullanıcı adı veya şifre hatalı');
+    if (!ok) { loginFailed(key); fail(401, 'Kullanıcı adı veya şifre hatalı'); }
+    loginFails.delete(key);
     u.lastactive = now();
     return newSession(u);
   }
