@@ -9,8 +9,11 @@ const crypto = require('crypto');
 
 const PORT = Number(process.env.PORT) || 3000;
 const FORUM_NAME = process.env.FORUM_NAME || 'Mahalle Forumu';
-const DATA_FILE = path.join(__dirname, 'data.json');
+const DATA_FILE = process.env.DATA_FILE || path.join(__dirname, 'data.json');
 const PUBLIC_DIR = path.join(__dirname, 'public');
+const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
+const MAX_UPLOAD = 5 * 1024 * 1024;
+const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
 const PER_PAGE = 20;
 const ONLINE_MS = 15 * 60 * 1000;
 
@@ -30,7 +33,7 @@ const hashPw = (pw, salt) => crypto.scryptSync(pw, salt, 32).toString('hex');
 
 function seed() {
   const t = now(), H = 3600e3;
-  const adminPw = crypto.randomBytes(6).toString('base64url');
+  const adminPw = process.env.ADMIN_PASSWORD || crypto.randomBytes(6).toString('base64url');
   const salt = crypto.randomBytes(8).toString('hex');
   console.log(`\n  İlk kurulum: yönetici hesabı → kullanıcı: admin  şifre: ${adminPw}\n  (Giriş yapıp ayarlardan değiştirmeyi unutma; bu şifre bir daha gösterilmez.)\n`);
   return {
@@ -62,18 +65,25 @@ let saveTimer = null;
 try { db = JSON.parse(fs.readFileSync(DATA_FILE, 'utf8')); } catch { db = seed(); save(); }
 // eski veri dosyalarını yeni alanlarla tamamla
 db.pms = db.pms || [];
+db.polls = db.polls || [];
+db.subs = db.subs || [];          // konu abonelikleri: { uid, tid, dateline }
+db.next.pollid = db.next.pollid || 1;
 db.reputation = db.reputation || [];
 db.next.pmid = db.next.pmid || 1;
 for (const u of db.users) { u.avatar = u.avatar || ''; u.signature = u.signature || ''; }
 
+function writeNow() {
+  clearTimeout(saveTimer); saveTimer = null;
+  const tmp = DATA_FILE + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
+  fs.renameSync(tmp, DATA_FILE);
+}
 function save() {
   clearTimeout(saveTimer);
-  saveTimer = setTimeout(() => {
-    const tmp = DATA_FILE + '.tmp';
-    fs.writeFileSync(tmp, JSON.stringify(db, null, 2));
-    fs.renameSync(tmp, DATA_FILE);
-  }, 200);
+  saveTimer = setTimeout(writeNow, 200);
 }
+// Kapatılırken bekleyen kaydı diske yaz
+for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => { if (saveTimer) writeNow(); process.exit(0); });
 
 // ---------- Türetilmiş bilgiler (küçük forum için anlık hesap) ----------
 const userById = (uid) => db.users.find((u) => u.uid === uid);
@@ -113,6 +123,22 @@ function threadOut(t) {
     lastpost: { uid: last.uid, username: last.username, dateline: last.dateline } };
 }
 
+const isSubscribed = (uid, tid) => db.subs.some((x) => x.uid === uid && x.tid === tid);
+function subscribe(uid, tid, on = true) {
+  db.subs = db.subs.filter((x) => !(x.uid === uid && x.tid === tid));
+  if (on) db.subs.push({ uid, tid, dateline: now() });
+}
+
+function pollOut(t, u) {
+  const pl = t.pollid && db.polls.find((x) => x.pollid === t.pollid);
+  if (!pl) return null;
+  const counts = pl.options.map((_, i) => pl.votes.filter((v) => v.option === i).length);
+  const voters = new Set(pl.votes.map((v) => v.uid));
+  return { pollid: pl.pollid, question: pl.question, options: pl.options, votes: counts, numvoters: voters.size,
+    multiple: !!pl.multiple, closed: !!pl.closed || !!t.closed,
+    myVotes: u ? pl.votes.filter((v) => v.uid === u.uid).map((v) => v.option) : [] };
+}
+
 function forumOut(f) {
   const fids = [f.fid, ...descendants(f.fid)];
   const threads = db.threads.filter((t) => fids.includes(t.fid));
@@ -149,6 +175,39 @@ function send(res, status, data) {
     'Access-Control-Allow-Methods': 'GET,POST,OPTIONS',
   });
   res.end(JSON.stringify(data));
+}
+
+function readRaw(req, max) {
+  return new Promise((resolve, reject) => {
+    let size = 0; const chunks = [];
+    req.on('data', (c) => { size += c.length; if (size > max) { reject(new HttpError(413, `Dosya en fazla ${Math.round(max / 1048576)} MB olabilir`)); req.destroy(); } else chunks.push(c); });
+    req.on('end', () => resolve(Buffer.concat(chunks)));
+    req.on('error', reject);
+  });
+}
+
+/** Basit multipart/form-data ayrıştırıcı: istenen alandaki dosyayı { type, data } olarak döndürür */
+function multipartFile(contentType, buf, field) {
+  const m = /boundary=(?:"([^"]+)"|([^;]+))/i.exec(contentType || '');
+  if (!m) return null;
+  const boundary = Buffer.from('--' + (m[1] || m[2]).trim());
+  let pos = buf.indexOf(boundary);
+  while (pos !== -1) {
+    const start = pos + boundary.length + 2;               // \r\n
+    const next = buf.indexOf(boundary, start);
+    if (next === -1) break;
+    const part = buf.subarray(start, next - 2);            // sondaki \r\n
+    const sep = part.indexOf('\r\n\r\n');
+    if (sep !== -1) {
+      const head = part.subarray(0, sep).toString('utf8');
+      if (new RegExp(`name="${field}"`, 'i').test(head) && /filename=/i.test(head)) {
+        const t = (/content-type:\s*([^\r\n;]+)/i.exec(head) || [])[1] || 'application/octet-stream';
+        return { type: t.trim().toLowerCase(), data: part.subarray(sep + 4) };
+      }
+    }
+    pos = next;
+  }
+  return null;
 }
 
 function readBody(req) {
@@ -218,7 +277,9 @@ async function api(req, url) {
     const u = currentUser(req), mod = isMod(u);
     t.views++; save();
     const pg = pageOf(postsOf(t.tid), page);
-    return { thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod) },
+    return { thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod),
+      subscribed: !!u && isSubscribed(u.uid, t.tid) },
+      poll: pollOut(t, u),
       posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod) })),
       page: pg.page, pages: pg.pages };
   }
@@ -229,9 +290,20 @@ async function api(req, url) {
     const subject = clean(b.subject, 120), message = clean(b.message, 20000);
     if (subject.length < 3) fail(400, 'Konu başlığı en az 3 karakter olmalı');
     if (message.length < 2) fail(400, 'Mesaj çok kısa');
-    const t = { tid: db.next.tid++, fid: f.fid, subject, uid: u.uid, username: u.username, dateline: now(), views: 0, sticky: 0, closed: 0 };
+    let poll = null;
+    if (b.poll && (b.poll.question || (b.poll.options || []).length)) {
+      const question = clean(b.poll.question, 200);
+      const options = (Array.isArray(b.poll.options) ? b.poll.options : []).map((o) => clean(o, 100)).filter(Boolean).slice(0, 20);
+      if (question.length < 3) fail(400, 'Anket sorusu en az 3 karakter olmalı');
+      if (options.length < 2) fail(400, 'Ankette en az 2 seçenek olmalı');
+      poll = { pollid: db.next.pollid++, question, options, multiple: !!b.poll.multiple, closed: 0, votes: [] };
+    }
+    const t = { tid: db.next.tid++, fid: f.fid, subject, uid: u.uid, username: u.username, dateline: now(), views: 0, sticky: 0, closed: 0,
+      pollid: poll ? poll.pollid : 0 };
+    if (poll) { poll.tid = t.tid; db.polls.push(poll); }
     db.threads.push(t);
     db.posts.push({ pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message });
+    subscribe(u.uid, t.tid);   // MyBB varsayılanı: kendi konuna abone olursun
     save();
     return threadOut(t);
   }
@@ -243,7 +315,9 @@ async function api(req, url) {
     const message = clean(b.message, 20000);
     if (message.length < 2) fail(400, 'Mesaj çok kısa');
     const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message };
-    db.posts.push(post); save();
+    db.posts.push(post);
+    if (b.subscribe !== false && !isSubscribed(u.uid, t.tid)) subscribe(u.uid, t.tid);
+    save();
     return { ...post, author: publicUser(u) };
   }
 
@@ -299,6 +373,8 @@ async function api(req, url) {
       case 'delete':
         db.posts = db.posts.filter((x) => x.tid !== t.tid);
         db.threads = db.threads.filter((x) => x.tid !== t.tid);
+        db.polls = db.polls.filter((x) => x.tid !== t.tid);
+        db.subs = db.subs.filter((x) => x.tid !== t.tid);
         save();
         return { deleted: true, fid: t.fid };
       default: fail(400, 'Geçersiz işlem');
@@ -307,6 +383,100 @@ async function api(req, url) {
     return { deleted: false, ...threadOut(t) };
   }
 
+
+
+  // ---------- Anket oyu (polls.php) ----------
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/vote$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    const pl = (t.pollid && db.polls.find((x) => x.pollid === t.pollid)) || fail(404, 'Bu konuda anket yok');
+    if (pl.closed || t.closed) fail(403, 'Anket kapalı');
+    if (pl.votes.some((v) => v.uid === u.uid)) fail(409, 'Bu ankette zaten oy kullandın');
+    let opts = [...new Set((Array.isArray(b.options) ? b.options : []).map(Number))].filter((i) => Number.isInteger(i) && i >= 0 && i < pl.options.length);
+    if (!opts.length) fail(400, 'Bir seçenek seç');
+    if (!pl.multiple) opts = opts.slice(0, 1);
+    for (const o of opts) pl.votes.push({ uid: u.uid, option: o, dateline: now() });
+    save();
+    return pollOut(t, u);
+  }
+
+  // ---------- Konu aboneliği (usercp2.php) ----------
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/subscribe$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    subscribe(u.uid, t.tid, b.on !== false); save();
+    return { subscribed: isSubscribed(u.uid, t.tid) };
+  }
+
+  if (M === 'GET' && p === '/api/subscriptions') {
+    const u = requireUser(req);
+    const list = db.subs.filter((x) => x.uid === u.uid).map((x) => db.threads.find((t) => t.tid === x.tid)).filter(Boolean)
+      .map((t) => ({ ...threadOut(t), forumName: forumName(t.fid) })).sort((a, b) => b.lastpost.dateline - a.lastpost.dateline);
+    return { threads: list };
+  }
+
+  // ---------- Bildirimler ----------
+  // since: istemcinin son baktığı zaman (ms). Sunucu durum tutmaz; aynı istek MyBB köprüsünde de çalışır.
+  if (M === 'GET' && p === '/api/notifications') {
+    const u = requireUser(req);
+    const since = Number(url.searchParams.get('since')) || now() - 7 * 864e5;
+    const items = [];
+    const myTids = new Set(db.subs.filter((x) => x.uid === u.uid).map((x) => x.tid));
+    const fresh = db.posts.filter((x) => x.dateline > since && x.uid !== u.uid);
+    // Abone olunan konulara yanıtlar (konu başına en sonuncusu)
+    const byThread = new Map();
+    for (const x of fresh) if (myTids.has(x.tid)) byThread.set(x.tid, x);
+    for (const [tid, x] of byThread) {
+      const t = db.threads.find((y) => y.tid === tid); if (!t) continue;
+      const n = fresh.filter((y) => y.tid === tid).length;
+      items.push({ type: 'reply', id: `r${x.pid}`, tid, pid: x.pid, uid: x.uid, dateline: x.dateline,
+        title: t.subject, text: n > 1 ? `${x.username} ve ${n - 1} kişi daha yanıt yazdı` : `${x.username} yanıt yazdı` });
+    }
+    // Alıntılanma
+    const qre = new RegExp(`\\[quote=["']?${u.username.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}["' \\]]`, 'i');
+    for (const x of fresh) if (qre.test(x.message)) {
+      const t = db.threads.find((y) => y.tid === x.tid);
+      if (t) items.push({ type: 'quote', id: `q${x.pid}`, tid: x.tid, pid: x.pid, uid: x.uid, dateline: x.dateline, title: t.subject, text: `${x.username} seni alıntıladı` });
+    }
+    // Özel mesajlar
+    for (const x of db.pms) if (x.uid === u.uid && x.folder === 1 && !x.read && x.dateline > since) {
+      const from = userById(x.fromid);
+      items.push({ type: 'pm', id: `p${x.pmid}`, pmid: x.pmid, uid: x.fromid, dateline: x.dateline, title: x.subject, text: `${from ? from.username : '?'} sana özel mesaj gönderdi` });
+    }
+    // İtibar
+    for (const x of db.reputation) if (x.uid === u.uid && x.dateline > since) {
+      const from = userById(x.adduid);
+      items.push({ type: 'rep', id: `e${x.adduid}_${x.dateline}`, uid: x.adduid, dateline: x.dateline,
+        title: x.value > 0 ? 'Olumlu itibar' : 'Olumsuz itibar', text: `${from ? from.username : '?'}: ${x.comment || (x.value > 0 ? '+1' : '-1')}` });
+    }
+    items.sort((a, b) => b.dateline - a.dateline);
+    return { now: now(), items: items.slice(0, 50) };
+  }
+
+  // ---------- Resim yükleme ----------
+  if (M === 'POST' && p === '/api/upload') {
+    requireUser(req);
+    let type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+    let buf = await readRaw(req, MAX_UPLOAD + 64 * 1024);
+    if (type === 'multipart/form-data') {
+      // Uygulama (ve MyBB köprüsü) "file" alanıyla multipart gönderir
+      const part = multipartFile(req.headers['content-type'], buf, 'file') || fail(400, 'Dosya alınamadı');
+      type = part.type; buf = part.data;
+    }
+    if (buf.length > MAX_UPLOAD) fail(413, 'Dosya en fazla 5 MB olabilir');
+    const ext = IMAGE_TYPES[type] || fail(415, 'Sadece JPG, PNG, GIF veya WEBP resim yüklenebilir');
+    if (buf.length < 16) fail(400, 'Dosya boş');
+    const sig = buf.subarray(0, 12).toString('hex');
+    const ok = (ext === 'jpg' && sig.startsWith('ffd8ff')) || (ext === 'png' && sig.startsWith('89504e47')) ||
+      (ext === 'gif' && sig.startsWith('47494638')) || (ext === 'webp' && sig.startsWith('52494646') && buf.subarray(8, 12).toString() === 'WEBP');
+    if (!ok) fail(415, 'Dosya içeriği resim değil');
+    fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+    const name = `${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+    fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+    const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0];
+    const url2 = `${proto}://${req.headers.host}/uploads/${name}`;
+    return { url: url2, bbcode: `[img]${url2}[/img]` };
+  }
 
   // ---------- Üye listesi (memberlist.php) ----------
   if (M === 'GET' && p === '/api/members') {
@@ -444,6 +614,15 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') return send(res, 204, {});
     if (url.pathname.startsWith('/api/')) return send(res, 200, await api(req, url));
+    if (url.pathname.startsWith('/uploads/')) {
+      const name = path.basename(url.pathname);
+      const full = path.join(UPLOAD_DIR, name);
+      const ext = path.extname(name).slice(1);
+      const types = { jpg: 'image/jpeg', png: 'image/png', gif: 'image/gif', webp: 'image/webp' };
+      if (!types[ext] || !fs.existsSync(full)) return send(res, 404, { error: 'Bulunamadı' });
+      res.writeHead(200, { 'Content-Type': types[ext], 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+      return fs.createReadStream(full).pipe(res);
+    }
     const file = url.pathname === '/' ? 'index.html' : path.basename(url.pathname);
     const full = path.join(PUBLIC_DIR, file);
     if (fs.existsSync(full)) {
@@ -457,7 +636,8 @@ const server = http.createServer(async (req, res) => {
   }
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+module.exports = { server, flush: () => { if (saveTimer) writeNow(); } };
+if (require.main === module) server.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  ${FORUM_NAME} çalışıyor 🚀\n`);
   console.log(`  Bu bilgisayar : http://localhost:${PORT}`);
   for (const list of Object.values(os.networkInterfaces())) {

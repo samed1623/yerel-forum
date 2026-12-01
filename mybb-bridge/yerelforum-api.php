@@ -118,6 +118,44 @@ function yf_users_by_id($uids) {
     return $out;
 }
 
+
+// ---------- Yardımcılar: anket, ekler, posthash ----------
+function yf_posthash($b) {
+    $h = preg_replace('/[^a-f0-9]/', '', strtolower((string)($b['posthash'] ?? '')));
+    return strlen($h) === 32 ? $h : md5(random_str(16));
+}
+function yf_poll_out($t, $u) {
+    global $db;
+    if (empty($t['poll'])) return null;
+    $pl = $db->fetch_array($db->simple_select('polls', '*', 'pid=' . (int)$t['poll']));
+    if (!$pl) return null;
+    $opts = explode('||~|~||', $pl['options']);
+    $votes = array_map('intval', explode('||~|~||', $pl['votes']));
+    $votes = array_pad(array_slice($votes, 0, count($opts)), count($opts), 0);
+    $mine = [];
+    if ($u) {
+        $q = $db->simple_select('pollvotes', 'voteoption', 'pid=' . (int)$pl['pid'] . ' AND uid=' . (int)$u['uid']);
+        while ($v = $db->fetch_array($q)) $mine[] = (int)$v['voteoption'] - 1;   // MyBB seçenekleri 1'den sayar
+    }
+    $expired = (int)$pl['timeout'] > 0 && TIME_NOW > (int)$pl['dateline'] + (int)$pl['timeout'] * 86400;
+    return ['pollid' => (int)$pl['pid'], 'question' => $pl['question'], 'options' => $opts, 'votes' => $votes,
+            'numvoters' => (int)$db->fetch_field($db->simple_select('pollvotes', 'COUNT(DISTINCT uid) AS c', 'pid=' . (int)$pl['pid']), 'c'),
+            'multiple' => (int)$pl['multiple'] === 1, 'closed' => (int)$pl['closed'] === 1 || $expired || $t['closed'] === '1', 'myVotes' => $mine];
+}
+function yf_attachments_for($pids) {
+    global $db, $mybb;
+    $pids = array_filter(array_map('intval', $pids));
+    $out = [];
+    if (!$pids) return $out;
+    $q = $db->simple_select('attachments', 'aid,pid,filename,filetype,filesize', 'visible=1 AND pid IN (' . implode(',', $pids) . ')');
+    while ($a = $db->fetch_array($q)) {
+        $out[(int)$a['pid']][] = ['aid' => (int)$a['aid'], 'filename' => $a['filename'], 'size' => (int)$a['filesize'],
+            'isImage' => strpos((string)$a['filetype'], 'image/') === 0,
+            'url' => rtrim($mybb->settings['bburl'], '/') . '/attachment.php?aid=' . (int)$a['aid']];
+    }
+    return $out;
+}
+
 // ---------- Forum izinleri ----------
 function yf_perms($u) {
     $uid = $u ? (int)$u['uid'] : 0;
@@ -245,14 +283,17 @@ if ($method === 'GET' && preg_match('#^/api/thread/(\d+)$#', $route, $m)) {
     $fid = (int)$t['fid'];
     $mod = $u && is_moderator($fid, '', $u['uid']);
     $canEditOwn = yf_can($perms, $fid, 'caneditposts');
-    $posts = array_map(function ($p) use ($users, $u, $mod, $canEditOwn) {
-        return ['pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'uid' => (int)$p['uid'], 'username' => $p['username'],
+    $atts = yf_attachments_for(array_column($rows, 'pid'));
+    $posts = array_map(function ($p) use ($users, $u, $mod, $canEditOwn, $atts) {
+        return ['attachments' => $atts[(int)$p['pid']] ?? [], 'pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'uid' => (int)$p['uid'], 'username' => $p['username'],
                 'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user($users[(int)$p['uid']] ?? null),
                 'canEdit' => $u && ($mod || ($canEditOwn && (int)$p['uid'] === (int)$u['uid']))];
     }, $rows);
     $all = yf_forums();
     $canReply = $u && yf_can($perms, $fid, 'canpostreplys') && ($t['closed'] !== '1' || $mod);
-    yf_out(['thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid']), 'canModerate' => (bool)$mod, 'canReply' => (bool)$canReply],
+    $subscribed = $u && $db->fetch_field($db->simple_select('threadsubscriptions', 'COUNT(*) AS c', "tid=$tid AND uid=" . (int)$u['uid']), 'c') > 0;
+    yf_out(['poll' => yf_poll_out($t, $u),
+            'thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid']), 'canModerate' => (bool)$mod, 'canReply' => (bool)$canReply, 'subscribed' => (bool)$subscribed],
             'posts' => $posts, 'page' => $page, 'pages' => $pages]);
 }
 
@@ -508,6 +549,114 @@ if ($method === 'GET' && preg_match('#^/api/user/(\d+)$#', $route, $m)) {
     yf_out(yf_user($u, true));
 }
 
+
+// ---------- Anket oyu ----------
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/vote$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t || (int)$t['visible'] !== 1) yf_fail(404, 'Konu bulunamadı');
+    $perms = yf_perms($u);
+    if (!yf_can($perms, $t['fid'], 'canview') || !yf_can($perms, $t['fid'], 'canvotepolls')) yf_fail(403, 'Ankete oy verme iznin yok');
+    $po = yf_poll_out($t, $u);
+    if (!$po) yf_fail(404, 'Bu konuda anket yok');
+    if ($po['closed']) yf_fail(403, 'Anket kapalı');
+    if ($po['myVotes']) yf_fail(409, 'Bu ankette zaten oy kullandın');
+    $sel = array_values(array_unique(array_filter(array_map('intval', (array)(yf_body()['options'] ?? [])), function ($i) use ($po) { return $i >= 0 && $i < count($po['options']); })));
+    if (!$sel) yf_fail(400, 'Bir seçenek seç');
+    if (!$po['multiple']) $sel = [$sel[0]];
+    $votes = $po['votes'];
+    foreach ($sel as $i) {
+        $db->insert_query('pollvotes', ['pid' => $po['pollid'], 'uid' => (int)$u['uid'], 'voteoption' => $i + 1, 'dateline' => TIME_NOW]);
+        $votes[$i]++;
+    }
+    $db->update_query('polls', ['votes' => implode('||~|~||', $votes), 'numvotes' => array_sum($votes)], 'pid=' . (int)$po['pollid']);
+    yf_out(yf_poll_out($t, $u));
+}
+
+// ---------- Konu aboneliği ----------
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/subscribe$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    yf_as_user($u);
+    if ((yf_body()['on'] ?? true) !== false) add_subscribed_thread((int)$t['tid'], 0, (int)$u['uid']);
+    else remove_subscribed_thread((int)$t['tid'], (int)$u['uid']);
+    $c = $db->fetch_field($db->simple_select('threadsubscriptions', 'COUNT(*) AS c', 'tid=' . (int)$t['tid'] . ' AND uid=' . (int)$u['uid']), 'c');
+    yf_out(['subscribed' => $c > 0]);
+}
+if ($method === 'GET' && $route === '/api/subscriptions') {
+    $u = yf_require_user();
+    $all = yf_forums();
+    $out = [];
+    $q = $db->query('SELECT t.* FROM ' . TABLE_PREFIX . 'threadsubscriptions s JOIN ' . TABLE_PREFIX . 'threads t ON t.tid=s.tid
+                     WHERE s.uid=' . (int)$u['uid'] . ' AND t.visible=1 ORDER BY t.lastpost DESC LIMIT 100');
+    while ($t = $db->fetch_array($q)) $out[] = yf_thread_out($t) + ['forumName' => $all[$t['fid']]['name'] ?? ''];
+    yf_out(['threads' => $out]);
+}
+
+// ---------- Bildirimler (since: ms) ----------
+if ($method === 'GET' && $route === '/api/notifications') {
+    $u = yf_require_user();
+    $uid = (int)$u['uid'];
+    $since = (int)floor(((int)($_GET['since'] ?? 0)) / 1000);
+    if ($since <= 0) $since = TIME_NOW - 7 * 86400;
+    $items = [];
+    // abone olunan konulara yanıtlar
+    $q = $db->query('SELECT p.tid, MAX(p.pid) AS pid, MAX(p.dateline) AS d, COUNT(*) AS n FROM ' . TABLE_PREFIX . 'posts p
+                     JOIN ' . TABLE_PREFIX . "threadsubscriptions s ON s.tid=p.tid AND s.uid=$uid
+                     WHERE p.visible=1 AND p.uid<>$uid AND p.dateline>$since GROUP BY p.tid ORDER BY d DESC LIMIT 30");
+    while ($r = $db->fetch_array($q)) {
+        $p = get_post((int)$r['pid']); $t = get_thread((int)$r['tid']);
+        if (!$p || !$t) continue;
+        $n = (int)$r['n'];
+        $items[] = ['type' => 'reply', 'id' => 'r' . $p['pid'], 'tid' => (int)$t['tid'], 'pid' => (int)$p['pid'], 'uid' => (int)$p['uid'],
+                    'dateline' => yf_ms($p['dateline']), 'title' => $t['subject'],
+                    'text' => $n > 1 ? $p['username'] . ' ve ' . ($n - 1) . ' kişi daha yanıt yazdı' : $p['username'] . ' yanıt yazdı'];
+    }
+    // alıntılanma (görülebilen forumlarda)
+    $perms = yf_perms($u);
+    $fids = [];
+    foreach (yf_forums() as $f) if (yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')) $fids[] = (int)$f['fid'];
+    if ($fids) {
+        $n = $db->escape_string_like($u['username']);
+        $q = $db->query('SELECT p.pid, p.tid, p.uid, p.username, p.dateline, t.subject FROM ' . TABLE_PREFIX . 'posts p JOIN ' . TABLE_PREFIX . "threads t ON t.tid=p.tid
+                         WHERE p.visible=1 AND p.uid<>$uid AND p.dateline>$since AND t.fid IN (" . implode(',', $fids) . ")
+                         AND (p.message LIKE '%[quote=\"$n\"%' OR p.message LIKE '%[quote=''$n''%' OR p.message LIKE '%[quote=$n]%' OR p.message LIKE '%[quote=$n %')
+                         ORDER BY p.dateline DESC LIMIT 20");
+        while ($r = $db->fetch_array($q)) $items[] = ['type' => 'quote', 'id' => 'q' . $r['pid'], 'tid' => (int)$r['tid'], 'pid' => (int)$r['pid'], 'uid' => (int)$r['uid'],
+                                                      'dateline' => yf_ms($r['dateline']), 'title' => $r['subject'], 'text' => $r['username'] . ' seni alıntıladı'];
+    }
+    // okunmamış özel mesajlar
+    $q = $db->query('SELECT pm.pmid, pm.subject, pm.dateline, pm.fromid, u.username FROM ' . TABLE_PREFIX . 'privatemessages pm LEFT JOIN ' . TABLE_PREFIX . "users u ON u.uid=pm.fromid
+                     WHERE pm.uid=$uid AND pm.folder=1 AND pm.status=0 AND pm.dateline>$since ORDER BY pm.dateline DESC LIMIT 20");
+    while ($r = $db->fetch_array($q)) $items[] = ['type' => 'pm', 'id' => 'p' . $r['pmid'], 'pmid' => (int)$r['pmid'], 'uid' => (int)$r['fromid'], 'dateline' => yf_ms($r['dateline']),
+                                                  'title' => $r['subject'], 'text' => ($r['username'] ?: 'Sistem') . ' sana özel mesaj gönderdi'];
+    // itibar
+    $q = $db->query('SELECT r.*, u.username FROM ' . TABLE_PREFIX . 'reputation r LEFT JOIN ' . TABLE_PREFIX . "users u ON u.uid=r.adduid
+                     WHERE r.uid=$uid AND r.dateline>$since ORDER BY r.dateline DESC LIMIT 20");
+    while ($r = $db->fetch_array($q)) $items[] = ['type' => 'rep', 'id' => 'e' . $r['rid'], 'uid' => (int)$r['adduid'], 'dateline' => yf_ms($r['dateline']),
+                                                  'title' => (int)$r['reputation'] > 0 ? 'Olumlu itibar' : 'Olumsuz itibar',
+                                                  'text' => ($r['username'] ?: '?') . ': ' . ($r['comments'] !== '' ? $r['comments'] : ((int)$r['reputation'] > 0 ? '+1' : '-1'))];
+    usort($items, function ($a, $b) { return $b['dateline'] <=> $a['dateline']; });
+    yf_out(['now' => TIME_NOW * 1000, 'items' => array_slice($items, 0, 50)]);
+}
+
+// ---------- Resim yükleme → MyBB ek dosyası (multipart "file" + posthash) ----------
+if ($method === 'POST' && $route === '/api/upload') {
+    $u = yf_require_user();
+    yf_as_user($u);
+    if (empty($mybb->usergroup['canpostattachments'])) yf_fail(403, 'Grubun dosya ekleyemez');
+    if (empty($_FILES['file']) || (int)$_FILES['file']['error'] !== 0) yf_fail(400, 'Dosya alınamadı');
+    $ph = preg_replace('/[^a-f0-9]/', '', strtolower((string)($_POST['posthash'] ?? $_GET['posthash'] ?? '')));
+    if (strlen($ph) !== 32) yf_fail(400, 'posthash eksik');
+    $mybb->input['posthash'] = $ph;
+    require_once MYBB_ROOT . 'inc/functions_upload.php';
+    $att = upload_attachment($_FILES['file']);
+    if (!empty($att['error'])) yf_fail(400, strip_tags(is_array($att['error']) ? implode(' ', $att['error']) : $att['error']));
+    $aid = (int)$att['aid'];
+    yf_out(['aid' => $aid, 'url' => rtrim($mybb->settings['bburl'], '/') . '/attachment.php?aid=' . $aid, 'bbcode' => "[attachment=$aid]"]);
+}
+
 // ---------- Yazma işlemleri (MyBB PostDataHandler ile) ----------
 function yf_as_user($u) {
     global $mybb;
@@ -531,11 +680,22 @@ if ($method === 'POST' && preg_match('#^/api/forum/(\d+)/newthread$#', $route, $
     $ph->set_data([
         'fid' => $fid, 'subject' => (string)($b['subject'] ?? ''), 'prefix' => 0, 'icon' => 0,
         'uid' => (int)$u['uid'], 'username' => $u['username'], 'message' => (string)($b['message'] ?? ''),
-        'ipaddress' => my_inet_pton(get_ip()), 'posthash' => md5(random_str(16)), 'savedraft' => 0,
-        'options' => ['signature' => 1, 'subscriptionmethod' => '', 'disablesmilies' => 0],
+        'ipaddress' => my_inet_pton(get_ip()), 'posthash' => yf_posthash($b), 'savedraft' => 0,
+        'options' => ['signature' => 1, 'subscriptionmethod' => 'none', 'disablesmilies' => 0],
     ]);
     if (!$ph->validate_thread()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
     $info = $ph->insert_thread();
+    $poll = $b['poll'] ?? null;
+    if (is_array($poll) && trim((string)($poll['question'] ?? '')) !== '' && yf_can($perms, $fid, 'canpostpolls')) {
+        $opts = array_values(array_filter(array_map(function ($o) { return trim(str_replace('||~|~||', '', (string)$o)); }, (array)($poll['options'] ?? [])), 'strlen'));
+        $opts = array_slice($opts, 0, max(2, (int)($mybb->settings['maxpolloptions'] ?? 10)));
+        if (count($opts) >= 2) {
+            $pollid = $db->insert_query('polls', ['tid' => (int)$info['tid'], 'question' => $db->escape_string(my_substr(trim($poll['question']), 0, 200)),
+                'dateline' => TIME_NOW, 'options' => $db->escape_string(implode('||~|~||', $opts)), 'votes' => implode('||~|~||', array_fill(0, count($opts), 0)),
+                'numoptions' => count($opts), 'numvotes' => 0, 'timeout' => 0, 'closed' => 0, 'multiple' => empty($poll['multiple']) ? 0 : 1, 'public' => 0, 'maxoptions' => 0]);
+            $db->update_query('threads', ['poll' => (int)$pollid], 'tid=' . (int)$info['tid']);
+        }
+    }
     $t = get_thread($info['tid'], true);
     yf_out(yf_thread_out($t));
 }
@@ -556,8 +716,8 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/reply$#', $route, $m))
     $ph->set_data([
         'tid' => $tid, 'replyto' => 0, 'fid' => (int)$t['fid'], 'subject' => 'RE: ' . $t['subject'], 'icon' => 0,
         'uid' => (int)$u['uid'], 'username' => $u['username'], 'message' => (string)($b['message'] ?? ''),
-        'ipaddress' => my_inet_pton(get_ip()), 'posthash' => md5(random_str(16)), 'savedraft' => 0,
-        'options' => ['signature' => 1, 'subscriptionmethod' => '', 'disablesmilies' => 0],
+        'ipaddress' => my_inet_pton(get_ip()), 'posthash' => yf_posthash($b), 'savedraft' => 0,
+        'options' => ['signature' => 1, 'subscriptionmethod' => 'none', 'disablesmilies' => 0],
     ]);
     if (!$ph->validate_post()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
     $info = $ph->insert_post();
