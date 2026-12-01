@@ -42,7 +42,7 @@ xml = open('/tmp/ui.xml', encoding='utf-8').read()
 hits = []
 for m in re.finditer(r'<node [^>]*>', xml):
     n = html.unescape(m.group(0))      # emojiler dökümde &#128101; olarak gelir
-    if f'text="{t}"' in n or f'content-desc="{t}"' in n:
+    if f'text="{t}"' in n or f'content-desc="{t}"' in n or (which == "prefix" and f'text="{t}' in n):
         x1, y1, x2, y2 = map(int, re.search(r'bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', n).groups())
         hits.append(((x1 + x2) // 2, (y1 + y2) // 2))
 if hits:
@@ -61,6 +61,20 @@ EOF
 }
 type_text() { adb shell input text "$1"; sleep 1; }
 back() { adb shell input keyevent 4; sleep 2; }
+# Giriş ekranını açıp giriş yapar; ekran açılmadıysa bir kez daha dener
+login_as() {
+  local i
+  for i in 1 2 3; do
+    adb shell am start -n $PKG/.MainActivity >/dev/null 2>&1; sleep 2
+    tap_text "Giriş Yap" || continue
+    dump; grep -q 'text="Kullanıcı adı"' /tmp/ui.xml || { echo "giriş ekranı açılmadı, tekrar"; continue; }
+    tap_text "Kullanıcı adı" && type_text "$1"; hide_kb
+    tap_text "Şifre" && type_text "123456"; hide_kb
+    tap_text "Giriş Yap" last; sleep 3
+    return 0
+  done
+  return 1
+}
 front() { adb shell am start -n $PKG/.MainActivity >/dev/null 2>&1; sleep 2; }
 
 # Forum → konu
@@ -137,7 +151,7 @@ front
 if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back; fi
 front
 # Parti 3: ÖM klasörleri/okundu bilgisi, yönetici olarak moderatör paneli, taşı, toplu, uyarı
-if tap_text "✉ Özel Mesajlar"; then
+if tap_text "ÖM" prefix; then
   if tap_text "📁 Klasörler"; then tap_text "Yeni klasör adı" && type_text "Arsiv"; hide_kb; tap_text "+ Klasör ekle"; sleep 2; tap_text "Kapat"; fi
   if tap_text "✉ Yeni Mesaj"; then
     tap_text "Alıcılar (virgülle ayır, en fazla 5)" && type_text "mert,ece"; hide_kb
@@ -147,15 +161,8 @@ if tap_text "✉ Özel Mesajlar"; then
   tap_text "📤 Gönderilmiş"; tap_text "🗑 Çöp Kutusu"; back
 fi
 front
-tap_text "Çıkış"; sleep 2
-if tap_text "Giriş Yap"; then
-  tap_text "Kullanıcı adı" && type_text "admin"
-  hide_kb
-  tap_text "Şifre" && type_text "123456"
-  hide_kb
-  tap_text "Giriş Yap" last
-  sleep 3
-fi
+tap_text "Çıkış"; sleep 3
+login_as admin
 front
 if tap_text "KP"; then
   if tap_text "🛡 Moderatör Paneli"; then
