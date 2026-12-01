@@ -83,7 +83,21 @@ front
 # Özel mesajlar (demo hoş geldin mesajı)
 if tap_text "✉ Özel Mesajlar"; then tap_text "Hoş geldin testci! 👋" && back; back; fi
 front
-tap_text "KP" && back
+# Parti 1: profil → arkadaş ekle → engelle → tüm mesajları; KP sekmeleri
+if tap_text "👥 Üye Listesi"; then
+  if tap_text "mert"; then
+    tap_text "👥 Arkadaş ekle"; sleep 1
+    tap_text "🚫 Engelle"; sleep 1
+    tap_text "Tüm mesajları" && back
+    back
+  fi
+  back
+fi
+front
+if tap_text "KP"; then
+  tap_text "Hesap"; tap_text "Listeler"; tap_text "Tercihler"; tap_text "Profil"
+  back
+fi
 front
 if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back; fi
 
