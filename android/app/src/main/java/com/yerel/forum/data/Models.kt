@@ -310,7 +310,8 @@ internal fun JSONObject.toAdminGroup(keys: List<String>) = AdminGroup(optInt("gi
     optBoolean("builtin"), optInt("members"), keys.associateWith { optBoolean(it) })
 internal fun JSONObject.toAdminForum(): AdminForum {
     val pr = optJSONObject("perms")
-    val perms = pr?.keys()?.asSequence()?.mapNotNull { k -> k.toIntOrNull()?.let { it to (pr.optJSONObject(k)?.bools() ?: emptyMap()) } }?.toMap() ?: emptyMap()
+    val perms = mutableMapOf<Int, Map<String, Boolean>>()
+    if (pr != null) for (k in pr.keys()) { val gid = k.toIntOrNull() ?: continue; perms[gid] = pr.optJSONObject(k)?.bools() ?: emptyMap() }
     return AdminForum(optInt("fid"), str("type", "f"), optInt("pid"), str("name"), str("description"), optInt("depth"),
         optBoolean("modposts"), optBoolean("modthreads"), perms, optInt("threads"))
 }
