@@ -15,7 +15,7 @@ itibar, ifadeler, arama, mesaj düzenleme/silme, moderasyon (sabitle/kilitle/sil
 **bildirim merkezi + telefon bildirimleri** ve **resim yükleme** (MyBB'de ek dosya olarak). Temalar: **Klasik MyBB** (varsayılan) ve **Gece Asidi**.
 
 ## Uygulamayı kur
-GitHub **Releases** sayfasından `YerelForum.apk`'yı indir. Sonraki sürümler uygulama içinden
+GitHub **Releases** sayfasından `YerelForum-v1.0.<numara>.apk`'yı indir. Sonraki sürümler uygulama içinden
 (Ayarlar → Güncelleme) kurulabilir (depo herkese açıksa).
 
 Sunucu adresi girilmezse uygulama **demo modunda** sahte verilerle çalışır (giriş: herhangi bir ad + şifre).

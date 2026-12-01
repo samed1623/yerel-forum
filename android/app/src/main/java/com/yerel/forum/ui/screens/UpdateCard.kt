@@ -38,6 +38,16 @@ fun UpdateSection(vm: ForumViewModel) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("GÜNCELLEME", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
             Text("Yüklü sürüm: v${Updater.currentVersion}", style = MaterialTheme.typography.titleMedium)
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val official = androidx.compose.runtime.remember { Updater.isOfficialBuild(ctx) }
+            when (official) {
+                true -> Text("✓ Resmi imzalı sürüm — güncellemeler uygulamayı silmeden kurulur.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.primary)
+                false -> Text("⚠ Bu kurulum farklı bir imzayla yapılmış (eski ya da ara derleme). Güncellemeler bunun üstüne kurulamaz: " +
+                    "uygulamayı BİR KEZ sil, en son sürümü kur. Ondan sonra bir daha silmen gerekmez.", style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error)
+                null -> Unit
+            }
             when (u) {
                 UpdateState.Idle -> OutlinedButton(onClick = { vm.checkUpdate() }, shape = LeafShapeFlip) { Text("Güncellemeleri denetle") }
                 UpdateState.Checking -> Text("denetleniyor…", style = MaterialTheme.typography.labelLarge)
@@ -60,7 +70,7 @@ private fun UpdateBody(vm: ForumViewModel, u: UpdateState) {
     if (u !is UpdateState.Available) return
     Text("🚀 Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
     if (u.info.notes.isNotBlank()) Text(u.info.notes, style = MaterialTheme.typography.bodySmall, maxLines = 3)
-    Text("Tarayıcıda indirilir; inince dosyaya dokunup kur.", style = MaterialTheme.typography.bodySmall,
+    Text("Tarayıcıda indirilir. İndirilenler'de adı YerelForum-v${u.info.version}.apk olan dosyaya dokun (eski sürümlerin dosyalarına değil). Uygulamayı silme.", style = MaterialTheme.typography.bodySmall,
         color = MaterialTheme.colorScheme.onSurfaceVariant)
     Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("İndir ve güncelle") }
 }

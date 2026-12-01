@@ -63,4 +63,25 @@ object Updater {
     }
 
     fun releasesPage() = "https://github.com/$REPO/releases/latest"
+
+    /** Resmi sürümlerin (v1.0.18 ve sonrası) imza sertifikasının SHA-256 özeti */
+    private const val OFFICIAL_CERT = "57080e790eeb8e8d4e16a098df8b0ff543e905611c1ce22b14f18497e7412bca"
+
+    /**
+     * Yüklü uygulama resmi anahtarla mı imzalı? Değilse (eski/ara derleme) üstüne güncelleme kurulamaz,
+     * Android "paket çakışıyor" der. Bir kez silip son sürümü kurmak gerekir; sonra hep silmeden güncellenir.
+     * Belirlenemezse null.
+     */
+    fun isOfficialBuild(context: Context): Boolean? = try {
+        val pm = context.packageManager
+        val certs: List<ByteArray> = if (android.os.Build.VERSION.SDK_INT >= 28) {
+            val info = pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNING_CERTIFICATES).signingInfo
+            (if (info?.hasMultipleSigners() == true) info.apkContentsSigners else info?.signingCertificateHistory).orEmpty().map { it.toByteArray() }
+        } else {
+            @Suppress("DEPRECATION")
+            pm.getPackageInfo(context.packageName, android.content.pm.PackageManager.GET_SIGNATURES).signatures.orEmpty().map { it.toByteArray() }
+        }
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        certs.any { c -> md.digest(c).joinToString("") { "%02x".format(it) } == OFFICIAL_CERT }
+    } catch (_: Exception) { null }
 }

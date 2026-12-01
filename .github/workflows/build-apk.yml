@@ -46,13 +46,14 @@ jobs:
           }
 
       - name: APK'yı yeniden adlandır
-        run: cp app/build/outputs/apk/release/app-release.apk ../YerelForum.apk
+        # Her sürümün dosya adı farklı: tarayıcı "YerelForum (1).apk" gibi kopyalar oluşturup eski dosyanın açılmasına yol açmasın
+        run: cp app/build/outputs/apk/release/app-release.apk ../YerelForum-v1.0.${{ github.run_number }}.apk
 
       - name: Actions'a yükle
         uses: actions/upload-artifact@v5
         with:
           name: YerelForum-apk
-          path: YerelForum.apk
+          path: YerelForum-v1.0.${{ github.run_number }}.apk
 
       - name: Release olarak yayınla (telefondan indirmesi kolay)
         uses: softprops/action-gh-release@v2
@@ -63,5 +64,5 @@ jobs:
             Otomatik derlendi. APK'yı indirip telefona kur.
 
             **Play Protect "güvenli değil" derse:** "Daha fazla ayrıntı" → "Yine de yükle". (Uygulama Play Store dışından geldiği için bu uyarı normaldir.)
-            **"Uygulama yüklenemedi" derse:** eski sürümü kaldırıp tekrar kur (imza değişmiş demektir).
-          files: YerelForum.apk
+            **Güncellerken:** İndirilenler'de adı `YerelForum-v1.0.${{ github.run_number }}.apk` olan dosyayı aç (eski sürümlerin dosyalarını değil). Uygulamayı silmene gerek yok.
+          files: YerelForum-v1.0.${{ github.run_number }}.apk
