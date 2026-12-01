@@ -57,6 +57,7 @@ function yf_auth_user() {
     $q = $db->simple_select('users', '*', 'uid=' . (int)$m[1], ['limit' => 1]);
     $u = $db->fetch_array($q);
     if (!$u || !hash_equals((string)$u['loginkey'], $m[2])) return null;
+    if (function_exists('yf_is_banned') && yf_is_banned($u)) return null;
     $db->update_query('users', ['lastactive' => TIME_NOW], 'uid=' . (int)$u['uid']);
     return $u;
 }
@@ -100,6 +101,7 @@ function yf_user($u, $full = false) {
         'avatar' => yf_avatar_url($u['avatar'] ?? ''), 'signature' => (string)($u['signature'] ?? ''),
         'reputation' => (int)($u['reputation'] ?? 0),
     ];
+    if (yf_is_banned($u)) { $o['banned'] = true; $o['bannedUntil'] = 0; }
     if ($full) {
         $o['threadnum'] = (int)($u['threadnum'] ?? 0);
         $o['lastactive'] = yf_ms($u['lastactive']);
@@ -426,6 +428,7 @@ if ($method === 'POST' && $route === '/api/login') {
         yf_fail(401, 'Kullanıcı adı veya şifre hatalı');
     }
     $db->update_query('users', ['loginattempts' => 0, 'loginlockoutexpiry' => 0], 'uid=' . (int)$u['uid']);
+    if (yf_is_banned($u)) yf_fail(403, yf_ban_text($u['uid']));
     $u = get_user($u['uid']);
     if (empty($u['loginkey'])) { $u['loginkey'] = generate_loginkey(); $db->update_query('users', ['loginkey' => $u['loginkey']], 'uid=' . (int)$u['uid']); }
     yf_out(['token' => $u['uid'] . '_' . $u['loginkey'], 'user' => yf_user($u, true)]);
@@ -503,14 +506,16 @@ if ($method === 'POST' && preg_match('#^/api/post/(\d+)/(edit|delete)$#', $route
         yf_out(['pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'uid' => (int)$p['uid'], 'username' => $p['username'],
                 'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user(get_user($p['uid'])), 'canEdit' => true]);
     }
-    require_once MYBB_ROOT . 'inc/class_moderation.php';
-    $moderation = new Moderation;
+    // Geri alınabilir silme (MyBB "soft delete"); moderatör panelindeki Silinenler'den geri alınır
+    $moderation = yf_moderation();
     if ((int)$t['firstpost'] === (int)$p['pid']) {
         if (!$mod && !yf_can($perms, $fid, 'candeletethreads')) yf_fail(403, 'Konuyu silme iznin yok');
-        $moderation->delete_thread((int)$t['tid']);
+        $moderation->soft_delete_threads([(int)$t['tid']]);
+        if ($mod && (int)$p['uid'] !== (int)$u['uid']) log_moderator_action(['fid' => $fid, 'tid' => (int)$t['tid']], 'Yerel Forum: konu silindi');
         yf_out(['deletedThread' => true, 'tid' => (int)$t['tid'], 'fid' => $fid]);
     }
-    $moderation->delete_post((int)$p['pid']);
+    $moderation->soft_delete_posts([(int)$p['pid']]);
+    if ($mod && (int)$p['uid'] !== (int)$u['uid']) log_moderator_action(['fid' => $fid, 'tid' => (int)$t['tid'], 'pid' => (int)$p['pid']], 'Yerel Forum: mesaj silindi');
     yf_out(['deletedThread' => false, 'tid' => (int)$t['tid'], 'fid' => $fid]);
 }
 
@@ -519,22 +524,22 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/moderate$#', $route, $
     $t = get_thread((int)$m[1]);
     if (!$t) yf_fail(404, 'Konu bulunamadı');
     $tid = (int)$t['tid']; $fid = (int)$t['fid'];
-    $action = (string)(yf_body()['action'] ?? '');
-    $need = ['stick' => 'canstickunstickthreads', 'unstick' => 'canstickunstickthreads',
-             'close' => 'canopenclosethreads', 'open' => 'canopenclosethreads', 'delete' => 'candeletethreads'][$action] ?? null;
-    if (!$need) yf_fail(400, 'Geçersiz işlem');
-    if (!is_moderator($fid, $need, $u['uid'])) yf_fail(403, 'Bu işlem için moderatör olmalısın');
+    $b = yf_body();
+    $action = (string)($b['action'] ?? '');
     yf_as_user($u);
-    require_once MYBB_ROOT . 'inc/class_moderation.php';
-    $moderation = new Moderation;
-    switch ($action) {
-        case 'stick': $moderation->stick_threads($tid); break;
-        case 'unstick': $moderation->unstick_threads($tid); break;
-        case 'close': $moderation->close_threads($tid); break;
-        case 'open': $moderation->open_threads($tid); break;
-        case 'delete': $moderation->delete_thread($tid); yf_out(['deleted' => true, 'fid' => $fid]);
+    if ($action === 'merge') {
+        if (!is_moderator($fid, 'canmanagethreads', $u['uid'])) yf_fail(403, 'Bu işlem için moderatör olmalısın');
+        preg_match('/(?:tid=|thread-)(\d+)|^\s*(\d+)\s*$/', (string)($b['into'] ?? ''), $mm);
+        $into = get_thread((int)(($mm[1] ?? '') ?: ($mm[2] ?? 0)));
+        if (!$into) yf_fail(400, 'Birleştirilecek konu bulunamadı (konu numarası ya da bağlantısı gir)');
+        if ((int)$into['tid'] === $tid) yf_fail(400, 'Bir konu kendisiyle birleştirilemez');
+        $subject = trim((string)($b['subject'] ?? '')) ?: $into['subject'];
+        yf_moderation()->merge_threads($tid, (int)$into['tid'], $db->escape_string($subject));
+        log_moderator_action(['fid' => (int)$into['fid'], 'tid' => (int)$into['tid']], 'Yerel Forum: konular birleştirildi #' . $tid);
+        yf_out(['deleted' => true, 'fid' => $fid, 'mergedInto' => (int)$into['tid']]);
     }
-    log_moderator_action(['fid' => $fid, 'tid' => $tid], 'Yerel Forum uygulaması: ' . $action);
+    yf_thread_action($u, $t, $action, $b);
+    if ($action === 'delete') yf_out(['deleted' => true, 'fid' => $fid]);
     yf_out(['deleted' => false] + yf_thread_out(get_thread($tid, true)));
 }
 
@@ -766,18 +771,68 @@ if (preg_match('#^/api/user/(\d+)/rep$#', $route, $m)) {
     }
 }
 
-// ---------- Özel Mesajlar ----------
+// ---------- Özel Mesajlar (private.php) ----------
+// MyBB 1.8 klasörleri: 1 Gelen, 2 Gönderilmiş, 3 Taslaklar, 4 Çöp Kutusu; users.pmfolders = "1**$%%$2**$%%$3**$%%$4**$%%$5**Ad"
+function yf_pm_folders($u) {
+    $names = [1 => 'Gelen Kutusu', 2 => 'Gönderilmiş', 3 => 'Taslaklar', 4 => 'Çöp Kutusu'];
+    $out = [];
+    $raw = trim((string)($u['pmfolders'] ?? ''));
+    if ($raw === '') $raw = '1**$%%$2**$%%$3**$%%$4**';
+    foreach (explode('$%%$', $raw) as $part) {
+        $x = explode('**', $part, 2);
+        $id = (int)$x[0];
+        if ($id === 0) $id = 1;   // MyBB 1.6'dan kalma "0" gelen kutusu
+        $name = $id <= 4 ? $names[$id] ?? '' : (string)($x[1] ?? '');
+        if ($id <= 4 && trim((string)($x[1] ?? '')) !== '') $name = $x[1];
+        $out[$id] = ['id' => $id, 'name' => $name, 'custom' => $id > 4];
+    }
+    foreach ($names as $id => $n) if (!isset($out[$id])) $out[$id] = ['id' => $id, 'name' => $n, 'custom' => false];
+    ksort($out);
+    return array_values($out);
+}
+function yf_pm_save_folders($u, $folders) {
+    global $db;
+    $parts = [];
+    foreach ($folders as $f) $parts[] = $f['id'] . '**' . ($f['custom'] ? str_replace(['$%%$', '**'], '', $f['name']) : '');
+    $db->update_query('users', ['pmfolders' => $db->escape_string(implode('$%%$', $parts))], 'uid=' . (int)$u['uid']);
+}
 function yf_pm_out($p, $full) {
-    $users = yf_users_by_id([$p['fromid'], $p['toid']]);
+    global $db;
+    $rec = @my_unserialize($p['recipients']);
+    $toids = array_map('intval', (array)($rec['to'] ?? []));
+    if (!$toids && (int)$p['toid']) $toids = [(int)$p['toid']];
+    $users = yf_users_by_id(array_merge([(int)$p['fromid']], $toids));
+    $recips = [];
+    foreach ($toids as $id) if (isset($users[$id])) $recips[] = yf_user($users[$id]);
     $o = ['pmid' => (int)$p['pmid'], 'folder' => (int)$p['folder'], 'subject' => $p['subject'], 'dateline' => yf_ms($p['dateline']),
-          'read' => (int)$p['status'] !== 0, 'from' => yf_user($users[(int)$p['fromid']] ?? null), 'to' => yf_user($users[(int)$p['toid']] ?? null)];
+          'read' => (int)$p['status'] !== 0, 'from' => yf_user($users[(int)$p['fromid']] ?? null), 'to' => $recips[0] ?? null,
+          'recipients' => $recips, 'receipt' => (int)$p['receipt'] > 0];
+    if ((int)$p['folder'] === 2 && (int)$p['receipt'] > 0) {
+        // Okundu bilgisi: alıcıların kopyalarında receipt=2 + readtime
+        $o['readBy'] = [];
+        $q = $db->simple_select('privatemessages', 'uid, readtime', 'fromid=' . (int)$p['fromid'] . ' AND dateline=' . (int)$p['dateline'] .
+            " AND folder!=2 AND folder!=3 AND receipt=2 AND uid!=" . (int)$p['fromid']);
+        while ($r = $db->fetch_array($q)) $o['readBy'][] = ['uid' => (int)$r['uid'], 'username' => (yf_users_by_id([$r['uid']])[(int)$r['uid']]['username'] ?? '?'), 'readAt' => yf_ms($r['readtime'])];
+    }
+    if ((int)$p['folder'] === 3) $o['draftTo'] = implode(', ', array_map(function ($x) { return $x['username']; }, $recips));
     if ($full) $o['message'] = $p['message'];
     return $o;
 }
-if ($method === 'GET' && $route === '/api/pm') {
+function yf_pm_get($u, $pmid) {
+    global $db;
+    $p = $db->fetch_array($db->simple_select('privatemessages', '*', 'pmid=' . (int)$pmid . ' AND uid=' . (int)$u['uid']));
+    if (!$p) yf_fail(404, 'Mesaj bulunamadı');
+    return $p;
+}
+if (strpos($route, '/api/pm') === 0) {
     $u = yf_require_user();
     if (empty($mybb->settings['enablepms'])) yf_fail(403, 'Bu forumda özel mesajlar kapalı');
-    $folder = ($_GET['folder'] ?? '') === 'sent' ? 2 : 1;
+}
+if ($method === 'GET' && $route === '/api/pm') {
+    $fq = (string)($_GET['folder'] ?? '');
+    $folder = $fq === 'sent' ? 2 : max(1, (int)$fq);
+    $folders = yf_pm_folders($u);
+    if (!in_array($folder, array_column($folders, 'id'), true)) yf_fail(404, 'Klasör bulunamadı');
     $where = 'uid=' . (int)$u['uid'] . " AND folder=$folder";
     $total = (int)$db->fetch_field($db->simple_select('privatemessages', 'COUNT(*) AS c', $where), 'c');
     $pages = max(1, (int)ceil($total / YF_PER_PAGE));
@@ -785,40 +840,109 @@ if ($method === 'GET' && $route === '/api/pm') {
     $out = [];
     $q = $db->simple_select('privatemessages', '*', $where, ['order_by' => 'dateline', 'order_dir' => 'DESC', 'limit' => YF_PER_PAGE, 'limit_start' => ($page - 1) * YF_PER_PAGE]);
     while ($p = $db->fetch_array($q)) $out[] = yf_pm_out($p, false);
-    yf_out(['messages' => $out, 'page' => $page, 'pages' => $pages, 'unread' => (int)$u['unreadpms']]);
+    foreach ($folders as &$f) {
+        $f['count'] = (int)$db->fetch_field($db->simple_select('privatemessages', 'COUNT(*) AS c', 'uid=' . (int)$u['uid'] . ' AND folder=' . $f['id']), 'c');
+        $f['unread'] = (int)$db->fetch_field($db->simple_select('privatemessages', 'COUNT(*) AS c', 'uid=' . (int)$u['uid'] . ' AND status=0 AND folder=' . $f['id']), 'c');
+    }
+    unset($f);
+    yf_out(['folder' => $folder, 'messages' => $out, 'page' => $page, 'pages' => $pages, 'unread' => (int)$u['unreadpms'], 'folders' => $folders]);
+}
+if ($route === '/api/pm/folders') {
+    $folders = yf_pm_folders($u);
+    if ($method === 'POST') {
+        $b = yf_body();
+        $nameOk = function ($n) use ($folders) {
+            $v = my_substr(trim((string)$n), 0, 30);
+            if ($v === '') yf_fail(400, 'Klasör adı boş olamaz');
+            foreach ($folders as $f) if (my_strtolower($f['name']) === my_strtolower($v)) yf_fail(409, 'Bu adda bir klasör zaten var');
+            return $v;
+        };
+        if (isset($b['create'])) {
+            if (count($folders) >= 24) yf_fail(400, 'En fazla 20 klasör açabilirsin');
+            $folders[] = ['id' => max(array_column($folders, 'id')) + 1, 'name' => $nameOk($b['create']), 'custom' => true];
+        } elseif (isset($b['rename'])) {
+            $found = false;
+            foreach ($folders as &$f) if ($f['id'] === (int)$b['rename'] && $f['custom']) { $f['name'] = $nameOk($b['name'] ?? ''); $found = true; }
+            unset($f);
+            if (!$found) yf_fail(400, 'Hazır klasörlerin adı değiştirilemez');
+        } elseif (isset($b['delete'])) {
+            $id = (int)$b['delete'];
+            if ($id <= 4 || !in_array($id, array_column($folders, 'id'), true)) yf_fail(400, 'Hazır klasörler silinemez');
+            $folders = array_values(array_filter($folders, function ($f) use ($id) { return $f['id'] !== $id; }));
+            $db->update_query('privatemessages', ['folder' => 1], 'uid=' . (int)$u['uid'] . " AND folder=$id");
+        } else yf_fail(400, 'Geçersiz işlem');
+        yf_pm_save_folders($u, $folders);
+    }
+    yf_out(['folders' => $folders]);
+}
+if ($method === 'POST' && $route === '/api/pm/trash/empty') {
+    $n = (int)$db->fetch_field($db->simple_select('privatemessages', 'COUNT(*) AS c', 'uid=' . (int)$u['uid'] . ' AND folder=4'), 'c');
+    $db->delete_query('privatemessages', 'uid=' . (int)$u['uid'] . ' AND folder=4');
+    update_pm_count((int)$u['uid']);
+    yf_out(['ok' => true, 'count' => $n]);
 }
 if ($method === 'GET' && preg_match('#^/api/pm/(\d+)$#', $route, $m)) {
-    $u = yf_require_user();
-    $p = $db->fetch_array($db->simple_select('privatemessages', '*', 'pmid=' . (int)$m[1] . ' AND uid=' . (int)$u['uid']));
-    if (!$p) yf_fail(404, 'Mesaj bulunamadı');
+    $p = yf_pm_get($u, $m[1]);
     if ((int)$p['status'] === 0) {
-        $db->update_query('privatemessages', ['status' => 1, 'readtime' => TIME_NOW], 'pmid=' . (int)$p['pmid']);
+        $upd = ['status' => 1, 'readtime' => TIME_NOW];
+        if ((int)$p['receipt'] === 1) $upd['receipt'] = 2;   // gönderene okundu bilgisi
+        $db->update_query('privatemessages', $upd, 'pmid=' . (int)$p['pmid']);
         update_pm_count((int)$u['uid']);
         $p['status'] = 1;
     }
     yf_out(yf_pm_out($p, true));
 }
-if ($method === 'POST' && $route === '/api/pm/send') {
-    $u = yf_require_user();
+function yf_pm_handler($u, $b, $draft) {
+    global $mybb;
     yf_as_user($u);
-    if (empty($mybb->settings['enablepms']) || empty($mybb->usergroup['cansendpms'])) yf_fail(403, 'Özel mesaj gönderme iznin yok');
-    $b = yf_body();
+    if (!$draft && empty($mybb->usergroup['cansendpms'])) yf_fail(403, 'Özel mesaj gönderme iznin yok');
+    $to = is_array($b['to'] ?? null) ? $b['to'] : preg_split('/[,;]/', (string)($b['to'] ?? ''));
+    $to = array_values(array_filter(array_map('trim', $to), 'strlen'));
+    if (!$draft && !$to) yf_fail(400, 'Alıcı yaz');
+    if (count($to) > 5) yf_fail(400, 'En fazla 5 alıcıya aynı anda gönderebilirsin');
     require_once MYBB_ROOT . 'inc/datahandlers/pm.php';
     $ph = new PMDataHandler();
     $ph->set_data(['subject' => (string)($b['subject'] ?? ''), 'message' => (string)($b['message'] ?? ''), 'icon' => 0,
                    'fromid' => (int)$u['uid'], 'do' => '', 'pmid' => '', 'ipaddress' => my_inet_pton(get_ip()),
-                   'to' => [(string)($b['to'] ?? '')], 'bcc' => [],
-                   'options' => ['signature' => 1, 'disablesmilies' => 0, 'savecopy' => 1, 'readreceipt' => 0]]);
+                   'to' => $to, 'bcc' => [], 'saveasdraft' => $draft ? 1 : 0,
+                   'options' => ['signature' => 1, 'disablesmilies' => 0, 'savecopy' => ($b['saveCopy'] ?? true) === false ? 0 : 1,
+                                 'readreceipt' => empty($b['receipt']) ? 0 : 1, 'savedraft' => $draft ? 1 : 0]]);
     if (!$ph->validate_pm()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
-    $ph->insert_pm();
+    return $ph->insert_pm();
+}
+if ($method === 'POST' && $route === '/api/pm/send') {
+    $b = yf_body();
+    yf_pm_handler($u, $b, false);
+    if (!empty($b['draftId'])) $db->delete_query('privatemessages', 'pmid=' . (int)$b['draftId'] . ' AND uid=' . (int)$u['uid'] . ' AND folder=3');
     $p = $db->fetch_array($db->simple_select('privatemessages', '*', 'uid=' . (int)$u['uid'] . ' AND folder=2', ['order_by' => 'pmid', 'order_dir' => 'DESC', 'limit' => 1]));
     yf_out($p ? yf_pm_out($p, true) : ['ok' => true]);
 }
-if ($method === 'POST' && preg_match('#^/api/pm/(\d+)/delete$#', $route, $m)) {
-    $u = yf_require_user();
-    $db->delete_query('privatemessages', 'pmid=' . (int)$m[1] . ' AND uid=' . (int)$u['uid']);
+if ($method === 'POST' && $route === '/api/pm/draft') {
+    $b = yf_body();
+    if (trim((string)($b['message'] ?? '')) === '' && trim((string)($b['subject'] ?? '')) === '') yf_fail(400, 'Boş taslak kaydedilmez');
+    if (trim((string)($b['subject'] ?? '')) === '') $b['subject'] = '[Konusuz]';
+    yf_pm_handler($u, $b, true);
+    if (!empty($b['pmid'])) $db->delete_query('privatemessages', 'pmid=' . (int)$b['pmid'] . ' AND uid=' . (int)$u['uid'] . ' AND folder=3');
+    $p = $db->fetch_array($db->simple_select('privatemessages', '*', 'uid=' . (int)$u['uid'] . ' AND folder=3', ['order_by' => 'pmid', 'order_dir' => 'DESC', 'limit' => 1]));
+    yf_out(yf_pm_out($p, true));
+}
+if ($method === 'POST' && preg_match('#^/api/pm/(\d+)/move$#', $route, $m)) {
+    $p = yf_pm_get($u, $m[1]);
+    $to = (int)(yf_body()['folder'] ?? 0);
+    if (!in_array($to, array_column(yf_pm_folders($u), 'id'), true)) yf_fail(404, 'Klasör bulunamadı');
+    if ($to === 3 || (int)$p['folder'] === 3) yf_fail(400, 'Taslaklar klasörüne taşınamaz');
+    $db->update_query('privatemessages', ['folder' => $to, 'deletetime' => $to === 4 ? TIME_NOW : 0], 'pmid=' . (int)$p['pmid']);
     update_pm_count((int)$u['uid']);
-    yf_out(['ok' => true]);
+    $p['folder'] = $to;
+    yf_out(yf_pm_out($p, false));
+}
+if ($method === 'POST' && preg_match('#^/api/pm/(\d+)/delete$#', $route, $m)) {
+    $p = yf_pm_get($u, $m[1]);
+    $f = (int)$p['folder'];
+    if ($f === 4 || $f === 3) $db->delete_query('privatemessages', 'pmid=' . (int)$p['pmid']);
+    else $db->update_query('privatemessages', ['folder' => 4, 'deletetime' => TIME_NOW], 'pmid=' . (int)$p['pmid']);
+    update_pm_count((int)$u['uid']);
+    yf_out(['ok' => true, 'trashed' => $f !== 4 && $f !== 3]);
 }
 
 if ($method === 'POST' && $route === '/api/register') {
@@ -827,7 +951,11 @@ if ($method === 'POST' && $route === '/api/register') {
 
 if ($method === 'POST' && $route === '/api/logout') yf_out(['ok' => true]);
 
-if ($method === 'GET' && $route === '/api/me') { $u = yf_require_user(); yf_out(yf_user($u, true) + ['unreadPms' => (int)$u['unreadpms']]); }
+if ($method === 'GET' && $route === '/api/me') {
+    $u = yf_require_user();
+    yf_out(yf_user($u, true) + ['unreadPms' => (int)$u['unreadpms'], 'warnPoints' => (int)$u['warningpoints'],
+        'warnPercent' => min(100, (int)$u['warningpoints'] * 100 / max(1, (int)($mybb->settings['maxwarningpoints'] ?? 10)))]);
+}
 
 if ($method === 'GET' && preg_match('#^/api/user/(\d+)$#', $route, $m)) {
     $u = get_user((int)$m[1]);
@@ -835,6 +963,301 @@ if ($method === 'GET' && preg_match('#^/api/user/(\d+)$#', $route, $m)) {
     yf_out(yf_user($u, true));
 }
 
+
+// ---------- Parti 3: moderasyon (Moderation sınıfı + MyBB tabloları) ----------
+function yf_moderation() {
+    require_once MYBB_ROOT . 'inc/class_moderation.php';
+    return new Moderation;
+}
+function yf_require_mod($fid = '', $perm = '') {
+    $u = yf_require_user();
+    if (!is_moderator($fid, $perm, $u['uid'])) yf_fail(403, 'Bu işlem için moderatör olmalısın');
+    yf_as_user($u);
+    return $u;
+}
+function yf_banned_gid() {
+    global $cache;
+    foreach ((array)$cache->read('usergroups') as $g) if (!empty($g['isbannedgroup'])) return (int)$g['gid'];
+    return 7;
+}
+function yf_is_banned($u) {
+    global $cache, $db;
+    $g = $cache->read('usergroups')[(int)$u['usergroup']] ?? null;
+    if (!$g || empty($g['isbannedgroup'])) return false;
+    // Süresi dolan yasak (MyBB bunu zamanlanmış görevle kaldırır; görev gecikirse burada kaldırılır)
+    $bn = $db->fetch_array($db->simple_select('banned', '*', 'uid=' . (int)$u['uid']));
+    if ($bn && (int)$bn['lifted'] > 0 && (int)$bn['lifted'] <= TIME_NOW) {
+        $db->update_query('users', ['usergroup' => (int)$bn['oldgroup'], 'additionalgroups' => $db->escape_string($bn['oldadditionalgroups']),
+            'displaygroup' => (int)$bn['olddisplaygroup']], 'uid=' . (int)$u['uid']);
+        $db->delete_query('banned', 'uid=' . (int)$u['uid']);
+        return false;
+    }
+    return true;
+}
+function yf_ban_text($uid) {
+    global $db;
+    $b = $db->fetch_array($db->simple_select('banned', '*', 'uid=' . (int)$uid));
+    $t = 'Bu hesap yasaklandı' . (!empty($b['reason']) ? ': ' . $b['reason'] : '');
+    return $t . (!empty($b['lifted']) ? ' (bitiş: ' . my_date('d.m.Y H:i', $b['lifted']) . ')' : ' (süresiz)');
+}
+function yf_thread_action($u, $t, $action, $b) {
+    $tid = (int)$t['tid']; $fid = (int)$t['fid'];
+    $need = ['stick' => 'canstickunstickthreads', 'unstick' => 'canstickunstickthreads', 'close' => 'canopenclosethreads',
+             'open' => 'canopenclosethreads', 'delete' => 'cansoftdeletethreads', 'move' => 'canmanagethreads'][$action] ?? null;
+    if (!$need) yf_fail(400, 'Geçersiz işlem');
+    if (!is_moderator($fid, $need, $u['uid']) && !($action === 'delete' && is_moderator($fid, 'candeletethreads', $u['uid']))) yf_fail(403, 'Bu işlem için yetkin yok');
+    $mod = yf_moderation();
+    switch ($action) {
+        case 'stick': $mod->stick_threads($tid); break;
+        case 'unstick': $mod->unstick_threads($tid); break;
+        case 'close': $mod->close_threads($tid); break;
+        case 'open': $mod->open_threads($tid); break;
+        case 'delete': $mod->soft_delete_threads([$tid]); break;   // geri alınabilir silme
+        case 'move':
+            $to = get_forum((int)($b['fid'] ?? 0));
+            if (!$to || $to['type'] !== 'f') yf_fail(400, 'Hedef forum bulunamadı');
+            if ((int)$to['fid'] === $fid) return;
+            $mod->move_thread($tid, (int)$to['fid'], 'move');
+            break;
+    }
+    log_moderator_action(['fid' => $fid, 'tid' => $tid], 'Yerel Forum: ' . $action);
+}
+
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/split$#', $route, $m)) {
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    $u = yf_require_mod($t['fid'], 'canmanagethreads');
+    $b = yf_body();
+    $pids = array_values(array_filter(array_map('intval', (array)($b['pids'] ?? []))));
+    if (!$pids) yf_fail(400, 'Bölünecek mesajları seç');
+    $valid = [];
+    $q = $db->simple_select('posts', 'pid', 'tid=' . (int)$t['tid'] . ' AND pid IN (' . implode(',', $pids) . ')');
+    while ($r = $db->fetch_array($q)) $valid[] = (int)$r['pid'];
+    $all = (int)$db->fetch_field($db->simple_select('posts', 'COUNT(*) AS c', 'tid=' . (int)$t['tid']), 'c');
+    if (!$valid) yf_fail(400, 'Bölünecek mesajları seç');
+    if (count($valid) >= $all) yf_fail(400, 'Tüm mesajlar taşınamaz; en az bir mesaj konuda kalmalı');
+    $fid = (int)($b['fid'] ?? 0) ?: (int)$t['fid'];
+    $f = get_forum($fid);
+    if (!$f || $f['type'] !== 'f') yf_fail(400, 'Hedef forum bulunamadı');
+    $subject = trim((string)($b['subject'] ?? '')) ?: '[Bölündü] ' . $t['subject'];
+    $newtid = yf_moderation()->split_posts($valid, (int)$t['tid'], $fid, $db->escape_string(my_substr($subject, 0, 120)));
+    log_moderator_action(['fid' => (int)$t['fid'], 'tid' => (int)$t['tid']], 'Yerel Forum: konu bölündü → ' . (int)$newtid);
+    yf_out(yf_thread_out(get_thread($newtid, true)) + ['from' => (int)$t['tid']]);
+}
+
+if ($method === 'POST' && $route === '/api/moderate/bulk') {
+    $u = yf_require_mod();
+    $b = yf_body();
+    $tids = array_slice(array_values(array_unique(array_filter(array_map('intval', (array)($b['tids'] ?? []))))), 0, 200);
+    if (!$tids) yf_fail(400, 'Konu seçilmedi');
+    $n = 0;
+    foreach ($tids as $tid) {
+        $t = get_thread($tid, true);
+        if (!$t) continue;
+        yf_thread_action($u, $t, (string)($b['action'] ?? ''), $b);
+        $n++;
+    }
+    yf_out(['ok' => true, 'count' => $n]);
+}
+
+function yf_entry_out($kind, $t, $p, $idbase, $posts) {
+    return ['id' => $idbase, 'kind' => $kind, 'tid' => (int)$t['tid'], 'fid' => (int)$t['fid'], 'forumName' => (string)(get_forum($t['fid'])['name'] ?? ''),
+            'subject' => $t['subject'], 'author' => yf_user(get_user($p['uid'])), 'posts' => $posts,
+            'snippet' => my_substr(trim(preg_replace('/\s+/', ' ', preg_replace('/\[[^\]]*\]/', '', $p['message']))), 0, 160),
+            'dateline' => yf_ms($p['dateline']), 'by' => '', 'reason' => ''];
+}
+/** Onay kuyruğu (visible=0) ya da silinenler (visible=-1). id: konu = tid*2+1, mesaj = pid*2 */
+function yf_mod_entries($visible) {
+    global $db;
+    $out = [];
+    $q = $db->simple_select('threads', '*', "visible=$visible", ['order_by' => 'dateline', 'order_dir' => 'DESC', 'limit' => 100]);
+    while ($t = $db->fetch_array($q)) {
+        if (!is_moderator($t['fid'])) continue;
+        $p = get_post($t['firstpost']) ?: ['uid' => $t['uid'], 'message' => '', 'dateline' => $t['dateline']];
+        $out[] = yf_entry_out('thread', $t, $p, (int)$t['tid'] * 2 + 1, (int)$t['replies'] + 1);
+    }
+    $q = $db->query('SELECT p.*, t.subject AS tsubject, t.fid AS tfid FROM ' . TABLE_PREFIX . 'posts p INNER JOIN ' . TABLE_PREFIX . "threads t ON t.tid=p.tid
+        WHERE p.visible=$visible AND t.visible=1 AND p.pid!=t.firstpost ORDER BY p.dateline DESC LIMIT 100");
+    while ($p = $db->fetch_array($q)) {
+        if (!is_moderator($p['tfid'])) continue;
+        $out[] = yf_entry_out('post', ['tid' => $p['tid'], 'fid' => $p['tfid'], 'subject' => $p['tsubject']], $p, (int)$p['pid'] * 2, 1);
+    }
+    usort($out, function ($a, $b) { return $b['dateline'] <=> $a['dateline']; });
+    return $out;
+}
+
+if ($method === 'GET' && $route === '/api/modcp') {
+    $u = yf_require_mod();
+    $reports = [];
+    $where = ($_GET['closed'] ?? '') === '1' ? "type IN ('post','')" : "reportstatus=0 AND type IN ('post','')";
+    $q = $db->simple_select('reportedcontent', '*', $where, ['order_by' => 'dateline', 'order_dir' => 'DESC', 'limit' => 100]);
+    while ($r = $db->fetch_array($q)) {
+        $p = get_post($r['id']); $t = get_thread($r['id2']);
+        $reports[] = ['rid' => (int)$r['rid'], 'pid' => (int)$r['id'], 'tid' => (int)$r['id2'], 'subject' => $t ? $t['subject'] : '(silinmiş konu)',
+            'reason' => (string)$r['reason'], 'dateline' => yf_ms($r['dateline']), 'status' => (int)$r['reportstatus'] ? 'closed' : 'open',
+            'reporter' => yf_user(get_user($r['uid'])), 'author' => $p ? yf_user(get_user($p['uid'])) : null,
+            'snippet' => $p ? my_substr(preg_replace('/\[[^\]]*\]/', '', $p['message']), 0, 160) : '(mesaj silinmiş)', 'exists' => $p && (int)$p['visible'] === 1];
+    }
+    $banned = [];
+    $q = $db->simple_select('banned', '*', '', ['order_by' => 'dateline', 'order_dir' => 'DESC', 'limit' => 200]);
+    while ($b = $db->fetch_array($q)) {
+        $bu = get_user($b['uid']); if (!$bu) continue;
+        $by = get_user($b['admin']);
+        $banned[] = ['user' => yf_user($bu), 'by' => $by ? $by['username'] : '', 'reason' => (string)$b['reason'], 'dateline' => yf_ms($b['dateline']), 'until' => yf_ms($b['lifted'])];
+    }
+    $total = (int)$db->fetch_field($db->simple_select('moderatorlog', 'COUNT(*) AS c'), 'c');
+    $pages = max(1, (int)ceil($total / 50)); $lp = min($page, $pages);
+    $log = [];
+    $q = $db->query('SELECT l.*, u.username FROM ' . TABLE_PREFIX . 'moderatorlog l LEFT JOIN ' . TABLE_PREFIX . 'users u ON u.uid=l.uid ORDER BY l.dateline DESC LIMIT ' . (($lp - 1) * 50) . ', 50');
+    $i = 0;
+    while ($l = $db->fetch_array($q)) $log[] = ['lid' => ++$i + ($lp - 1) * 50, 'uid' => (int)$l['uid'], 'username' => (string)$l['username'], 'action' => (string)$l['action'],
+        'tid' => (int)$l['tid'], 'fid' => (int)$l['fid'], 'pid' => (int)$l['pid'], 'info' => '', 'dateline' => yf_ms($l['dateline'])];
+    $queue = yf_mod_entries(0); $trash = yf_mod_entries(-1);
+    yf_out(['counts' => ['reports' => count(array_filter($reports, function ($r) { return $r['status'] === 'open'; })), 'queue' => count($queue), 'trash' => count($trash), 'banned' => count($banned)],
+            'reports' => $reports, 'queue' => $queue, 'trash' => $trash, 'banned' => $banned, 'log' => $log, 'logPage' => $lp, 'logPages' => $pages,
+            'isAdmin' => !empty($mybb->usergroup['cancp'])]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/reports/(\d+)/close$#', $route, $m)) {
+    $u = yf_require_mod();
+    $db->update_query('reportedcontent', ['reportstatus' => 1], 'rid=' . (int)$m[1]);
+    $cache->update_reportedcontent();
+    log_moderator_action([], 'Yerel Forum: rapor kapatıldı #' . (int)$m[1]);
+    yf_out(['ok' => true]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/modcp/(queue|trash)/(\d+)/(approve|delete|restore|purge)$#', $route, $m)) {
+    $id = (int)$m[2]; $isThread = $id % 2 === 1; $xid = intdiv($id, 2);
+    $t = $isThread ? get_thread($xid, true) : null;
+    $p = $isThread ? null : get_post($xid);
+    if (!$t && !$p) yf_fail(404, 'Kayıt bulunamadı');
+    $fid = $t ? (int)$t['fid'] : (int)$p['fid'];
+    $u = yf_require_mod($fid);
+    $mod = yf_moderation();
+    switch ($m[1] . '/' . $m[3]) {
+        case 'queue/approve': if (!is_moderator($fid, 'canapproveunapprove' . ($t ? 'threads' : 'posts'), $u['uid'])) yf_fail(403, 'Yetkin yok');
+            $t ? $mod->approve_threads([$xid]) : $mod->approve_posts([$xid]); break;
+        case 'queue/delete': $t ? $mod->soft_delete_threads([$xid]) : $mod->soft_delete_posts([$xid]); break;
+        case 'trash/restore': if (!is_moderator($fid, 'canrestore' . ($t ? 'threads' : 'posts'), $u['uid'])) yf_fail(403, 'Yetkin yok');
+            $t ? $mod->restore_threads([$xid]) : $mod->restore_posts([$xid]); break;
+        case 'trash/purge': if (!is_moderator($fid, 'candelete' . ($t ? 'threads' : 'posts'), $u['uid'])) yf_fail(403, 'Yetkin yok');
+            $t ? $mod->delete_thread($xid) : $mod->delete_post($xid); break;
+        default: yf_fail(400, 'Geçersiz işlem');
+    }
+    log_moderator_action(['fid' => $fid, 'tid' => $t ? $xid : (int)$p['tid'], 'pid' => $t ? 0 : $xid], 'Yerel Forum: ' . $m[1] . ' ' . $m[3]);
+    yf_out(['ok' => true]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/admin/forums/(\d+)/settings$#', $route, $m)) {
+    $u = yf_require_user(); yf_as_user($u);
+    if (empty($mybb->usergroup['cancp'])) yf_fail(403, 'Sadece yöneticiler');
+    $f = get_forum((int)$m[1]);
+    if (!$f) yf_fail(404, 'Forum bulunamadı');
+    $b = yf_body(); $upd = [];
+    if (isset($b['modposts'])) $upd['modposts'] = $b['modposts'] ? 1 : 0;
+    if (isset($b['modthreads'])) $upd['modthreads'] = $b['modthreads'] ? 1 : 0;
+    if ($upd) { $db->update_query('forums', $upd, 'fid=' . (int)$f['fid']); $cache->update_forums(); }
+    $f = array_merge($f, $upd);
+    yf_out(['fid' => (int)$f['fid'], 'modposts' => (bool)$f['modposts'], 'modthreads' => (bool)$f['modthreads']]);
+}
+
+// ---------- Uyarılar (warnings.php) ----------
+function yf_warn_max() { global $mybb; return max(1, (int)($mybb->settings['maxwarningpoints'] ?? 10)); }
+if ($method === 'GET' && preg_match('#^/api/user/(\d+)/warnings$#', $route, $m)) {
+    $u = yf_require_user();
+    $target = get_user((int)$m[1]);
+    if (!$target) yf_fail(404, 'Üye bulunamadı');
+    $isMod = is_moderator('', 'canwarnusers', $u['uid']) || is_moderator('', '', $u['uid']);
+    if ((int)$u['uid'] !== (int)$target['uid'] && !$isMod) yf_fail(403, 'Bu üyenin uyarılarını göremezsin');
+    $list = [];
+    $q = $db->simple_select('warnings', '*', 'uid=' . (int)$target['uid'], ['order_by' => 'dateline', 'order_dir' => 'DESC']);
+    while ($w = $db->fetch_array($q)) {
+        $by = get_user($w['issuedby']);
+        $title = $w['title'];
+        if ($title === '' && $w['tid']) { $wt = $db->fetch_array($db->simple_select('warningtypes', 'title', 'tid=' . (int)$w['tid'])); $title = $wt['title'] ?? ''; }
+        $list[] = ['wid' => (int)$w['wid'], 'points' => (int)$w['points'], 'reason' => $title, 'by' => ['uid' => (int)$w['issuedby'], 'username' => $by ? $by['username'] : ''],
+            'dateline' => yf_ms($w['dateline']), 'expires' => yf_ms($w['expires']), 'revoked' => (int)$w['daterevoked'] > 0, 'revokeReason' => (string)$w['revokereason'],
+            'active' => (int)$w['daterevoked'] === 0 && (int)$w['expired'] === 0 && ((int)$w['expires'] === 0 || (int)$w['expires'] > TIME_NOW)];
+    }
+    $pts = (int)$target['warningpoints'];
+    $bn = yf_is_banned($target) ? $db->fetch_array($db->simple_select('banned', '*', 'uid=' . (int)$target['uid'])) : null;
+    yf_out(['uid' => (int)$target['uid'], 'points' => $pts, 'max' => yf_warn_max(), 'percent' => min(100, $pts * 100 / yf_warn_max()),
+            'canWarn' => $isMod && (int)$u['uid'] !== (int)$target['uid'] && !empty($mybb->settings['enablewarningsystem']),
+            'banned' => $bn ? ['by' => (string)(get_user($bn['admin'])['username'] ?? ''), 'reason' => (string)$bn['reason'], 'until' => yf_ms($bn['lifted'])] : null,
+            'warnings' => $list]);
+}
+if ($method === 'POST' && preg_match('#^/api/user/(\d+)/warn$#', $route, $m)) {
+    $u = yf_require_mod('', 'canwarnusers');
+    if (empty($mybb->settings['enablewarningsystem'])) yf_fail(403, 'Bu forumda uyarı sistemi kapalı');
+    $target = get_user((int)$m[1]);
+    if (!$target) yf_fail(404, 'Üye bulunamadı');
+    if ((int)$target['uid'] === (int)$u['uid']) yf_fail(400, 'Kendine bu işlemi yapamazsın');
+    $b = yf_body();
+    $days = max(0, (int)($b['days'] ?? 0));
+    require_once MYBB_ROOT . 'inc/datahandlers/warnings.php';
+    $wh = new WarningsHandler('insert');
+    $wh->set_data(['pid' => (int)($b['pid'] ?? 0), 'type' => 'custom', 'uid' => (int)$target['uid'], 'notes' => '',
+                   'custom_reason' => my_substr(trim((string)($b['reason'] ?? '')), 0, 120), 'custom_points' => (int)($b['points'] ?? 0),
+                   'expires' => $days, 'expires_period' => $days ? 'days' : 'never']);
+    if (!$wh->validate_warning()) yf_fail(400, implode(' ', array_map('strip_tags', $wh->get_friendly_errors())));
+    $wh->insert_warning();   // MyBB uyarı seviyesi eylemlerini (yasak, onaya düşme) kendisi uygular
+    if (($b['notify'] ?? true) !== false && !empty($mybb->settings['enablepms'])) {
+        require_once MYBB_ROOT . 'inc/datahandlers/pm.php';
+        $ph = new PMDataHandler();
+        $ph->admin_override = true;
+        $ph->set_data(['subject' => 'Bir uyarı aldın', 'message' => "Merhaba {$target['username']},\n\n{$u['username']} sana " . (int)$b['points'] . " uyarı puanı verdi.\n\n[b]Neden:[/b] " . (string)($b['reason'] ?? ''),
+            'icon' => 0, 'fromid' => (int)$u['uid'], 'toid' => [(int)$target['uid']], 'do' => '', 'pmid' => '', 'ipaddress' => my_inet_pton(get_ip()),
+            'options' => ['signature' => 0, 'disablesmilies' => 0, 'savecopy' => 0, 'readreceipt' => 0]]);
+        if ($ph->validate_pm()) $ph->insert_pm();
+    }
+    $target = get_user((int)$target['uid']);
+    yf_out(['points' => (int)$target['warningpoints'], 'percent' => min(100, (int)$target['warningpoints'] * 100 / yf_warn_max()), 'autoBanned' => yf_is_banned($target)]);
+}
+if ($method === 'POST' && preg_match('#^/api/warnings/(\d+)/revoke$#', $route, $m)) {
+    $u = yf_require_mod('', 'canwarnusers');
+    $w = $db->fetch_array($db->simple_select('warnings', '*', 'wid=' . (int)$m[1]));
+    if (!$w) yf_fail(404, 'Uyarı bulunamadı');
+    if ((int)$w['daterevoked'] > 0) yf_fail(409, 'Bu uyarı zaten geri alınmış');
+    $db->update_query('warnings', ['daterevoked' => TIME_NOW, 'revokedby' => (int)$u['uid'],
+        'revokereason' => $db->escape_string(my_substr((string)(yf_body()['reason'] ?? ''), 0, 200))], 'wid=' . (int)$w['wid']);
+    if ((int)$w['expired'] === 0) {
+        $db->write_query('UPDATE ' . TABLE_PREFIX . 'users SET warningpoints=GREATEST(0, warningpoints-' . (int)$w['points'] . ') WHERE uid=' . (int)$w['uid']);
+    }
+    log_moderator_action([], 'Yerel Forum: uyarı geri alındı #' . (int)$w['wid']);
+    yf_out(['wid' => (int)$w['wid'], 'points' => (int)$w['points'], 'reason' => (string)$w['title'], 'by' => ['uid' => (int)$w['issuedby'], 'username' => ''],
+            'dateline' => yf_ms($w['dateline']), 'expires' => yf_ms($w['expires']), 'revoked' => true, 'revokeReason' => '', 'active' => false]);
+}
+
+// ---------- Yasaklama (modcp.php?action=banning) ----------
+if ($method === 'POST' && preg_match('#^/api/user/(\d+)/(ban|unban)$#', $route, $m)) {
+    $u = yf_require_mod('', 'canbanusers');
+    $target = get_user((int)$m[1]);
+    if (!$target) yf_fail(404, 'Üye bulunamadı');
+    if ((int)$target['uid'] === (int)$u['uid']) yf_fail(400, 'Kendine bu işlemi yapamazsın');
+    if ($m[2] === 'ban') {
+        if (is_super_admin($target['uid']) || ((int)$target['usergroup'] === 4) || (is_moderator('', '', $target['uid']) && empty($mybb->usergroup['cancp']))) yf_fail(403, 'Bu üyeye bu işlemi yapamazsın');
+        $b = yf_body();
+        $reason = my_substr(trim((string)($b['reason'] ?? '')), 0, 200);
+        if (my_strlen($reason) < 3) yf_fail(400, 'Yasaklama nedenini yaz');
+        $days = max(0, (int)($b['days'] ?? 0));
+        $gid = yf_banned_gid();
+        $db->delete_query('banned', 'uid=' . (int)$target['uid']);
+        $db->insert_query('banned', ['uid' => (int)$target['uid'], 'gid' => $gid, 'oldgroup' => (int)$target['usergroup'],
+            'oldadditionalgroups' => $db->escape_string($target['additionalgroups']), 'olddisplaygroup' => (int)$target['displaygroup'],
+            'admin' => (int)$u['uid'], 'dateline' => TIME_NOW, 'bantime' => $days ? "{$days}-0-0" : '---',
+            'lifted' => $days ? TIME_NOW + $days * 86400 : 0, 'reason' => $db->escape_string($reason)]);
+        $db->update_query('users', ['usergroup' => $gid, 'displaygroup' => 0, 'additionalgroups' => '', 'loginkey' => generate_loginkey()], 'uid=' . (int)$target['uid']);
+        log_moderator_action(['uid' => (int)$target['uid'], 'username' => $target['username']], 'Yerel Forum: üye yasaklandı');
+    } else {
+        $bn = $db->fetch_array($db->simple_select('banned', '*', 'uid=' . (int)$target['uid']));
+        if (!$bn) yf_fail(400, 'Bu üye yasaklı değil');
+        $db->update_query('users', ['usergroup' => (int)$bn['oldgroup'], 'additionalgroups' => $db->escape_string($bn['oldadditionalgroups']),
+            'displaygroup' => (int)$bn['olddisplaygroup']], 'uid=' . (int)$target['uid']);
+        $db->delete_query('banned', 'uid=' . (int)$target['uid']);
+        log_moderator_action(['uid' => (int)$target['uid'], 'username' => $target['username']], 'Yerel Forum: yasak kaldırıldı');
+    }
+    yf_out(yf_user(get_user((int)$target['uid']), true));
+}
 
 // ---------- Anket oyu ----------
 if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/vote$#', $route, $m)) {
@@ -1133,6 +1556,7 @@ if ($method === 'POST' && preg_match('#^/api/forum/(\d+)/newthread$#', $route, $
     if (!$ph->validate_thread()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
     $info = $ph->insert_thread();
     yf_delete_draft($b, $u);
+    $pendingThread = isset($info['visible']) && (int)$info['visible'] === 0;
     $poll = $b['poll'] ?? null;
     if (is_array($poll) && trim((string)($poll['question'] ?? '')) !== '' && yf_can($perms, $fid, 'canpostpolls')) {
         $opts = array_values(array_filter(array_map(function ($o) { return trim(str_replace('||~|~||', '', (string)$o)); }, (array)($poll['options'] ?? [])), 'strlen'));
@@ -1144,6 +1568,7 @@ if ($method === 'POST' && preg_match('#^/api/forum/(\d+)/newthread$#', $route, $
             $db->update_query('threads', ['poll' => (int)$pollid], 'tid=' . (int)$info['tid']);
         }
     }
+    if ($pendingThread) yf_out(['tid' => (int)$info['tid'], 'fid' => $fid, 'subject' => (string)($b['subject'] ?? ''), 'pending' => true]);
     $t = get_thread($info['tid'], true);
     yf_out(yf_thread_out($t));
 }
@@ -1172,7 +1597,8 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/reply$#', $route, $m))
     yf_delete_draft($b, $u);
     $p = get_post($info['pid']);
     yf_out(['pid' => (int)$p['pid'], 'tid' => $tid, 'uid' => (int)$p['uid'], 'username' => $p['username'],
-            'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user(get_user($u['uid']))]);
+            'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user(get_user($u['uid'])),
+            'pending' => (int)$p['visible'] === 0]);
 }
 
 yf_fail(404, 'Bulunamadı');
