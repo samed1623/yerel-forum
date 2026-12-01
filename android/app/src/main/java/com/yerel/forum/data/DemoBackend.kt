@@ -219,6 +219,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return BoardIndex(
             categories = kids(0).filter { it.cat }.map { c -> Category(c.fid, c.name, kids(c.fid).map { it.out() }) },
             announcements = annsFor(0),
+            birthdays = birthdaysToday(), guests = 3, mostOnline = mostOnline.first,
             stats = Stats(users.size, threads.size, posts.size, users.maxByOrNull { it.reg }?.let { ForumRef(it.uid, it.name) }),
             online = users.filter { now - it.last < 15 * min && (!it.invisible || it == me) }.map { userOut(it) },
             onlineBuddies = me?.let { m -> users.filter { it.uid in m.buddies && !it.invisible && now - it.last < 15 * min }.map { userOut(it) } } ?: emptyList(),
@@ -233,6 +234,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         lag()
         checkOpen()
         val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Forum bulunamadı")
+        here("Forumu görüntülüyor: ${f.name}", "forum", fid)
         if (!canSee(me, fid)) throw if (me == null) AuthRequiredException("Bu forumu görmek için giriş yapmalısın") else IOException("Bu forumu görme iznin yok")
         val list = threads.filter { it.fid == fid && (prefix == 0 || it.prefix == prefix) }.map { it.out() }
             .sortedWith(compareByDescending<ForumThread> { it.sticky }.thenByDescending { it.lastpost.dateline })
@@ -249,6 +251,7 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
         if (!canSee(me, t.fid)) throw if (me == null) AuthRequiredException("Bu konuyu görmek için giriş yapmalısın") else IOException("Bu konuyu görme iznin yok")
         t.views++
+        here("Konuyu okuyor: ${t.subject}", "thread", tid)
         val all = posts.filter { it.tid == tid }.sortedBy { it.date }
         val size = me?.ppp ?: perPage
         val pages = maxOf(1, (all.size + size - 1) / size)
@@ -1282,6 +1285,110 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             out = out.replace(Regex("(?<![\\p{L}\\p{N}])$pat(?![\\p{L}\\p{N}])", RegexOption.IGNORE_CASE), w.replace)
         }
         return out
+    }
+
+
+    // ================= Parti 5: topluluk sayfaları (demo) =================
+    private data class Ev(val eid: Int, val uid: Int, var name: String, var desc: String, var date: String, var end: String, var time: String,
+                          var priv: Boolean, val created: Long)
+    private fun iso(y: Int, m: Int, d: Int) = "%04d-%02d-%02d".format(y, m, d)
+    private fun todayIso(): String { val c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Istanbul"))
+        return iso(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH)) }
+    private fun plusDays(n: Int): String { val c = java.util.Calendar.getInstance(java.util.TimeZone.getTimeZone("Europe/Istanbul")); c.add(java.util.Calendar.DAY_OF_MONTH, n)
+        return iso(c.get(java.util.Calendar.YEAR), c.get(java.util.Calendar.MONTH) + 1, c.get(java.util.Calendar.DAY_OF_MONTH)) }
+    private val events = mutableListOf(
+        Ev(1, 6, "Cuma akşamı LAN turnuvası 🎮", "21:00'de başlıyoruz, 8 kişi olursak iki takım.", plusDays(3), "", "21:00", false, ago(2 * day)),
+        Ev(2, 1, "Forum 1. yıl buluşması", "İstanbul'da bir kafede tanışma. Yer konusu forumda.", plusDays(12), plusDays(12), "", false, ago(5 * day)),
+    )
+    private fun Ev.out() = CalEvent(eid, name, desc, date, end, time, priv, userOut(userBy(uid)), me != null && (me?.uid == uid || me?.isModU == true))
+    private fun visibleEvents() = events.filter { !it.priv || it.uid == me?.uid }
+    private fun bdayOf(u: U): Triple<Int, Int, Int>? = Regex("^(\\d{4})-(\\d{2})-(\\d{2})$").find(u.profile.birthday)?.groupValues?.let { Triple(it[1].toInt(), it[2].toInt(), it[3].toInt()) }
+    private fun birthdaysToday(): List<Birthday> {
+        val t = todayIso().split("-").map { it.toInt() }
+        return users.mapNotNull { u -> bdayOf(u)?.takeIf { it.second == t[1] && it.third == t[2] }?.let { Birthday(userOut(u), t[0] - it.first) } }
+    }
+    // kimler çevrimiçi: üyenin son konumu
+    private val whereOf = mutableMapOf(2 to ("Konuyu okuyor: MyBB'ye eklenti yazmak için kaynak önerisi" to ("thread" to 7)),
+        3 to ("Forumu görüntülüyor: Android" to ("forum" to 6)), 6 to ("Takvime bakıyor" to ("" to 0)))
+    private fun here(text: String, type: String = "", id: Int = 0) { me?.let { whereOf[it.uid] = text to (type to id) } }
+    private var mostOnline = 7 to ago(9 * day)
+
+    override suspend fun portal(): PortalData {
+        lag(); checkOpen(); here("Portala bakıyor")
+        val news = threads.filter { it.fid == 2 && canSee(me, it.fid) }.map { it.out() }.sortedByDescending { it.dateline }.take(5).map { t ->
+            PortalNews(t, forumF(t.fid)?.name ?: "", filt(posts.filter { it.tid == t.tid }.minBy { it.date }.message), userOut(userBy(t.uid)))
+        }
+        val today = todayIso(); val week = plusDays(7)
+        return PortalData(news, visibleEvents().filter { it.date in today..week }.sortedBy { it.date }.map { it.out() }, birthdaysToday(),
+            threads.filter { canSee(me, it.fid) }.map { it.out() }.sortedByDescending { it.lastpost.dateline }.take(10).map { LatestThread(it, forumF(it.fid)?.name ?: "") },
+            mapOf("members" to users.size, "threads" to threads.size, "posts" to posts.size,
+                "online" to users.count { System.currentTimeMillis() - it.last < 15 * min }, "guests" to 3),
+            me?.let { userOut(it, true) }, me?.let { m -> pmsList.count { it.owner == m.uid && it.folder !in 2..4 && !it.read } } ?: 0)
+    }
+
+    override suspend fun calendar(year: Int, month: Int): CalendarMonth {
+        lag(); checkOpen(); here("Takvime bakıyor")
+        if (month !in 1..12) throw IOException("Geçersiz tarih")
+        val prefix = "%04d-%02d-".format(year, month)
+        val bds = users.mapNotNull { u -> bdayOf(u)?.takeIf { it.second == month }?.let { CalBirthday(it.third, userOut(u), year - it.first) } }.sortedBy { it.day }
+        return CalendarMonth(year, month, todayIso(), visibleEvents().filter { it.date.startsWith(prefix) }.sortedBy { it.date }.map { it.out() }, bds, me != null)
+    }
+
+    override suspend fun event(eid: Int): CalEvent {
+        lag()
+        return visibleEvents().find { it.eid == eid }?.out() ?: throw IOException("Etkinlik bulunamadı")
+    }
+
+    override suspend fun saveEvent(eid: Int, name: String, description: String, date: String, endDate: String, time: String, isPrivate: Boolean): CalEvent {
+        lag()
+        val u = requireMe()
+        if (name.trim().length < 3) throw IOException("Etkinlik adı en az 3 karakter olmalı")
+        fun valid(d: String) = Regex("^\\d{4}-\\d{2}-\\d{2}$").matches(d) && runCatching { java.time.LocalDate.parse(d) }.isSuccess
+        if (!valid(date)) throw IOException("Tarih YYYY-AA-GG biçiminde olmalı")
+        if (endDate.isNotBlank() && (!valid(endDate) || endDate < date)) throw IOException("Bitiş tarihi başlangıçtan önce olamaz")
+        if (time.isNotBlank() && !Regex("^([01]\\d|2[0-3]):[0-5]\\d$").matches(time)) throw IOException("Saat SS:DD biçiminde olmalı")
+        val e = if (eid > 0) (events.find { it.eid == eid } ?: throw IOException("Etkinlik bulunamadı")).also {
+            if (it.uid != u.uid && !u.isModU) throw IOException("Bu etkinliği düzenleyemezsin")
+        } else Ev((events.maxOfOrNull { it.eid } ?: 0) + 1, u.uid, "", "", "", "", "", false, System.currentTimeMillis()).also { events.add(it) }
+        e.name = name.trim().take(120); e.desc = description.take(5000); e.date = date; e.end = endDate; e.time = time; e.priv = isPrivate
+        return e.out()
+    }
+
+    override suspend fun deleteEvent(eid: Int) {
+        lag()
+        val u = requireMe()
+        val e = events.find { it.eid == eid } ?: throw IOException("Etkinlik bulunamadı")
+        if (e.uid != u.uid && !u.isModU) throw IOException("Bu etkinliği silemezsin")
+        events.remove(e)
+    }
+
+    override suspend fun team(): List<TeamGroup> {
+        lag(); checkOpen(); here("Forum ekibine bakıyor")
+        return groups.filter { it.isAdmin || it.isMod }.sortedByDescending { it.isAdmin }.map { g ->
+            TeamGroup(g.gid, g.name, g.color.ifBlank { null }, users.filter { it.group == g.gid }.sortedBy { it.name.lowercase() }.map { userOut(it, true) })
+        }.filter { it.members.isNotEmpty() }
+    }
+
+    override suspend fun online(): OnlineData {
+        lag(); checkOpen(); here("Kimler çevrimiçi sayfasında")
+        val now = System.currentTimeMillis()
+        val act = users.filter { now - it.last < 15 * min }.sortedByDescending { it.last }
+        val mod = me?.isModU == true
+        val shown = act.filter { !it.invisible || mod || it == me }
+        val list = shown.map { u -> val w = whereOf[u.uid] ?: ("Ana sayfaya bakıyor" to ("index" to 0))
+            OnlineEntry(userOut(u), u.invisible, u.last, w.first, w.second.first, w.second.second) }
+        val guestList = listOf(OnlineEntry(null, false, now - 2 * min, "Ana sayfaya bakıyor", "index", 0),
+            OnlineEntry(null, false, now - 6 * min, "Konuyu okuyor: Forum kuralları — okumadan konu açmayın", "thread", 1),
+            OnlineEntry(null, false, now - 11 * min, "Forumu görüntülüyor: Oyunlar", "forum", 9))
+        val total = act.size + guestList.size
+        if (total > mostOnline.first) mostOnline = total to now
+        return OnlineData(list, guestList.size, guestList, act.size - shown.size, 15, mostOnline.first, mostOnline.second)
+    }
+
+    init {
+        // ece'nin doğum günü bugün olsun ki "Bugün doğanlar" görünsün
+        val t = todayIso().split("-")
+        users.find { it.uid == 6 }?.profile = ProfileFields(location = "İzmir", birthday = "${t[0].toInt() - 22}-${t[1]}-${t[2]}")
     }
 
     /** Kayıtlı demo oturumunu geri yükle */

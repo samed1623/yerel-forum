@@ -156,7 +156,10 @@ private fun LatestBox(vm: ForumViewModel) {
 private fun StatsBox(vm: ForumViewModel) {
     val d = vm.index.data ?: return
     TableBox("Forum Bilgileri") {
-        Tcat("Kimler Çevrimiçi", "${d.online.size} üye")
+        Row(Modifier.fillMaxWidth().background(board.tcat).clickable { vm.go(Screen.Online) }.padding(horizontal = 12.dp, vertical = 6.dp)) {
+            Text("Kimler Çevrimiçi ›", color = board.onTcat, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
+            Text("${d.online.size} üye, ${d.guests} misafir", color = board.onTcat, fontSize = 12.sp)
+        }
         Column(Modifier.padding(12.dp)) {
             if (d.online.isEmpty()) Text("Şu an çevrimiçi üye yok.", fontSize = 13.sp)
             else FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -169,11 +172,26 @@ private fun StatsBox(vm: ForumViewModel) {
                 Text("👥 Çevrimiçi arkadaşların: ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(d.onlineBuddies.joinToString(", ") { it.username }, fontSize = 13.sp, color = board.link)
             }
-            Text("Son 15 dakikadaki aktif üyeler.", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+            Text("Son 15 dakikadaki aktif üyeler." + if (d.mostOnline > 0) " Rekor: aynı anda ${d.mostOnline} kişi." else "",
+                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+        }
+        if (d.birthdays.isNotEmpty()) {
+            Tcat("🎂 Bugün Doğanlar", "${d.birthdays.size}")
+            FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                d.birthdays.forEachIndexed { i, b ->
+                    b.user?.let { u -> UserName(u.username, u.groupColor, size = 13) { vm.go(Screen.Profile(u.uid)) } }
+                    Text((if (b.age > 0) "(${b.age})" else "") + if (i < d.birthdays.lastIndex) "," else "", fontSize = 13.sp)
+                }
+            }
         }
         Tcat("Forum İstatistikleri")
         Column(Modifier.padding(12.dp)) {
             Text("Toplam ${d.stats.posts} mesaj, ${d.stats.threads} konu, ${d.stats.members} üye.", fontSize = 13.sp)
+            Row {
+                Text("👮 Forum Ekibi", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Team) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp))
+                Text("📆 Takvim", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Calendar()) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp))
+                Text("📰 Portal", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Portal) }.padding(top = 4.dp, bottom = 4.dp))
+            }
             d.stats.newestMember?.let { n ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("En yeni üyemiz: ", fontSize = 13.sp)

@@ -63,6 +63,9 @@ data class BoardIndex(
     val onlineBuddies: List<User> = emptyList(),
     val icons: List<PostIcon> = emptyList(),
     val announcements: List<Announcement> = emptyList(),
+    val birthdays: List<Birthday> = emptyList(),
+    val guests: Int = 0,
+    val mostOnline: Int = 0,
 )
 
 data class LatestThread(val thread: ForumThread, val forumName: String)
@@ -137,6 +140,44 @@ data class ModEntry(val id: Int, val kind: String, val tid: Int, val fid: Int, v
 data class BannedEntry(val user: User?, val by: String, val reason: String, val dateline: Long, val until: Long)
 data class ModLogEntry(val lid: Int, val username: String, val action: String, val tid: Int, val fid: Int, val pid: Int, val info: String, val dateline: Long)
 data class ModCounts(val reports: Int, val queue: Int, val trash: Int, val banned: Int)
+// ---- Parti 5: topluluk ----
+data class Birthday(val user: User?, val age: Int)
+data class CalBirthday(val day: Int, val user: User?, val age: Int)
+data class CalEvent(val eid: Int, val name: String, val description: String, val date: String, val endDate: String, val time: String,
+                    val isPrivate: Boolean, val author: User?, val canEdit: Boolean = false)
+data class CalendarMonth(val year: Int, val month: Int, val today: String, val events: List<CalEvent>, val birthdays: List<CalBirthday>, val canAdd: Boolean)
+data class PortalNews(val thread: ForumThread, val forumName: String, val message: String, val author: User?)
+data class PortalData(val news: List<PortalNews>, val upcoming: List<CalEvent>, val birthdays: List<Birthday>, val latest: List<LatestThread>,
+                      val stats: Map<String, Int>, val me: User?, val unreadPms: Int)
+data class TeamGroup(val gid: Int, val name: String, val color: String?, val members: List<User>)
+data class OnlineEntry(val user: User?, val invisible: Boolean, val at: Long, val where: String, val whereType: String, val whereId: Int)
+data class OnlineData(val members: List<OnlineEntry>, val guests: Int, val guestList: List<OnlineEntry>, val hidden: Int, val minutes: Int,
+                      val mostCount: Int, val mostAt: Long)
+
+internal fun JSONObject.toBirthday() = Birthday(optJSONObject("user")?.toUser(), optInt("age"))
+internal fun JSONObject.toEvent() = CalEvent(optInt("eid"), str("name"), str("description"), str("date"), str("endDate"), str("time"),
+    optBoolean("private"), optJSONObject("author")?.toUser(), optBoolean("canEdit"))
+internal fun JSONObject.toCalendar() = CalendarMonth(optInt("year"), optInt("month"), str("today"), optJSONArray("events").list { it.toEvent() },
+    optJSONArray("birthdays").list { CalBirthday(it.optInt("day"), it.optJSONObject("user")?.toUser(), it.optInt("age")) }, optBoolean("canAdd"))
+internal fun JSONObject.toPortal(): PortalData {
+    val st = optJSONObject("stats") ?: JSONObject()
+    val me = optJSONObject("me")
+    return PortalData(optJSONArray("news").list { PortalNews(it.toThread(), it.str("forumName"), it.str("message"), it.optJSONObject("author")?.toUser()) },
+        optJSONArray("upcoming").list { it.toEvent() }, optJSONArray("birthdays").list { it.toBirthday() },
+        optJSONArray("latest").list { LatestThread(it.toThread(), it.str("forumName")) }, st.keys().asSequence().associateWith { st.optInt(it) },
+        me?.toUser(), me?.optInt("unreadPms") ?: 0)
+}
+internal fun JSONObject.toTeam() = optJSONArray("groups").list { g -> TeamGroup(g.optInt("gid"), g.str("name"), g.strOrNull("color"), g.optJSONArray("members").list { it.toUser() }) }
+private fun JSONObject.toOnline(): OnlineEntry {
+    val w = optJSONObject("where") ?: JSONObject()
+    return OnlineEntry(optJSONObject("user")?.toUser(), optBoolean("invisible"), optLong("at"), w.str("text"), w.str("type"), w.optInt("id"))
+}
+internal fun JSONObject.toOnlineData(): OnlineData {
+    val most = optJSONObject("mostOnline") ?: JSONObject()
+    return OnlineData(optJSONArray("members").list { it.toOnline() }, optInt("guests"), optJSONArray("guestList").list { it.toOnline() },
+        optInt("hidden"), optInt("minutes", 15), most.optInt("count"), most.optLong("at"))
+}
+
 // ---- Parti 4: yönetim paneli ----
 data class Announcement(val aid: Int, val fid: Int, val forumName: String, val subject: String, val message: String,
                         val author: User?, val dateline: Long, val end: Long)
@@ -450,6 +491,9 @@ internal fun JSONObject.toIndex(): BoardIndex {
         onlineBuddies = optJSONArray("onlineBuddies").list { it.toUser() },
         icons = optJSONArray("icons").list { it.toIcon() },
         announcements = optJSONArray("announcements").list { it.toAnnouncement() },
+        birthdays = optJSONArray("birthdays").list { it.toBirthday() },
+        guests = optInt("guests"),
+        mostOnline = optJSONObject("mostOnline")?.optInt("count") ?: 0,
     )
 }
 

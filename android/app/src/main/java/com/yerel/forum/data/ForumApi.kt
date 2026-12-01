@@ -112,6 +112,16 @@ interface ForumBackend {
     suspend fun announcement(aid: Int): Announcement
     /** find boşsa id'yi siler */
     suspend fun badword(id: Int, find: String, replace: String): List<BadWord>
+
+    // ---- Parti 5: topluluk sayfaları ----
+    suspend fun portal(): PortalData
+    suspend fun calendar(year: Int, month: Int): CalendarMonth
+    suspend fun event(eid: Int): CalEvent
+    /** eid 0 = yeni; date/endDate YYYY-AA-GG, time SS:DD ya da boş */
+    suspend fun saveEvent(eid: Int, name: String, description: String, date: String, endDate: String, time: String, isPrivate: Boolean): CalEvent
+    suspend fun deleteEvent(eid: Int)
+    suspend fun team(): List<TeamGroup>
+    suspend fun online(): OnlineData
 }
 
 /**
@@ -294,6 +304,17 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun moderate(tid: Int, action: String, fid: Int, into: String) =
         obj("/api/thread/$tid/moderate", JSONObject().put("action", action).put("fid", fid).put("into", into)).toDelete().copy(tid = tid)
+
+    // ---- Parti 5 ----
+    override suspend fun portal() = obj("/api/portal").toPortal()
+    override suspend fun calendar(year: Int, month: Int) = obj("/api/calendar?year=$year&month=$month").toCalendar()
+    override suspend fun event(eid: Int) = obj("/api/calendar/event/$eid").toEvent()
+    override suspend fun saveEvent(eid: Int, name: String, description: String, date: String, endDate: String, time: String, isPrivate: Boolean) =
+        obj("/api/calendar", JSONObject().put("eid", eid).put("name", name).put("description", description).put("date", date)
+            .put("endDate", endDate).put("time", time).put("private", isPrivate)).toEvent()
+    override suspend fun deleteEvent(eid: Int) { obj("/api/calendar/event/$eid/delete", JSONObject()) }
+    override suspend fun team() = obj("/api/team").toTeam()
+    override suspend fun online() = obj("/api/online").toOnlineData()
 
     // ---- Parti 4 ----
     private fun jsonOf(m: Map<String, Any?>) = JSONObject().apply { m.forEach { (k, v) -> put(k, v ?: JSONObject.NULL) } }

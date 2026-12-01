@@ -223,6 +223,21 @@ fi
 front
 tap_text "Deneme duyurusu" && back
 
+front
+# Parti 5: portal, takvim (+ etkinlik), forum ekibi, kimler çevrimiçi
+tap_text "📰 Portal" && { tap_text "Devamı ve yorumlar ›" && back; back; }
+front
+if tap_text "📆 Takvim"; then
+  tap_text "Sonraki ›"; tap_text "‹ Önceki"
+  if tap_text "+ Etkinlik ekle"; then tap_text "Etkinlik adı" && type_text "Test%setkinligi"; hide_kb; tap_text "Kaydet"; sleep 2; fi
+  tap_text "Test etkinligi" && back
+  back
+fi
+front
+tap_text "👮 Forum Ekibi" && back
+front
+tap_text "Kimler Çevrimiçi ›" && back
+
 CRASH=$(adb logcat -d -b crash)
 RUNNING=$(adb shell pidof $PKG || true)
 if [ -n "$CRASH" ]; then

@@ -212,10 +212,14 @@ fun BoardHeader(vm: ForumViewModel) {
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
             MenuLink("🏠 Ana Sayfa") { vm.resetTo(Screen.Index) }
+            MenuLink("📰 Portal") { vm.go(Screen.Portal) }
+            MenuLink("📆 Takvim") { vm.go(Screen.Calendar()) }
             MenuLink("🔍 Ara") { vm.go(Screen.Search) }
             if (me != null) MenuLink("🆕 Yeni") { vm.go(Screen.Latest("new")) }
             MenuLink("📅 Bugün") { vm.go(Screen.Latest("today")) }
             MenuLink("👥 Üye Listesi") { vm.go(Screen.Members) }
+            MenuLink("👮 Forum Ekibi") { vm.go(Screen.Team) }
+            MenuLink("🟢 Çevrimiçi") { vm.go(Screen.Online) }
             if (me != null) MenuLink("✉ Özel Mesajlar") { vm.go(Screen.PmList()) }
             if (me != null) MenuLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { vm.go(Screen.Notices) }
             if (vm.isMod) MenuLink("🛡 Mod Paneli") { vm.go(Screen.ModCP) }

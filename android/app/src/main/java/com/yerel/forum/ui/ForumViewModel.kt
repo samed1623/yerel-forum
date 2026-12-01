@@ -58,6 +58,12 @@ sealed interface Screen {
     data class PmCompose(val to: String = "", val subject: String = "", val body: String = "", val draftId: Int = 0, val receipt: Boolean = false) : Screen
     data object ModCP : Screen
     data object Admin : Screen
+    data object Portal : Screen
+    /** year/month 0 = bu ay */
+    data class Calendar(val year: Int = 0, val month: Int = 0) : Screen
+    data class Event(val eid: Int) : Screen
+    data object Team : Screen
+    data object Online : Screen
     data class Announcement(val aid: Int) : Screen
     data object UserCP : Screen
     data object Notices : Screen
@@ -113,6 +119,11 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             Screen.UserCP -> { loadMyProfile(); loadAccount() }
             Screen.ModCP -> { loadModCp(); ensureForums() }
             Screen.Admin -> loadAdmin()
+            Screen.Portal -> loadPortal()
+            is Screen.Calendar -> loadCalendar(s.year, s.month)
+            is Screen.Event -> loadEvent(s.eid)
+            Screen.Team -> loadTeam()
+            Screen.Online -> loadOnline()
             is Screen.Announcement -> loadAnnouncement(s.aid)
             Screen.Notices -> loadNotices()
             Screen.Subscriptions -> loadSubscriptions()
@@ -757,6 +768,42 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    // ================= Parti 5: topluluk sayfaları =================
+    var portal by mutableStateOf(Load<com.yerel.forum.data.PortalData>()); private set
+    fun loadPortal() = load({ portal = it }, Load(portal.data)) { it.portal() }
+    var calendar by mutableStateOf(Load<com.yerel.forum.data.CalendarMonth>()); private set
+    fun loadCalendar(year: Int = 0, month: Int = 0) {
+        val now = java.util.Calendar.getInstance()
+        val y = if (year > 0) year else now.get(java.util.Calendar.YEAR)
+        val m = if (month > 0) month else now.get(java.util.Calendar.MONTH) + 1
+        load({ calendar = it }, Load(calendar.data)) { it.calendar(y, m) }
+    }
+    fun shiftMonth(delta: Int) {
+        val c = calendar.data ?: return
+        var y = c.year; var m = c.month + delta
+        if (m < 1) { m = 12; y-- } else if (m > 12) { m = 1; y++ }
+        loadCalendar(y, m)
+    }
+    var event by mutableStateOf(Load<com.yerel.forum.data.CalEvent>()); private set
+    fun loadEvent(eid: Int) = load({ event = it }, Load()) { it.event(eid) }
+    fun saveEvent(eid: Int, name: String, description: String, date: String, endDate: String, time: String, isPrivate: Boolean, onDone: () -> Unit) =
+        accAction(if (eid > 0) "Etkinlik güncellendi" else "Etkinlik takvime eklendi 📆") { api ->
+            val e = api.saveEvent(eid, name.trim(), description.trim(), date.trim(), endDate.trim(), time.trim(), isPrivate)
+            onDone()
+            val parts = e.date.split("-").mapNotNull { it.toIntOrNull() }
+            if (screen is Screen.Event) event = Load(api.event(e.eid))
+            if (parts.size == 3) calendar = Load(api.calendar(parts[0], parts[1]))
+        }
+    fun deleteEvent(eid: Int) = accAction("Etkinlik silindi") { api ->
+        api.deleteEvent(eid)
+        if (screen is Screen.Event) back()
+        calendar.data?.let { calendar = Load(api.calendar(it.year, it.month)) }
+    }
+    var team by mutableStateOf(Load<List<com.yerel.forum.data.TeamGroup>>()); private set
+    fun loadTeam() = load({ team = it }, Load(team.data)) { it.team() }
+    var online by mutableStateOf(Load<com.yerel.forum.data.OnlineData>()); private set
+    fun loadOnline() = load({ online = it }, Load(online.data)) { it.online() }
+
     // ================= Parti 4: yönetim paneli =================
     val isAdmin: Boolean get() = me != null && myProfile?.isAdmin == true
     var admin by mutableStateOf(Load<com.yerel.forum.data.AdminData>()); private set
@@ -1021,6 +1068,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 account = null; captcha = null; userContent = Load()
                 latest = Load(); drafts = Load(); icons = emptyList(); multiQuote = emptyMap()
                 modcp = Load(); warnInfo = Load(); splitSel = null; bulkSel = null; admin = Load(); announcement = Load()
+                portal = Load(); calendar = Load(); event = Load(); team = Load(); online = Load()
                 composer = TextFieldValue("")
                 if (screen != Screen.Settings) resetTo(Screen.Index) else loadIndex()
                 loadInfo()
