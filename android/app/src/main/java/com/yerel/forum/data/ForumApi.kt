@@ -140,6 +140,85 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
             }
         }
 
+    override suspend fun login(username: String, password: String) =
+        obj("/api/login", JSONObject().put("username", username).put("password", password)).toSession()
+
+    override suspend fun register(username: String, password: String, email: String, captchaId: String, captchaAnswer: String) =
+        obj("/api/register", JSONObject().put("username", username).put("password", password).put("email", email)
+            .put("captchaId", captchaId).put("captchaAnswer", captchaAnswer)).toSession()
+
+    override suspend fun captcha() = obj("/api/captcha").toCaptcha()
+
+    override suspend fun changePassword(current: String, password: String): String? =
+        obj("/api/ucp/password", JSONObject().put("current", current).put("password", password)).optString("token").takeIf { it.isNotBlank() }
+
+    override suspend fun changeUsername(username: String, password: String) =
+        obj("/api/ucp/username", JSONObject().put("username", username).put("password", password)).toUser()
+
+    override suspend fun uploadAvatar(bytes: ByteArray, mime: String, filename: String): User =
+        JSONObject(multipart("/api/ucp/avatar", bytes, mime, filename, "")).toUser()
+
+    override suspend fun savePrefs(ppp: Int?, tpp: Int?, invisible: Boolean?) {
+        obj("/api/ucp/prefs", JSONObject().apply {
+            if (ppp != null) put("ppp", ppp)
+            if (tpp != null) put("tpp", tpp)
+            if (invisible != null) put("invisible", invisible)
+        })
+    }
+
+    override suspend fun account() = obj("/api/ucp/lists").toAccount()
+    override suspend fun setBuddy(uid: Int, on: Boolean) { obj("/api/user/$uid/buddy", JSONObject().put("on", on)) }
+    override suspend fun setIgnore(uid: Int, on: Boolean) { obj("/api/user/$uid/ignore", JSONObject().put("on", on)) }
+    override suspend fun userContent(uid: Int, kind: String, page: Int) = obj("/api/user/$uid/$kind?page=$page").toResultPage()
+
+    override suspend fun sendVerify(email: String?): String =
+        obj("/api/verify/send", JSONObject().apply { if (email != null) put("email", email) }).optString("email")
+
+    override suspend fun verify(code: String) { obj("/api/verify", JSONObject().put("code", code)) }
+
+    override suspend fun lostPassword(username: String): String =
+        obj("/api/lostpw", JSONObject().put("username", username)).optString("message", "Kod gönderildi")
+
+    override suspend fun resetPassword(username: String, code: String, password: String) =
+        obj("/api/resetpw", JSONObject().put("username", username).put("code", code).put("password", password)).toSession()
+
+    override suspend fun search(query: String) =
+        obj("/api/search?q=" + URLEncoder.encode(query, "UTF-8")).toSearch()
+
+    override suspend fun editPost(pid: Int, message: String) =
+        obj("/api/post/$pid/edit", JSONObject().put("message", message)).toPost()
+
+    override suspend fun deletePost(pid: Int) = obj("/api/post/$pid/delete", JSONObject()).toDelete()
+
+    override suspend fun moderate(tid: Int, action: String) =
+        obj("/api/thread/$tid/moderate", JSONObject().put("action", action)).toDelete().copy(tid = tid)
+
+    override suspend fun members(page: Int, sort: String, query: String) =
+        obj("/api/members?page=$page&sort=$sort&q=" + URLEncoder.encode(query, "UTF-8")).toMembers()
+
+    override suspend fun updateProfile(signature: String?, avatar: String?, customTitle: String?, profile: ProfileFields?) =
+        obj("/api/ucp/profile", JSONObject().apply {
+            if (signature != null) put("signature", signature)
+            if (avatar != null) put("avatar", avatar)
+            if (customTitle != null) put("customTitle", customTitle)
+            if (profile != null) put("profile", JSONObject().put("location", profile.location).put("birthday", profile.birthday)
+                .put("website", profile.website).put("bio", profile.bio))
+        }).toUser()
+
+    override suspend fun reputation(uid: Int) = obj("/api/user/$uid/rep").toRep()
+
+    override suspend fun giveRep(uid: Int, value: Int, comment: String) =
+        obj("/api/user/$uid/rep", JSONObject().put("value", value).put("comment", comment)).optInt("reputation")
+
+    override suspend fun pms(folder: String, page: Int) = obj("/api/pm?folder=$folder&page=$page").toPmPage()
+    override suspend fun pm(pmid: Int) = obj("/api/pm/$pmid").toPm()
+
+    override suspend fun sendPm(to: String, subject: String, message: String) {
+        obj("/api/pm/send", JSONObject().put("to", to).put("subject", subject).put("message", message))
+    }
+
+    override suspend fun deletePm(pmid: Int) { obj("/api/pm/$pmid/delete", JSONObject()) }
+
     private fun urlFor(path: String): String {
         val base = baseUrl.trimEnd('/')
         if (!base.endsWith(".php", ignoreCase = true)) return base + path
