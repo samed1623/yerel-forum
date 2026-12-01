@@ -4,14 +4,25 @@ set -u
 APK=android/app/build/outputs/apk/release/app-release.apk
 PKG=com.yerel.forum
 adb install -r "$APK"
+# Animasyonlar uiautomator'ın "boşta" beklemesini bozmasın
+adb shell settings put global window_animation_scale 0
+adb shell settings put global transition_animation_scale 0
+adb shell settings put global animator_duration_scale 0
 adb logcat -c
 adb shell am start -W -n $PKG/.MainActivity
 sleep 10
 VISITED=""
 
 dump() {
-  adb shell uiautomator dump /sdcard/ui.xml >/dev/null 2>&1
-  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1
+  local i out
+  rm -f /tmp/ui.xml
+  adb shell rm -f /sdcard/ui.xml >/dev/null 2>&1
+  for i in 1 2 3 4; do
+    out=$(adb shell uiautomator dump /sdcard/ui.xml 2>&1)
+    echo "$out" | grep -q "dumped to" && break
+    echo "dump denemesi $i: $out"; sleep 2
+  done
+  adb pull /sdcard/ui.xml /tmp/ui.xml >/dev/null 2>&1 || echo '<hierarchy/>' > /tmp/ui.xml
 }
 
 # Yazıyı (text ya da content-desc) bul; yoksa aşağı kaydırıp tekrar dene. Bulursa dokunur ve 0 döner.
@@ -40,7 +51,7 @@ EOF
     fi
     adb shell input swipe 540 1500 540 700 250; sleep 1
   done
-  echo "::warning::bulunamadı: $1 (ekranda: $(grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | head -6 | tr '\n' ' '))"
+  echo "::warning::bulunamadı: $1 (ekranda: $(grep -o 'text="[^"]*"' /tmp/ui.xml | grep -v 'text=""' | sed -n '7,30p' | tr '\n' ' '))"
   return 1
 }
 type_text() { adb shell input text "$1"; sleep 1; }
