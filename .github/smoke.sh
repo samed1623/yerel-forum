@@ -99,6 +99,24 @@ if tap_text "KP"; then
   back
 fi
 front
+# Parti 2: yeni/bugün, bildir, çoklu alıntı, gelişmiş arama, taslaklar
+tap_text "🆕 Yeni" && back
+front
+tap_text "📅 Bugün" && back
+front
+if tap_text "Duyurular"; then
+  if tap_text "Mobil uygulamamız yayında! 📱"; then
+    tap_text "+❝"; sleep 1
+    if tap_text "⚑ Bildir"; then tap_text "• Spam / reklam"; tap_text "Bildir" last; sleep 2; fi
+    back
+  fi
+  back
+fi
+front
+if tap_text "🔍 Ara"; then tap_text "▼ Gelişmiş arama"; tap_text "Son 1 hafta"; back; fi
+front
+if tap_text "KP"; then tap_text "💾 Taslaklarım" && back; back; fi
+front
 if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back; fi
 
 CRASH=$(adb logcat -d -b crash)
