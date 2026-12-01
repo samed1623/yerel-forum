@@ -15,6 +15,18 @@ const PUBLIC_DIR = path.join(__dirname, 'public');
 const UPLOAD_DIR = process.env.UPLOAD_DIR || path.join(__dirname, 'uploads');
 const MAX_UPLOAD = 5 * 1024 * 1024;
 const IMAGE_TYPES = { 'image/jpeg': 'jpg', 'image/png': 'png', 'image/gif': 'gif', 'image/webp': 'webp' };
+// Resim dışı ekler: uzantı → [içerik türü, dosya başı imzası (hex) ya da null=metin]
+const FILE_TYPES = {
+  pdf: ['application/pdf', '25504446'], zip: ['application/zip', '504b0304'], rar: ['application/vnd.rar', '52617221'],
+  '7z': ['application/x-7z-compressed', '377abcaf'], txt: ['text/plain; charset=utf-8', null],
+  docx: ['application/vnd.openxmlformats-officedocument.wordprocessingml.document', '504b0304'],
+  xlsx: ['application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', '504b0304'],
+  pptx: ['application/vnd.openxmlformats-officedocument.presentationml.presentation', '504b0304'],
+  mp3: ['audio/mpeg', null], mp4: ['video/mp4', null],
+};
+const MAX_FILE = 10 * 1024 * 1024;
+// Mesaj ikonları (MyBB "post icons")
+const ICONS = [null, '💡', '❓', '❗', '😀', '😢', '😡', '👍', '👎', '❤️', '🔥'];
 const PER_PAGE = 20;
 const ONLINE_MS = 15 * 60 * 1000;
 const floodSeconds = () => Number(process.env.FLOOD_SECONDS ?? 15);      // iki mesaj arası en az süre (moderatörler hariç)
@@ -72,6 +84,18 @@ db.pms = db.pms || [];
 db.polls = db.polls || [];
 db.subs = db.subs || [];          // konu abonelikleri: { uid, tid, dateline }
 db.next.pollid = db.next.pollid || 1;
+// Parti 2
+db.prefixes = db.prefixes || [
+  { id: 1, name: 'Soru', color: '#1E88E5', forums: [] }, { id: 2, name: 'Çözüldü', color: '#2E9E4A', forums: [] },
+  { id: 3, name: 'Rehber', color: '#8E24AA', forums: [] }, { id: 4, name: 'Duyuru', color: '#CC0000', forums: [2] },
+];
+db.ratings = db.ratings || [];        // { tid, uid, rating }
+db.drafts = db.drafts || [];          // { did, uid, type, fid, tid, subject, message, icon, prefix, dateline }
+db.edits = db.edits || [];            // düzenleme geçmişi { pid, message, dateline, uid, reason }
+db.reads = db.reads || {};            // { uid: { tid: okunma zamanı } }
+db.reports = db.reports || [];        // { rid, pid, tid, uid, reason, dateline, status }
+db.badwords = db.badwords || [];      // { id, find, replace }
+db.next.did = db.next.did || 1; db.next.rid = db.next.rid || 1; db.next.bwid = db.next.bwid || 1;
 db.reputation = db.reputation || [];
 db.next.pmid = db.next.pmid || 1;
 for (const u of db.users) {
@@ -128,12 +152,54 @@ function publicUser(u, full = false) {
   return o;
 }
 
+// Kelime filtresi (MyBB badwords): '*' joker, büyük/küçük harf duyarsız, kelime sınırında
+let badwordCache = null;
+function filterText(text) {
+  if (!db.badwords.length || !text) return text;
+  if (!badwordCache) badwordCache = db.badwords.map((w) => {
+    const esc = w.find.replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '[\\p{L}\\p{N}]*');
+    return [new RegExp(`(?<![\\p{L}\\p{N}])${esc}(?![\\p{L}\\p{N}])`, 'giu'), w.replace || '****'];
+  });
+  let out = String(text);
+  for (const [re, rep] of badwordCache) out = out.replace(re, rep);
+  return out;
+}
+const resetBadwords = () => { badwordCache = null; };
+
+const prefixOut = (id) => { const x = id && db.prefixes.find((y) => y.id === id); return x ? { id: x.id, name: x.name, color: x.color } : null; };
+const prefixesFor = (fid) => db.prefixes.filter((x) => !x.forums.length || x.forums.includes(fid));
+
+function ratingOf(tid) {
+  const rs = db.ratings.filter((x) => x.tid === tid);
+  return { rating: rs.length ? Math.round((rs.reduce((a, x) => a + x.rating, 0) / rs.length) * 10) / 10 : 0, numratings: rs.length };
+}
+
+// Okunmuş takibi: kayıttan / 14 günden eski konular okunmuş sayılır (MyBB threadreadcut)
+const READ_CUT = 14 * 864e5;
+function readTime(u, tid) {
+  if (!u) return Infinity;
+  const r = (db.reads[u.uid] || {})[tid] || 0;
+  return Math.max(r, u.readAllAt || 0, u.regdate || 0, now() - READ_CUT);
+}
+function markRead(u, tid, t) {
+  if (!u) return;
+  const m = (db.reads[u.uid] = db.reads[u.uid] || {});
+  if ((m[tid] || 0) < t) m[tid] = t;
+}
+
+function threadOutFor(t, u) {
+  const o = threadOut(t);
+  o.unread = !!u && (o.lastpost.dateline || 0) > readTime(u, t.tid) && o.lastpost.uid !== u.uid;
+  return o;
+}
+
 function threadOut(t) {
   const ps = postsOf(t.tid);
   const last = ps[ps.length - 1] || {};
-  return { tid: t.tid, fid: t.fid, subject: t.subject, uid: t.uid, username: t.username, dateline: t.dateline,
+  return { tid: t.tid, fid: t.fid, subject: filterText(t.subject), uid: t.uid, username: t.username, dateline: t.dateline,
     replies: Math.max(0, ps.length - 1), views: t.views, sticky: !!t.sticky, closed: !!t.closed,
-    lastpost: { uid: last.uid, username: last.username, dateline: last.dateline } };
+    lastpost: { uid: last.uid, username: last.username, dateline: last.dateline },
+    prefix: prefixOut(t.prefix), icon: (ps[0] && ps[0].icon) || 0, ...ratingOf(t.tid) };
 }
 
 const isSubscribed = (uid, tid) => db.subs.some((x) => x.uid === uid && x.tid === tid);
@@ -152,16 +218,17 @@ function pollOut(t, u) {
     myVotes: u ? pl.votes.filter((v) => v.uid === u.uid).map((v) => v.option) : [] };
 }
 
-function forumOut(f) {
+function forumOut(f, u = null) {
   const fids = [f.fid, ...descendants(f.fid)];
   const threads = db.threads.filter((t) => fids.includes(t.fid));
+  const unread = !!u && threads.some((t) => { const ps = postsOf(t.tid); const l = ps[ps.length - 1]; return l && l.uid !== u.uid && l.dateline > readTime(u, t.tid); });
   const tids = new Set(threads.map((t) => t.tid));
   const posts = db.posts.filter((p) => tids.has(p.tid));
   const last = posts.reduce((a, p) => (!a || p.dateline > a.dateline ? p : a), null);
   const lt = last && db.threads.find((t) => t.tid === last.tid);
   return { fid: f.fid, name: f.name, description: f.description, threads: threads.length, posts: posts.length,
-    lastpost: last ? { tid: lt.tid, subject: lt.subject, uid: last.uid, username: last.username, dateline: last.dateline } : null,
-    subforums: childForums(f.fid).map((s) => ({ fid: s.fid, name: s.name })) };
+    lastpost: last ? { tid: lt.tid, subject: filterText(lt.subject), uid: last.uid, username: last.username, dateline: last.dateline } : null,
+    subforums: childForums(f.fid).map((s) => ({ fid: s.fid, name: s.name })), unread };
 }
 
 function breadcrumb(fid) {
@@ -215,7 +282,10 @@ function multipartFile(contentType, buf, field) {
       const head = part.subarray(0, sep).toString('utf8');
       if (new RegExp(`name="${field}"`, 'i').test(head) && /filename=/i.test(head)) {
         const t = (/content-type:\s*([^\r\n;]+)/i.exec(head) || [])[1] || 'application/octet-stream';
-        return { type: t.trim().toLowerCase(), data: part.subarray(sep + 4) };
+        const fn = (/filename\*?=(?:UTF-8'')?"?([^"\r\n;]+)"?/i.exec(head) || [])[1] || '';
+        let filename = fn;
+        try { filename = decodeURIComponent(fn); } catch { /* olduğu gibi */ }
+        return { type: t.trim().toLowerCase(), data: part.subarray(sep + 4), filename };
       }
     }
     pos = next;
@@ -305,6 +375,46 @@ async function mailOrFail(to, subject, text) {
   try { await mailer.sendMail(to, subject, text); } catch (e) { fail(502, 'E-posta gönderilemedi: ' + e.message); }
 }
 
+/** Resim ya da izin verilen dosya (pdf, zip, txt, docx…) kaydeder */
+async function saveUpload(req) {
+  const ctype = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
+  const buf = await readRaw(req, MAX_FILE + 64 * 1024);
+  let type = ctype, data = buf, name = 'dosya';
+  if (ctype === 'multipart/form-data') {
+    const part = multipartFile(req.headers['content-type'], buf, 'file') || fail(400, 'Dosya alınamadı');
+    type = part.type; data = part.data; name = part.filename || name;
+  }
+  if (IMAGE_TYPES[type]) return { isImage: true, url: await storeImage(req, type, data) };
+  const ext = (path.extname(name).slice(1) || '').toLowerCase();
+  const spec = FILE_TYPES[ext] || fail(415, 'Bu dosya türüne izin verilmiyor (izinli: resim, ' + Object.keys(FILE_TYPES).join(', ') + ')');
+  if (data.length > MAX_FILE) fail(413, 'Dosya en fazla 10 MB olabilir');
+  if (data.length < 1) fail(400, 'Dosya boş');
+  if (spec[1] && !data.subarray(0, 4).toString('hex').startsWith(spec[1])) fail(415, 'Dosya içeriği uzantısıyla uyuşmuyor');
+  if (ext === 'txt' && data.includes(0)) fail(415, 'Metin dosyası değil');
+  const safe = name.replace(/[^\p{L}\p{N}._ -]/gu, '_').slice(-80) || ('dosya.' + ext);
+  fs.mkdirSync(path.join(UPLOAD_DIR, 'files'), { recursive: true });
+  const stored = `${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, 'files', stored), data);
+  db.files = db.files || {}; db.files[stored] = safe; save();
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0];
+  return { isImage: false, url: `${proto}://${req.headers.host}/uploads/files/${stored}`, name: safe, size: data.length };
+}
+
+async function storeImage(req, type, buf) {
+  if (buf.length > MAX_UPLOAD) fail(413, 'Resim en fazla 5 MB olabilir');
+  const ext = IMAGE_TYPES[type];
+  if (buf.length < 16) fail(400, 'Dosya boş');
+  const sig = buf.subarray(0, 12).toString('hex');
+  const ok = (ext === 'jpg' && sig.startsWith('ffd8ff')) || (ext === 'png' && sig.startsWith('89504e47')) ||
+    (ext === 'gif' && sig.startsWith('47494638')) || (ext === 'webp' && sig.startsWith('52494646') && buf.subarray(8, 12).toString() === 'WEBP');
+  if (!ok) fail(415, 'Dosya içeriği resim değil');
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  const name = `${Date.now().toString(36)}_${crypto.randomBytes(6).toString('hex')}.${ext}`;
+  fs.writeFileSync(path.join(UPLOAD_DIR, name), buf);
+  const proto = String(req.headers['x-forwarded-proto'] || 'http').split(',')[0];
+  return `${proto}://${req.headers.host}/uploads/${name}`;
+}
+
 async function saveImage(req) {
   let type = String(req.headers['content-type'] || '').split(';')[0].trim().toLowerCase();
   let buf = await readRaw(req, MAX_UPLOAD + 64 * 1024);
@@ -347,7 +457,8 @@ async function api(req, url) {
       .map((u) => publicUser(u));
     const newest = db.users.reduce((a, u) => (!a || u.regdate > a.regdate ? u : a), null);
     return {
-      categories: cats.map((c) => ({ fid: c.fid, name: c.name, description: c.description, forums: childForums(c.fid).map(forumOut) })),
+      categories: cats.map((c) => ({ fid: c.fid, name: c.name, description: c.description, forums: childForums(c.fid).map((f) => forumOut(f, me)) })),
+      icons: ICONS.map((e, i) => (i ? { id: i, emoji: e } : null)).filter(Boolean),
       stats: { members: db.users.length, threads: db.threads.length, posts: db.posts.length,
         newestMember: newest ? { uid: newest.uid, username: newest.username } : null },
       online,
@@ -360,24 +471,45 @@ async function api(req, url) {
 
   if (M === 'GET' && (m = p.match(/^\/api\/forum\/(\d+)$/))) {
     const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
-    const list = db.threads.filter((t) => t.fid === f.fid).map(threadOut)
-      .sort((a, b) => (b.sticky - a.sticky) || (b.lastpost.dateline - a.lastpost.dateline));
     const fu = currentUser(req);
+    const pf = Number(url.searchParams.get('prefix')) || 0;
+    const list = db.threads.filter((t) => t.fid === f.fid && (!pf || t.prefix === pf)).map((t) => threadOutFor(t, fu))
+      .sort((a, b) => (b.sticky - a.sticky) || (b.lastpost.dateline - a.lastpost.dateline));
     const pg = pageOf(list, page, (fu && fu.prefs.tpp) || PER_PAGE);
     return { forum: { fid: f.fid, name: f.name, description: f.description, breadcrumb: breadcrumb(f.fid) },
-      subforums: childForums(f.fid).map(forumOut), threads: pg.items, page: pg.page, pages: pg.pages };
+      prefixes: prefixesFor(f.fid).map((x) => prefixOut(x.id)),
+      subforums: childForums(f.fid).map((x) => forumOut(x, fu)), threads: pg.items, page: pg.page, pages: pg.pages };
   }
 
   if (M === 'GET' && (m = p.match(/^\/api\/thread\/(\d+)$/))) {
     const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
     const u = currentUser(req), mod = isMod(u);
-    t.views++; save();
-    const pg = pageOf(postsOf(t.tid), page, (u && u.prefs.ppp) || PER_PAGE);
-    return { perPage: pg.size, thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod),
-      subscribed: !!u && isSubscribed(u.uid, t.tid) },
+    t.views++;
+    const all = postsOf(t.tid), size = (u && u.prefs.ppp) || PER_PAGE;
+    let pgNo = page, focusPid = 0;
+    // "İlk okunmamış mesaja git"
+    const go = url.searchParams.get('goto');
+    if (go === 'unread' && u) {
+      const rt = readTime(u, t.tid);
+      const idx = all.findIndex((x) => x.dateline > rt);
+      const i = idx === -1 ? all.length - 1 : idx;
+      pgNo = Math.floor(i / size) + 1; focusPid = all[i] ? all[i].pid : 0;
+    } else if (go === 'last') { pgNo = Math.ceil(all.length / size); focusPid = all.length ? all[all.length - 1].pid : 0; }
+    else if (Number(url.searchParams.get('pid'))) {
+      const i = all.findIndex((x) => x.pid === Number(url.searchParams.get('pid')));
+      if (i >= 0) { pgNo = Math.floor(i / size) + 1; focusPid = all[i].pid; }
+    }
+    const pg = pageOf(all, pgNo, size);
+    if (u && pg.items.length) markRead(u, t.tid, pg.items[pg.items.length - 1].dateline);
+    save();
+    const mine = u ? (db.ratings.find((x) => x.tid === t.tid && x.uid === u.uid) || {}).rating || 0 : 0;
+    return { perPage: pg.size, focusPid, thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod),
+      subscribed: !!u && isSubscribed(u.uid, t.tid), myRating: mine, canEditPrefix: !!u && (u.uid === t.uid || mod),
+      prefixes: prefixesFor(t.fid).map((x) => prefixOut(x.id)) },
       poll: pollOut(t, u),
-      posts: pg.items.map((x) => ({ ...x, author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod),
-        ignored: !!u && u.ignored.includes(x.uid) })),
+      posts: pg.items.map((x) => ({ ...x, message: filterText(x.message), author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod),
+        ignored: !!u && u.ignored.includes(x.uid), hasHistory: db.edits.some((e) => e.pid === x.pid) && !!u && (u.uid === x.uid || mod),
+        reported: !!u && db.reports.some((r) => r.pid === x.pid && r.uid === u.uid) })),
       page: pg.page, pages: pg.pages };
   }
 
@@ -396,11 +528,17 @@ async function api(req, url) {
       if (options.length < 2) fail(400, 'Ankette en az 2 seçenek olmalı');
       poll = { pollid: db.next.pollid++, question, options, multiple: !!b.poll.multiple, closed: 0, votes: [] };
     }
+    const prefix = Number(b.prefix) || 0;
+    if (prefix && !prefixesFor(f.fid).some((x) => x.id === prefix)) fail(400, 'Bu forumda bu ön ek kullanılamaz');
+    const icon = Number(b.icon) || 0;
+    if (icon && !ICONS[icon]) fail(400, 'Geçersiz mesaj ikonu');
     const t = { tid: db.next.tid++, fid: f.fid, subject, uid: u.uid, username: u.username, dateline: now(), views: 0, sticky: 0, closed: 0,
-      pollid: poll ? poll.pollid : 0 };
+      pollid: poll ? poll.pollid : 0, prefix };
     if (poll) { poll.tid = t.tid; db.polls.push(poll); }
     db.threads.push(t);
-    db.posts.push({ pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message });
+    db.posts.push({ pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: t.dateline, message, icon });
+    if (b.draftId) db.drafts = db.drafts.filter((d) => !(d.did === Number(b.draftId) && d.uid === u.uid));
+    markRead(u, t.tid, t.dateline);
     subscribe(u.uid, t.tid);   // MyBB varsayılanı: kendi konuna abone olursun
     markPosted(u);
     save();
@@ -414,30 +552,175 @@ async function api(req, url) {
     floodCheck(u);
     const message = clean(b.message, 20000);
     if (message.length < 2) fail(400, 'Mesaj çok kısa');
-    const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message };
+    const icon = Number(b.icon) || 0;
+    if (icon && !ICONS[icon]) fail(400, 'Geçersiz mesaj ikonu');
+    const post = { pid: db.next.pid++, tid: t.tid, uid: u.uid, username: u.username, dateline: now(), message, icon };
     db.posts.push(post);
+    markRead(u, t.tid, post.dateline);
+    if (b.draftId) db.drafts = db.drafts.filter((d) => !(d.did === Number(b.draftId) && d.uid === u.uid));
     if (b.subscribe !== false && !isSubscribed(u.uid, t.tid)) subscribe(u.uid, t.tid);
     markPosted(u);
     save();
     return { ...post, author: publicUser(u) };
   }
 
+  // Gelişmiş arama: q (kelime), author (kullanıcı adı), fid (forum + alt forumları), days (son N gün), titles=1 (sadece başlık), sort=date|replies
   if (M === 'GET' && p === '/api/search') {
-    const q = lower(clean(url.searchParams.get('q'), 100));
-    if (q.length < 3) fail(400, 'Arama en az 3 karakter olmalı');
+    const sp = url.searchParams;
+    const q = lower(clean(sp.get('q'), 100));
+    const authorName = clean(sp.get('author'), 30);
+    const fid = Number(sp.get('fid')) || 0, days = Number(sp.get('days')) || 0, titles = sp.get('titles') === '1';
+    if (q.length < 3 && !authorName) fail(400, 'Arama en az 3 karakter olmalı (ya da yazar seç)');
+    const author = authorName ? (findByName(authorName) || fail(404, 'Bu kullanıcı adında üye yok')) : null;
+    const fids = fid ? new Set([fid, ...descendants(fid)]) : null;
+    const since = days ? now() - days * 864e5 : 0;
     const results = [];
     for (const t of [...db.threads].sort((a, b) => b.dateline - a.dateline)) {
-      const ps = postsOf(t.tid);
-      const hitPost = ps.find((x) => lower(x.message).includes(q));
-      if (!lower(t.subject).includes(q) && !hitPost) continue;
-      const x = hitPost || ps[0];
-      const i = lower(x.message).indexOf(q);
-      const snippet = (i > 40 ? '…' : '') + x.message.slice(Math.max(0, i - 40), Math.max(0, i - 40) + 160).replace(/\[[^\]]*\]/g, '');
-      results.push({ tid: t.tid, pid: x.pid, subject: t.subject, fid: t.fid, forumName: forumName(t.fid),
-        uid: x.uid, username: x.username, dateline: x.dateline, snippet });
-      if (results.length >= 50) break;
+      if (fids && !fids.has(t.fid)) continue;
+      const ps = postsOf(t.tid).filter((x) => x.dateline >= since && (!author || x.uid === author.uid));
+      if (!ps.length) continue;
+      let hit = null;
+      if (!q) hit = ps[0];
+      else if (lower(filterText(t.subject)).includes(q) && (!author || t.uid === author.uid || ps.length)) hit = ps[0];
+      else if (!titles) hit = ps.find((x) => lower(x.message).includes(q));
+      if (!hit) continue;
+      const msg = filterText(hit.message).replace(/\[[^\]]*\]/g, '');
+      const i = q ? lower(msg).indexOf(q) : 0;
+      const st = Math.max(0, i - 40);
+      results.push({ tid: t.tid, pid: hit.pid, subject: filterText(t.subject), fid: t.fid, forumName: forumName(t.fid), uid: hit.uid,
+        username: hit.username, dateline: hit.dateline, snippet: (st > 0 ? '…' : '') + msg.slice(st, st + 160), replies: postsOf(t.tid).length - 1,
+        prefix: prefixOut(t.prefix) });
+      if (results.length >= 100) break;
     }
-    return { query: q, results };
+    if (sp.get('sort') === 'replies') results.sort((a, b) => b.replies - a.replies);
+    const pg = pageOf(results, page);
+    return { query: q, results: pg.items, page: pg.page, pages: pg.pages, total: results.length };
+  }
+
+  // ---------- Parti 2 ----------
+  if (M === 'GET' && p === '/api/prefixes') {
+    const fid = Number(url.searchParams.get('fid')) || 0;
+    return { prefixes: (fid ? prefixesFor(fid) : db.prefixes).map((x) => prefixOut(x.id)), icons: ICONS.map((e, i) => (i ? { id: i, emoji: e } : null)).filter(Boolean) };
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/prefix$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    if (t.uid !== u.uid && !isMod(u)) fail(403, 'Bu konunun ön ekini değiştiremezsin');
+    const pf = Number(b.prefix) || 0;
+    if (pf && !prefixesFor(t.fid).some((x) => x.id === pf)) fail(400, 'Bu forumda bu ön ek kullanılamaz');
+    t.prefix = pf; save();
+    return threadOut(t);
+  }
+
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/rate$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    const r = Number(b.rating);
+    if (!Number.isInteger(r) || r < 1 || r > 5) fail(400, 'Puan 1 ile 5 arasında olmalı');
+    if (t.uid === u.uid) fail(403, 'Kendi konunu puanlayamazsın');
+    if (db.ratings.some((x) => x.tid === t.tid && x.uid === u.uid)) fail(409, 'Bu konuyu zaten puanladın');
+    db.ratings.push({ tid: t.tid, uid: u.uid, rating: r }); save();
+    return { ...ratingOf(t.tid), myRating: r };
+  }
+
+  // Okundu işaretle: fid verilirse o forum (ve alt forumları), yoksa tüm forum
+  if (M === 'POST' && p === '/api/markread') {
+    const u = requireUser(req), b = await readBody(req);
+    const fid = Number(b.fid) || 0;
+    if (!fid) u.readAllAt = now();
+    else {
+      const fids = new Set([fid, ...descendants(fid)]);
+      for (const t of db.threads) if (fids.has(t.fid)) markRead(u, t.tid, now());
+    }
+    save();
+    return { ok: true };
+  }
+
+  // Yeni mesajlar (okunmamış) / Bugünkü mesajlar
+  if (M === 'GET' && p === '/api/latest') {
+    const u = currentUser(req);
+    const mode = url.searchParams.get('mode') === 'new' ? 'new' : 'today';
+    if (mode === 'new' && !u) fail(401, 'Yeni mesajları görmek için giriş yapmalısın');
+    const list = db.threads.map((t) => threadOutFor(t, u))
+      .filter((t) => (mode === 'new' ? t.unread : (t.lastpost.dateline || 0) > now() - 864e5))
+      .sort((a, b) => b.lastpost.dateline - a.lastpost.dateline)
+      .map((t) => ({ ...t, forumName: forumName(t.fid) }));
+    const pg = pageOf(list, page, (u && u.prefs.tpp) || PER_PAGE);
+    return { mode, threads: pg.items, page: pg.page, pages: pg.pages, total: list.length };
+  }
+
+  // Taslaklar (MyBB: "Taslak olarak kaydet")
+  if (M === 'GET' && p === '/api/drafts') {
+    const u = requireUser(req);
+    return { drafts: db.drafts.filter((d) => d.uid === u.uid).sort((a, b) => b.dateline - a.dateline)
+      .map((d) => ({ ...d, forumName: forumName(d.fid), threadSubject: d.tid ? ((db.threads.find((t) => t.tid === d.tid) || {}).subject || '') : '' })) };
+  }
+  if (M === 'POST' && p === '/api/drafts') {
+    const u = requireUser(req), b = await readBody(req);
+    const type = b.type === 'reply' ? 'reply' : 'thread';
+    const message = clean(b.message, 20000);
+    if (!message && !clean(b.subject, 120)) fail(400, 'Boş taslak kaydedilemez');
+    if (type === 'thread' && !db.forums.some((f) => f.fid === Number(b.fid) && f.type === 'f')) fail(404, 'Forum bulunamadı');
+    if (type === 'reply' && !db.threads.some((t) => t.tid === Number(b.tid))) fail(404, 'Konu bulunamadı');
+    let d = b.did && db.drafts.find((x) => x.did === Number(b.did) && x.uid === u.uid);
+    if (!d) {
+      if (db.drafts.filter((x) => x.uid === u.uid).length >= 50) fail(400, 'En fazla 50 taslak saklanabilir');
+      d = { did: db.next.did++, uid: u.uid }; db.drafts.push(d);
+    }
+    Object.assign(d, { type, fid: Number(b.fid) || 0, tid: Number(b.tid) || 0, subject: clean(b.subject, 120), message,
+      icon: Number(b.icon) || 0, prefix: Number(b.prefix) || 0, dateline: now() });
+    save();
+    return d;
+  }
+  if (M === 'POST' && (m = p.match(/^\/api\/drafts\/(\d+)\/delete$/))) {
+    const u = requireUser(req);
+    const n = db.drafts.length;
+    db.drafts = db.drafts.filter((d) => !(d.did === Number(m[1]) && d.uid === u.uid));
+    if (n === db.drafts.length) fail(404, 'Taslak bulunamadı');
+    save();
+    return { ok: true };
+  }
+
+  // Düzenleme geçmişi (sadece yazar ve moderatörler)
+  if (M === 'GET' && (m = p.match(/^\/api\/post\/(\d+)\/history$/))) {
+    const u = requireUser(req);
+    const post = db.posts.find((x) => x.pid === Number(m[1])) || fail(404, 'Mesaj bulunamadı');
+    if (post.uid !== u.uid && !isMod(u)) fail(403, 'Düzenleme geçmişini sadece yazar ve moderatörler görebilir');
+    const list = db.edits.filter((e) => e.pid === post.pid).sort((a, b) => b.dateline - a.dateline);
+    return { current: { message: post.message, dateline: post.editdateline || post.dateline, username: post.edituser || post.username, reason: post.editreason || '' },
+      history: list };
+  }
+
+  // Mesajı moderatöre bildir
+  if (M === 'POST' && (m = p.match(/^\/api\/post\/(\d+)\/report$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const post = db.posts.find((x) => x.pid === Number(m[1])) || fail(404, 'Mesaj bulunamadı');
+    if (post.uid === u.uid) fail(400, 'Kendi mesajını bildiremezsin');
+    const reason = clean(b.reason, 300);
+    if (reason.length < 3) fail(400, 'Bildirme nedenini yaz');
+    if (db.reports.some((r) => r.pid === post.pid && r.uid === u.uid && r.status === 'open')) fail(409, 'Bu mesajı zaten bildirdin');
+    db.reports.push({ rid: db.next.rid++, pid: post.pid, tid: post.tid, uid: u.uid, reason, dateline: now(), status: 'open' });
+    save();
+    return { ok: true };
+  }
+
+  // Kelime filtresi yönetimi (yönetici)
+  if (p === '/api/admin/badwords') {
+    const u = requireUser(req);
+    if (u.usergroup !== 4) fail(403, 'Sadece yöneticiler');
+    if (M === 'POST') {
+      const b = await readBody(req);
+      if (b.delete) db.badwords = db.badwords.filter((w) => w.id !== Number(b.delete));
+      else {
+        const find = clean(b.find, 50);
+        if (find.replace(/\*/g, '').length < 2) fail(400, 'Filtrelenecek kelime en az 2 harf olmalı');
+        if (db.badwords.some((w) => lower(w.find) === lower(find))) fail(409, 'Bu kelime zaten listede');
+        db.badwords.push({ id: db.next.bwid++, find, replace: clean(b.replace, 50) || '****' });
+      }
+      resetBadwords(); save();
+    }
+    return { badwords: db.badwords };
   }
 
   if (M === 'POST' && (m = p.match(/^\/api\/post\/(\d+)\/(edit|delete)$/))) {
@@ -448,7 +731,11 @@ async function api(req, url) {
     if (m[2] === 'edit') {
       const message = clean(b.message, 20000);
       if (message.length < 2) fail(400, 'Mesaj çok kısa');
-      post.message = message; post.editdateline = now(); post.edituser = u.username; save();
+      if (message !== post.message) db.edits.push({ pid: post.pid, message: post.message, dateline: post.editdateline || post.dateline,
+        uid: post.edituser ? (findByName(post.edituser) || {}).uid || 0 : post.uid, username: post.edituser || post.username, reason: post.editreason || '' });
+      post.message = message; post.editdateline = now(); post.edituser = u.username; post.editreason = clean(b.reason, 150);
+      if (b.icon !== undefined) { const ic = Number(b.icon) || 0; if (ic && !ICONS[ic]) fail(400, 'Geçersiz mesaj ikonu'); post.icon = ic; }
+      save();
       return { ...post, author: publicUser(userById(post.uid)), canEdit: true };
     }
     const first = postsOf(t.tid)[0];
@@ -476,6 +763,7 @@ async function api(req, url) {
         db.threads = db.threads.filter((x) => x.tid !== t.tid);
         db.polls = db.polls.filter((x) => x.tid !== t.tid);
         db.subs = db.subs.filter((x) => x.tid !== t.tid);
+        db.ratings = db.ratings.filter((x) => x.tid !== t.tid);
         save();
         return { deleted: true, fid: t.fid };
       default: fail(400, 'Geçersiz işlem');
@@ -557,8 +845,10 @@ async function api(req, url) {
   // ---------- Resim yükleme ----------
   if (M === 'POST' && p === '/api/upload') {
     requirePoster(req);
-    const url2 = await saveImage(req);
-    return { url: url2, bbcode: `[img]${url2}[/img]` };
+    const f = await saveUpload(req);
+    if (f.isImage) return { url: f.url, bbcode: `[img]${f.url}[/img]`, isImage: true };
+    return { url: f.url, isImage: false, filename: f.name, size: f.size,
+      bbcode: `[url=${f.url}]📎 ${f.name} (${f.size >= 1048576 ? (f.size / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(f.size / 1024)) + ' KB'})[/url]` };
   }
 
 
@@ -779,7 +1069,8 @@ async function api(req, url) {
   const pmOut = (x, full) => {
     const o = { pmid: x.pmid, folder: x.folder, subject: x.subject, dateline: x.dateline, read: !!x.read,
       from: publicUser(userById(x.fromid)), to: publicUser(userById(x.toid)) };
-    if (full) o.message = x.message;
+    o.subject = filterText(x.subject);
+    if (full) o.message = filterText(x.message);
     return o;
   };
 
@@ -884,6 +1175,16 @@ const server = http.createServer(async (req, res) => {
   try {
     if (req.method === 'OPTIONS') return send(res, 204, {});
     if (url.pathname.startsWith('/api/')) return send(res, 200, await api(req, url));
+    if (url.pathname.startsWith('/uploads/files/')) {
+      const stored = path.basename(url.pathname);
+      const full = path.join(UPLOAD_DIR, 'files', stored);
+      const ext = path.extname(stored).slice(1);
+      if (!FILE_TYPES[ext] || !fs.existsSync(full)) return send(res, 404, { error: 'Bulunamadı' });
+      const nice = ((db.files || {})[stored]) || stored;
+      res.writeHead(200, { 'Content-Type': FILE_TYPES[ext][0], 'X-Content-Type-Options': 'nosniff',
+        'Content-Disposition': `attachment; filename*=UTF-8''${encodeURIComponent(nice)}` });
+      return fs.createReadStream(full).pipe(res);
+    }
     if (url.pathname.startsWith('/uploads/')) {
       const name = path.basename(url.pathname);
       const full = path.join(UPLOAD_DIR, name);

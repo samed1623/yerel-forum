@@ -212,11 +212,64 @@ function yf_breadcrumb($all, $fid) {
     while ($f) { array_unshift($out, ['fid' => (int)$f['fid'], 'name' => $f['name']]); $f = $all[$f['pid']] ?? null; }
     return $out;
 }
-function yf_thread_out($t) {
-    return ['tid' => (int)$t['tid'], 'fid' => (int)$t['fid'], 'subject' => $t['subject'], 'uid' => (int)$t['uid'],
+/** MyBB kelime filtresi (badwords) */
+function yf_filter($text) {
+    static $parser = null;
+    global $cache;
+    if ($text === '' || !($cache->read('badwords'))) return $text;
+    if (!$parser) { require_once MYBB_ROOT . 'inc/class_parser.php'; $parser = new postParser; }
+    return $parser->parse_badwords($text);
+}
+/** MyBB konu ön eki: displaystyle içinden renk çıkarılır */
+function yf_prefix($id) {
+    global $cache;
+    if (!$id) return null;
+    $all = $cache->read('threadprefixes') ?: [];
+    $p = $all[(int)$id] ?? null;
+    if (!$p) return null;
+    $color = preg_match('/color:\s*(#[0-9a-fA-F]{3,6})/', (string)$p['displaystyle'], $m) ? $m[1] : '#1E88E5';
+    return ['id' => (int)$p['pid'], 'name' => $p['prefix'], 'color' => $color];
+}
+function yf_prefixes_for($fid, $u) {
+    global $cache;
+    $out = [];
+    $gids = $u ? explode(',', $u['usergroup'] . ',' . $u['additionalgroups']) : ['1'];
+    foreach (($cache->read('threadprefixes') ?: []) as $p) {
+        $forumsOk = $p['forums'] === '-1' || in_array((string)$fid, explode(',', (string)$p['forums']), true);
+        $groupsOk = $p['groups'] === '-1' || array_intersect($gids, explode(',', (string)$p['groups']));
+        if ($forumsOk && $groupsOk) $out[] = yf_prefix($p['pid']);
+    }
+    return $out;
+}
+/** Okunma zamanı: threadsread + forumsread + kesim süresi (MyBB threadreadcut) */
+function yf_readtime($u, $tid, $fid) {
+    global $db, $mybb;
+    if (!$u) return PHP_INT_MAX;
+    static $fr = [];
+    $cut = TIME_NOW - max(1, (int)($mybb->settings['threadreadcut'] ?? 7)) * 86400;
+    $tr = (int)$db->fetch_field($db->simple_select('threadsread', 'dateline', 'tid=' . (int)$tid . ' AND uid=' . (int)$u['uid']), 'dateline');
+    if (!isset($fr[$fid])) $fr[$fid] = (int)$db->fetch_field($db->simple_select('forumsread', 'dateline', 'fid=' . (int)$fid . ' AND uid=' . (int)$u['uid']), 'dateline');
+    return max($tr, $fr[$fid], $cut, (int)$u['regdate']);
+}
+function yf_thread_out($t, $u = null) {
+    $o = ['tid' => (int)$t['tid'], 'fid' => (int)$t['fid'], 'subject' => yf_filter($t['subject']), 'uid' => (int)$t['uid'],
             'username' => $t['username'], 'dateline' => yf_ms($t['dateline']), 'replies' => (int)$t['replies'],
             'views' => (int)$t['views'], 'sticky' => (int)$t['sticky'] === 1, 'closed' => $t['closed'] === '1',
-            'lastpost' => ['uid' => (int)$t['lastposteruid'], 'username' => $t['lastposter'], 'dateline' => yf_ms($t['lastpost'])]];
+            'lastpost' => ['uid' => (int)$t['lastposteruid'], 'username' => $t['lastposter'], 'dateline' => yf_ms($t['lastpost'])],
+            'prefix' => yf_prefix((int)($t['prefix'] ?? 0)), 'icon' => (int)($t['icon'] ?? 0),
+            'rating' => (int)$t['numratings'] > 0 ? round((int)$t['totalratings'] / (int)$t['numratings'], 1) : 0, 'numratings' => (int)$t['numratings']];
+    if ($u) $o['unread'] = (int)$t['lastpost'] > yf_readtime($u, $t['tid'], $t['fid']) && (int)$t['lastposteruid'] !== (int)$u['uid'];
+    return $o;
+}
+/** MyBB mesaj ikonları (resim) */
+function yf_icons() {
+    global $cache, $mybb;
+    $out = [];
+    foreach (($cache->read('posticons') ?: []) as $i) {
+        $path = preg_match('#^https?://#', $i['path']) ? $i['path'] : rtrim($mybb->settings['bburl'], '/') . '/' . ltrim($i['path'], '/');
+        $out[] = ['id' => (int)$i['iid'], 'name' => $i['name'], 'url' => str_replace('{theme}', 'images', $path)];
+    }
+    return $out;
 }
 
 // ---------- Yönlendirme: ?r=/api/... (PATH_INFO da desteklenir) ----------
@@ -257,7 +310,7 @@ if ($method === 'GET' && $route === '/api/index') {
     }
     $buddyIds = $u ? array_filter(array_map('intval', explode(',', (string)$u['buddylist']))) : [];
     $onlineBuddies = array_values(array_filter($online, function ($x) use ($buddyIds) { return in_array($x['uid'], $buddyIds, true); }));
-    yf_out(['onlineBuddies' => $onlineBuddies, 'unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
+    yf_out(['icons' => yf_icons(), 'onlineBuddies' => $onlineBuddies, 'unreadPms' => $u ? (int)$u['unreadpms'] : 0, 'latest' => $latest, 'categories' => $cats,
             'stats' => ['members' => (int)$stats['numusers'], 'threads' => (int)$stats['numthreads'], 'posts' => (int)$stats['numposts'],
                         'newestMember' => $stats['lastuid'] ? ['uid' => (int)$stats['lastuid'], 'username' => $stats['lastusername']] : null],
             'online' => $online]);
@@ -275,16 +328,17 @@ if ($method === 'GET' && preg_match('#^/api/forum/(\d+)$#', $route, $m)) {
     $pages = 1;
     if (yf_can($perms, $fid, 'canviewthreads')) {
         $own = yf_can($perms, $fid, 'canonlyviewownthreads') && $u ? ' AND uid=' . (int)$u['uid'] : '';
-        $where = "fid=$fid AND visible=1 AND closed NOT LIKE 'moved|%'" . $own;
+        $pf = (int)($_GET['prefix'] ?? 0);
+        $where = "fid=$fid AND visible=1 AND closed NOT LIKE 'moved|%'" . $own . ($pf ? " AND prefix=$pf" : '');
         $total = (int)$db->fetch_field($db->simple_select('threads', 'COUNT(*) AS c', $where), 'c');
         $tpp = yf_pp($u, 'tpp');
         $pages = max(1, (int)ceil($total / $tpp));
         $page = min($page, $pages);
         $q = $db->simple_select('threads', '*', $where, ['order_by' => 'sticky DESC, lastpost', 'order_dir' => 'DESC',
                                 'limit' => $tpp, 'limit_start' => ($page - 1) * $tpp]);
-        while ($t = $db->fetch_array($q)) $threads[] = yf_thread_out($t);
+        while ($t = $db->fetch_array($q)) $threads[] = yf_thread_out($t, $u);
     }
-    yf_out(['forum' => ['fid' => $fid, 'name' => $f['name'], 'description' => strip_tags($f['description']), 'breadcrumb' => yf_breadcrumb($all, $fid)],
+    yf_out(['prefixes' => yf_prefixes_for($fid, $u), 'forum' => ['fid' => $fid, 'name' => $f['name'], 'description' => strip_tags($f['description']), 'breadcrumb' => yf_breadcrumb($all, $fid)],
             'subforums' => $subs, 'threads' => $threads, 'page' => $page, 'pages' => $pages]);
 }
 
@@ -298,9 +352,25 @@ if ($method === 'GET' && preg_match('#^/api/thread/(\d+)$#', $route, $m)) {
     $total = (int)$db->fetch_field($db->simple_select('posts', 'COUNT(*) AS c', "tid=$tid AND visible=1"), 'c');
     $ppp = yf_pp($u, 'ppp');
     $pages = max(1, (int)ceil($total / $ppp));
-    $page = min($page, $pages);
+    $focusPid = 0;
+    $go = $_GET['goto'] ?? '';
+    $posBefore = function ($cond) use ($db, $tid) {
+        return (int)$db->fetch_field($db->simple_select('posts', 'COUNT(*) AS c', "tid=$tid AND visible=1 AND $cond"), 'c');
+    };
+    if ($go === 'unread' && $u) {
+        $rt = yf_readtime($u, $tid, $t['fid']);
+        $first = $db->fetch_array($db->simple_select('posts', 'pid,dateline', "tid=$tid AND visible=1 AND dateline>$rt", ['order_by' => 'dateline', 'limit' => 1]));
+        if (!$first) $first = $db->fetch_array($db->simple_select('posts', 'pid,dateline', "tid=$tid AND visible=1", ['order_by' => 'dateline', 'order_dir' => 'DESC', 'limit' => 1]));
+        if ($first) { $focusPid = (int)$first['pid']; $page = intdiv($posBefore('dateline<' . (int)$first['dateline']), $ppp) + 1; }
+    } elseif ($go === 'last') {
+        $page = $pages;
+    } elseif (!empty($_GET['pid'])) {
+        $fp = get_post((int)$_GET['pid']);
+        if ($fp && (int)$fp['tid'] === $tid) { $focusPid = (int)$fp['pid']; $page = intdiv($posBefore('dateline<' . (int)$fp['dateline']), $ppp) + 1; }
+    }
+    $page = min(max(1, $page), $pages);
     $rows = [];
-    $q = $db->simple_select('posts', 'pid,tid,uid,username,message,dateline,edittime,edituid', "tid=$tid AND visible=1",
+    $q = $db->simple_select('posts', 'pid,tid,uid,username,message,dateline,edittime,edituid,editreason,icon', "tid=$tid AND visible=1",
                             ['order_by' => 'dateline', 'order_dir' => 'ASC', 'limit' => $ppp, 'limit_start' => ($page - 1) * $ppp]);
     while ($p = $db->fetch_array($q)) $rows[] = $p;
     $users = yf_users_by_id(array_column($rows, 'uid'));
@@ -313,14 +383,28 @@ if ($method === 'GET' && preg_match('#^/api/thread/(\d+)$#', $route, $m)) {
         return ['attachments' => $atts[(int)$p['pid']] ?? [], 'pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'uid' => (int)$p['uid'], 'username' => $p['username'],
                 'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user($users[(int)$p['uid']] ?? null),
                 'canEdit' => $u && ($mod || ($canEditOwn && (int)$p['uid'] === (int)$u['uid'])),
-                'ignored' => in_array((int)$p['uid'], $ignored, true), 'editdateline' => yf_ms($p['edittime'] ?? 0)];
+                'ignored' => in_array((int)$p['uid'], $ignored, true), 'editdateline' => yf_ms($p['edittime'] ?? 0),
+                'editreason' => (string)($p['editreason'] ?? ''), 'icon' => (int)($p['icon'] ?? 0), 'hasHistory' => false,
+                'reported' => $u && $GLOBALS['db']->fetch_field($GLOBALS['db']->simple_select('reportedcontent', 'COUNT(*) AS c',
+                    "type='post' AND id=" . (int)$p['pid'] . " AND reporters LIKE '%i:" . (int)$u['uid'] . ";%'"), 'c') > 0];
     }, $rows);
+    foreach ($posts as &$pp) $pp['message'] = yf_filter($pp['message']);
+    unset($pp);
+    // okundu işaretle (MyBB mark_thread_read)
+    if ($u && $rows) {
+        require_once MYBB_ROOT . 'inc/functions_indicators.php';
+        $GLOBALS['mybb']->user = $u;
+        mark_thread_read($tid, $fid);
+    }
+    $myRating = $u ? (int)$db->fetch_field($db->simple_select('threadratings', 'rating', "tid=$tid AND uid=" . (int)$u['uid']), 'rating') : 0;
     $all = yf_forums();
     $canReply = $u && yf_can($perms, $fid, 'canpostreplys') && ($t['closed'] !== '1' || $mod);
     $subscribed = $u && $db->fetch_field($db->simple_select('threadsubscriptions', 'COUNT(*) AS c', "tid=$tid AND uid=" . (int)$u['uid']), 'c') > 0;
     yf_out(['poll' => yf_poll_out($t, $u),
-            'thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid']), 'canModerate' => (bool)$mod, 'canReply' => (bool)$canReply, 'subscribed' => (bool)$subscribed],
-            'posts' => $posts, 'page' => $page, 'pages' => $pages, 'perPage' => $ppp]);
+            'thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid']), 'canModerate' => (bool)$mod, 'canReply' => (bool)$canReply,
+                'subscribed' => (bool)$subscribed, 'myRating' => $myRating, 'canEditPrefix' => $u && ($mod || (int)$t['uid'] === (int)$u['uid']),
+                'prefixes' => yf_prefixes_for($fid, $u)],
+            'posts' => $posts, 'page' => $page, 'pages' => $pages, 'perPage' => $ppp, 'focusPid' => $focusPid]);
 }
 
 if ($method === 'POST' && $route === '/api/login') {
@@ -351,31 +435,47 @@ if ($method === 'GET' && $route === '/api/search') {
     $u = yf_auth_user();
     $perms = yf_perms($u);
     $q = trim((string)($_GET['q'] ?? ''));
-    if (my_strlen($q) < 3) yf_fail(400, 'Arama en az 3 karakter olmalı');
+    $authorName = trim((string)($_GET['author'] ?? ''));
+    $onlyFid = (int)($_GET['fid'] ?? 0); $days = (int)($_GET['days'] ?? 0); $titles = ($_GET['titles'] ?? '') === '1';
+    if (my_strlen($q) < 3 && $authorName === '') yf_fail(400, 'Arama en az 3 karakter olmalı (ya da yazar seç)');
+    $author = null;
+    if ($authorName !== '') {
+        $author = $db->fetch_array($db->simple_select('users', 'uid,username', "username='" . $db->escape_string($authorName) . "'", ['limit' => 1]));
+        if (!$author) yf_fail(404, 'Bu kullanıcı adında üye yok');
+    }
+    $all = yf_forums();
+    $allowed = null;
+    if ($onlyFid) { $allowed = [$onlyFid]; foreach ($all as $f) if (in_array((string)$onlyFid, explode(',', (string)$f['parentlist']), true)) $allowed[] = (int)$f['fid']; }
     $fids = [];
-    foreach (yf_forums() as $f) if ($f['type'] === 'f' && yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')
-        && empty($perms[$f['fid']]['canonlyviewownthreads']) && (int)$f['active'] === 1) $fids[(int)$f['fid']] = $f['name'];
-    if (!$fids) yf_out(['query' => $q, 'results' => []]);
-    $like = $db->escape_string_like($q);
+    foreach ($all as $f) if ($f['type'] === 'f' && yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')
+        && empty($perms[$f['fid']]['canonlyviewownthreads']) && (int)$f['active'] === 1 && (!$allowed || in_array((int)$f['fid'], $allowed, true))) $fids[(int)$f['fid']] = $f['name'];
+    if (!$fids) yf_out(['query' => $q, 'results' => [], 'page' => 1, 'pages' => 1, 'total' => 0]);
     $in = implode(',', array_keys($fids));
-    $sql = "SELECT p.pid, p.tid, p.uid, p.username, p.message, p.dateline, t.subject, t.fid FROM " . TABLE_PREFIX . "posts p
-            JOIN " . TABLE_PREFIX . "threads t ON t.tid=p.tid
-            WHERE p.visible=1 AND t.visible=1 AND t.fid IN ($in) AND (p.message LIKE '%$like%' OR (t.subject LIKE '%$like%' AND p.pid=t.firstpost))
-            ORDER BY p.dateline DESC LIMIT 100";
-    $res = $db->query($sql);
-    $seen = []; $out = [];
+    $cond = ["p.visible=1", "t.visible=1", "t.fid IN ($in)"];
+    if ($author) $cond[] = 'p.uid=' . (int)$author['uid'];
+    if ($days > 0) $cond[] = 'p.dateline>' . (TIME_NOW - $days * 86400);
+    if ($q !== '') {
+        $like = $db->escape_string_like($q);
+        $cond[] = $titles ? "(t.subject LIKE '%$like%' AND p.pid=t.firstpost)" : "(p.message LIKE '%$like%' OR (t.subject LIKE '%$like%' AND p.pid=t.firstpost))";
+    }
+    $order = ($_GET['sort'] ?? '') === 'replies' ? 't.replies DESC, p.dateline DESC' : 'p.dateline DESC';
+    $res = $db->query("SELECT p.pid, p.tid, p.uid, p.username, p.message, p.dateline, t.subject, t.fid, t.replies, t.prefix FROM " . TABLE_PREFIX . "posts p
+            JOIN " . TABLE_PREFIX . "threads t ON t.tid=p.tid WHERE " . implode(' AND ', $cond) . " ORDER BY $order LIMIT 300");
+    $seen = []; $all2 = [];
     while ($r = $db->fetch_array($res)) {
         if (isset($seen[$r['tid']])) continue;
         $seen[$r['tid']] = 1;
-        $plain = preg_replace('/\[[^\]]*\]/', '', $r['message']);
-        $i = function_exists('mb_stripos') ? mb_stripos($plain, $q, 0, 'UTF-8') : stripos($plain, $q);
+        $plain = yf_filter(preg_replace('/\[[^\]]*\]/', '', $r['message']));
+        $i = $q === '' ? false : (function_exists('mb_stripos') ? mb_stripos($plain, $q, 0, 'UTF-8') : stripos($plain, $q));
         $start = $i === false ? 0 : max(0, $i - 40);
-        $out[] = ['tid' => (int)$r['tid'], 'pid' => (int)$r['pid'], 'subject' => $r['subject'], 'fid' => (int)$r['fid'],
-                  'forumName' => $fids[(int)$r['fid']], 'uid' => (int)$r['uid'], 'username' => $r['username'],
-                  'dateline' => yf_ms($r['dateline']), 'snippet' => ($start > 0 ? '…' : '') . my_substr($plain, $start, 160)];
-        if (count($out) >= 50) break;
+        $all2[] = ['tid' => (int)$r['tid'], 'pid' => (int)$r['pid'], 'subject' => yf_filter($r['subject']), 'fid' => (int)$r['fid'],
+                  'forumName' => $fids[(int)$r['fid']], 'uid' => (int)$r['uid'], 'username' => $r['username'], 'replies' => (int)$r['replies'],
+                  'dateline' => yf_ms($r['dateline']), 'snippet' => ($start > 0 ? '…' : '') . my_substr($plain, $start, 160), 'prefix' => yf_prefix((int)$r['prefix'])];
+        if (count($all2) >= 100) break;
     }
-    yf_out(['query' => $q, 'results' => $out]);
+    $pages = max(1, (int)ceil(count($all2) / YF_PER_PAGE));
+    $page = min($page, $pages);
+    yf_out(['query' => $q, 'results' => array_slice($all2, ($page - 1) * YF_PER_PAGE, YF_PER_PAGE), 'page' => $page, 'pages' => $pages, 'total' => count($all2)]);
 }
 
 if ($method === 'POST' && preg_match('#^/api/post/(\d+)/(edit|delete)$#', $route, $m)) {
@@ -395,7 +495,8 @@ if ($method === 'POST' && preg_match('#^/api/post/(\d+)/(edit|delete)$#', $route
         $ph = new PostDataHandler('update');
         $ph->action = 'post';
         $ph->set_data(['pid' => (int)$p['pid'], 'tid' => (int)$p['tid'], 'fid' => $fid, 'subject' => $p['subject'],
-                       'message' => (string)(yf_body()['message'] ?? ''), 'edit_uid' => (int)$u['uid']]);
+                       'message' => (string)(yf_body()['message'] ?? ''), 'edit_uid' => (int)$u['uid'],
+                       'editreason' => my_substr(trim((string)(yf_body()['reason'] ?? '')), 0, 150), 'icon' => (int)(yf_body()['icon'] ?? $p['icon'])]);
         if (!$ph->validate_post()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
         $ph->update_post();
         $p = get_post($p['pid']);
@@ -839,8 +940,169 @@ if ($method === 'POST' && $route === '/api/upload') {
     $att = upload_attachment($_FILES['file']);
     if (!empty($att['error'])) yf_fail(400, strip_tags(is_array($att['error']) ? implode(' ', $att['error']) : $att['error']));
     $aid = (int)$att['aid'];
-    yf_out(['aid' => $aid, 'url' => rtrim($mybb->settings['bburl'], '/') . '/attachment.php?aid=' . $aid, 'bbcode' => "[attachment=$aid]"]);
+    $isImg = strpos((string)($att['filetype'] ?? $_FILES['file']['type'] ?? ''), 'image/') === 0;
+    yf_out(['aid' => $aid, 'url' => rtrim($mybb->settings['bburl'], '/') . '/attachment.php?aid=' . $aid, 'bbcode' => "[attachment=$aid]", 'isImage' => $isImg]);
 }
+
+
+// =================== Parti 2 ===================
+/** Taslak yayınlanınca sil (MyBB taslağı: visible=-2) */
+function yf_delete_draft($b, $u) {
+    global $db;
+    $did = (int)($b['draftId'] ?? 0);
+    if (!$did) return;
+    $p = get_post($did);
+    if (!$p || (int)$p['uid'] !== (int)$u['uid'] || (int)$p['visible'] !== -2) return;
+    require_once MYBB_ROOT . 'inc/class_moderation.php';
+    $mod = new Moderation;
+    $t = get_thread($p['tid']);
+    if ($t && (int)$t['firstpost'] === (int)$p['pid'] && (int)$t['visible'] === -2) $mod->delete_thread((int)$t['tid']); else $mod->delete_post((int)$p['pid']);
+}
+
+if ($method === 'GET' && $route === '/api/prefixes') {
+    $u = yf_auth_user();
+    $fid = (int)($_GET['fid'] ?? 0);
+    yf_out(['prefixes' => yf_prefixes_for($fid, $u), 'icons' => yf_icons()]);
+}
+
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/prefix$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    if ((int)$t['uid'] !== (int)$u['uid'] && !is_moderator($t['fid'], 'caneditposts', $u['uid'])) yf_fail(403, 'Bu konunun ön ekini değiştiremezsin');
+    $pf = (int)(yf_body()['prefix'] ?? 0);
+    if ($pf && !in_array($pf, array_column(yf_prefixes_for($t['fid'], $u), 'id'), true)) yf_fail(400, 'Bu forumda bu ön ek kullanılamaz');
+    $db->update_query('threads', ['prefix' => $pf], 'tid=' . (int)$t['tid']);
+    yf_out(yf_thread_out(get_thread($t['tid'], true), $u));
+}
+
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/rate$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    $f = get_forum($t['fid']);
+    $perms = yf_perms($u);
+    if (empty($f['allowtratings']) || !yf_can($perms, $t['fid'], 'canratethreads')) yf_fail(403, 'Bu forumda konu puanlama kapalı');
+    $r = (int)(yf_body()['rating'] ?? 0);
+    if ($r < 1 || $r > 5) yf_fail(400, 'Puan 1 ile 5 arasında olmalı');
+    if ((int)$t['uid'] === (int)$u['uid']) yf_fail(403, 'Kendi konunu puanlayamazsın');
+    if ($db->fetch_field($db->simple_select('threadratings', 'COUNT(*) AS c', 'tid=' . (int)$t['tid'] . ' AND uid=' . (int)$u['uid']), 'c')) yf_fail(409, 'Bu konuyu zaten puanladın');
+    $db->insert_query('threadratings', ['tid' => (int)$t['tid'], 'uid' => (int)$u['uid'], 'rating' => $r, 'ipaddress' => $db->escape_binary(my_inet_pton(get_ip()))]);
+    $db->update_query('threads', ['numratings' => 'numratings+1', 'totalratings' => 'totalratings+' . $r], 'tid=' . (int)$t['tid'], 1, true);
+    $n = get_thread($t['tid'], true);
+    yf_out(['rating' => round((int)$n['totalratings'] / max(1, (int)$n['numratings']), 1), 'numratings' => (int)$n['numratings'], 'myRating' => $r]);
+}
+
+if ($method === 'POST' && $route === '/api/markread') {
+    $u = yf_require_user();
+    require_once MYBB_ROOT . 'inc/functions_indicators.php';
+    $mybb->user = $u;
+    $fid = (int)(yf_body()['fid'] ?? 0);
+    if ($fid) mark_forum_read($fid); else mark_all_forums_read();
+    yf_out(['ok' => true]);
+}
+
+if ($method === 'GET' && $route === '/api/latest') {
+    $u = yf_auth_user();
+    $mode = ($_GET['mode'] ?? '') === 'new' ? 'new' : 'today';
+    if ($mode === 'new' && !$u) yf_fail(401, 'Yeni mesajları görmek için giriş yapmalısın');
+    $perms = yf_perms($u);
+    $all = yf_forums();
+    $fids = [];
+    foreach ($all as $f) if ($f['type'] === 'f' && yf_can($perms, $f['fid'], 'canview') && yf_can($perms, $f['fid'], 'canviewthreads')
+        && empty($perms[$f['fid']]['canonlyviewownthreads'])) $fids[] = (int)$f['fid'];
+    $list = [];
+    if ($fids) {
+        $since = $mode === 'today' ? TIME_NOW - 86400 : TIME_NOW - max(1, (int)($mybb->settings['threadreadcut'] ?? 7)) * 86400;
+        $q = $db->simple_select('threads', '*', 'visible=1 AND fid IN (' . implode(',', $fids) . ") AND lastpost>$since AND closed NOT LIKE 'moved|%'",
+                                ['order_by' => 'lastpost', 'order_dir' => 'DESC', 'limit' => 200]);
+        while ($t = $db->fetch_array($q)) {
+            $o = yf_thread_out($t, $u) + ['forumName' => $all[$t['fid']]['name'] ?? ''];
+            if ($mode === 'new' && empty($o['unread'])) continue;
+            $list[] = $o;
+        }
+    }
+    $tpp = yf_pp($u, 'tpp');
+    $pages = max(1, (int)ceil(count($list) / $tpp));
+    $page = min($page, $pages);
+    yf_out(['mode' => $mode, 'threads' => array_slice($list, ($page - 1) * $tpp, $tpp), 'page' => $page, 'pages' => $pages, 'total' => count($list)]);
+}
+
+// Taslaklar: MyBB'nin kendi taslak sistemi (visible=-2)
+if ($route === '/api/drafts' || preg_match('#^/api/drafts/(\d+)/delete$#', $route, $dm)) {
+    $u = yf_require_user();
+    yf_as_user($u);
+    $uid = (int)$u['uid'];
+    if ($method === 'GET') {
+        $all = yf_forums();
+        $out = [];
+        $q = $db->query('SELECT p.pid, p.tid, p.subject, p.message, p.dateline, p.icon, t.fid, t.subject AS tsubject, t.firstpost, t.visible AS tvis, t.prefix FROM '
+            . TABLE_PREFIX . 'posts p JOIN ' . TABLE_PREFIX . "threads t ON t.tid=p.tid WHERE p.uid=$uid AND p.visible=-2 ORDER BY p.dateline DESC LIMIT 50");
+        while ($r = $db->fetch_array($q)) {
+            $isThread = (int)$r['firstpost'] === (int)$r['pid'] && (int)$r['tvis'] === -2;
+            $out[] = ['did' => (int)$r['pid'], 'type' => $isThread ? 'thread' : 'reply', 'fid' => (int)$r['fid'], 'tid' => $isThread ? 0 : (int)$r['tid'],
+                      'subject' => $isThread ? $r['tsubject'] : '', 'message' => $r['message'], 'icon' => (int)$r['icon'], 'prefix' => (int)$r['prefix'],
+                      'dateline' => yf_ms($r['dateline']), 'forumName' => $all[$r['fid']]['name'] ?? '', 'threadSubject' => $isThread ? '' : $r['tsubject']];
+        }
+        yf_out(['drafts' => $out]);
+    }
+    if (!empty($dm)) {
+        $p = get_post((int)$dm[1]);
+        if (!$p || (int)$p['uid'] !== $uid || (int)$p['visible'] !== -2) yf_fail(404, 'Taslak bulunamadı');
+        yf_delete_draft(['draftId' => (int)$p['pid']], $u);
+        yf_out(['ok' => true]);
+    }
+    // Kaydet: eskisini sil, yenisini taslak olarak ekle
+    $b = yf_body();
+    if (!empty($b['did'])) yf_delete_draft(['draftId' => (int)$b['did']], $u);
+    require_once MYBB_ROOT . 'inc/datahandlers/post.php';
+    $ph = new PostDataHandler('insert');
+    $common = ['uid' => $uid, 'username' => $u['username'], 'message' => (string)($b['message'] ?? ''), 'icon' => (int)($b['icon'] ?? 0),
+               'ipaddress' => my_inet_pton(get_ip()), 'posthash' => md5(random_str(16)), 'savedraft' => 1,
+               'options' => ['signature' => 1, 'subscriptionmethod' => '', 'disablesmilies' => 0]];
+    if (($b['type'] ?? '') === 'reply') {
+        $t = get_thread((int)($b['tid'] ?? 0));
+        if (!$t) yf_fail(404, 'Konu bulunamadı');
+        $ph->action = 'post';
+        $ph->set_data($common + ['tid' => (int)$t['tid'], 'fid' => (int)$t['fid'], 'subject' => 'RE: ' . $t['subject'], 'replyto' => 0]);
+        if (!$ph->validate_post()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
+        $info = $ph->insert_post();
+        yf_out(['did' => (int)$info['pid'], 'type' => 'reply', 'tid' => (int)$t['tid'], 'fid' => (int)$t['fid'], 'message' => $common['message'], 'dateline' => TIME_NOW * 1000]);
+    }
+    $ph->action = 'thread';
+    $ph->set_data($common + ['fid' => (int)($b['fid'] ?? 0), 'subject' => (string)($b['subject'] ?? ''), 'prefix' => (int)($b['prefix'] ?? 0)]);
+    if (!$ph->validate_thread()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
+    $info = $ph->insert_thread();
+    yf_out(['did' => (int)$info['pid'], 'type' => 'thread', 'fid' => (int)($b['fid'] ?? 0), 'subject' => (string)($b['subject'] ?? ''), 'message' => $common['message'], 'dateline' => TIME_NOW * 1000]);
+}
+
+if ($method === 'GET' && preg_match('#^/api/post/(\d+)/history$#', $route, $m)) {
+    yf_fail(404, "MyBB'de düzenleme geçmişi tutulmaz; sadece son düzenleme zamanı ve nedeni görünür.");
+}
+
+if ($method === 'POST' && preg_match('#^/api/post/(\d+)/report$#', $route, $m)) {
+    $u = yf_require_user();
+    $p = get_post((int)$m[1]);
+    if (!$p || (int)$p['visible'] !== 1) yf_fail(404, 'Mesaj bulunamadı');
+    if ((int)$p['uid'] === (int)$u['uid']) yf_fail(400, 'Kendi mesajını bildiremezsin');
+    $reason = trim((string)(yf_body()['reason'] ?? ''));
+    if (my_strlen($reason) < 3) yf_fail(400, 'Bildirme nedenini yaz');
+    $ex = $db->fetch_array($db->simple_select('reportedcontent', '*', "type='post' AND id=" . (int)$p['pid'] . ' AND reportstatus=0', ['limit' => 1]));
+    if ($ex) {
+        $reporters = my_unserialize($ex['reporters']) ?: [];
+        if (in_array((int)$u['uid'], array_map('intval', $reporters), true)) yf_fail(409, 'Bu mesajı zaten bildirdin');
+        $reporters[] = (int)$u['uid'];
+        $db->update_query('reportedcontent', ['reports' => 'reports+1', 'lastreport' => TIME_NOW, 'reporters' => $db->escape_string(my_serialize($reporters))], 'rid=' . (int)$ex['rid'], 1, true);
+    } else {
+        $db->insert_query('reportedcontent', ['id' => (int)$p['pid'], 'id2' => (int)$p['tid'], 'id3' => (int)$p['fid'], 'uid' => (int)$u['uid'], 'reportstatus' => 0,
+            'reasonid' => 0, 'reason' => $db->escape_string(my_substr($reason, 0, 250)), 'type' => 'post', 'reports' => 1,
+            'reporters' => $db->escape_string(my_serialize([(int)$u['uid']])), 'dateline' => TIME_NOW, 'lastreport' => TIME_NOW]);
+    }
+    $cache->update_reportedcontent();
+    yf_out(['ok' => true]);
+}
+
+if ($route === '/api/admin/badwords') yf_fail(403, 'Kelime filtresi MyBB yönetim panelinden düzenlenir (Konfigürasyon → Kelime Filtreleri).');
 
 // ---------- Yazma işlemleri (MyBB PostDataHandler ile) ----------
 function yf_as_user($u) {
@@ -863,13 +1125,14 @@ if ($method === 'POST' && preg_match('#^/api/forum/(\d+)/newthread$#', $route, $
     $ph = new PostDataHandler('insert');
     $ph->action = 'thread';
     $ph->set_data([
-        'fid' => $fid, 'subject' => (string)($b['subject'] ?? ''), 'prefix' => 0, 'icon' => 0,
+        'fid' => $fid, 'subject' => (string)($b['subject'] ?? ''), 'prefix' => (int)($b['prefix'] ?? 0), 'icon' => (int)($b['icon'] ?? 0),
         'uid' => (int)$u['uid'], 'username' => $u['username'], 'message' => (string)($b['message'] ?? ''),
         'ipaddress' => my_inet_pton(get_ip()), 'posthash' => yf_posthash($b), 'savedraft' => 0,
         'options' => ['signature' => 1, 'subscriptionmethod' => 'none', 'disablesmilies' => 0],
     ]);
     if (!$ph->validate_thread()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
     $info = $ph->insert_thread();
+    yf_delete_draft($b, $u);
     $poll = $b['poll'] ?? null;
     if (is_array($poll) && trim((string)($poll['question'] ?? '')) !== '' && yf_can($perms, $fid, 'canpostpolls')) {
         $opts = array_values(array_filter(array_map(function ($o) { return trim(str_replace('||~|~||', '', (string)$o)); }, (array)($poll['options'] ?? [])), 'strlen'));
@@ -899,13 +1162,14 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/reply$#', $route, $m))
     $ph = new PostDataHandler('insert');
     $ph->action = 'post';
     $ph->set_data([
-        'tid' => $tid, 'replyto' => 0, 'fid' => (int)$t['fid'], 'subject' => 'RE: ' . $t['subject'], 'icon' => 0,
+        'tid' => $tid, 'replyto' => 0, 'fid' => (int)$t['fid'], 'subject' => 'RE: ' . $t['subject'], 'icon' => (int)($b['icon'] ?? 0),
         'uid' => (int)$u['uid'], 'username' => $u['username'], 'message' => (string)($b['message'] ?? ''),
         'ipaddress' => my_inet_pton(get_ip()), 'posthash' => yf_posthash($b), 'savedraft' => 0,
         'options' => ['signature' => 1, 'subscriptionmethod' => 'none', 'disablesmilies' => 0],
     ]);
     if (!$ph->validate_post()) yf_fail(400, implode(' ', array_map('strip_tags', $ph->get_friendly_errors())));
     $info = $ph->insert_post();
+    yf_delete_draft($b, $u);
     $p = get_post($info['pid']);
     yf_out(['pid' => (int)$p['pid'], 'tid' => $tid, 'uid' => (int)$p['uid'], 'username' => $p['username'],
             'message' => $p['message'], 'dateline' => yf_ms($p['dateline']), 'author' => yf_user(get_user($u['uid']))]);

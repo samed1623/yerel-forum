@@ -286,3 +286,138 @@ test('SMTP ile e-posta doğrulama ve şifre sıfırlama (sahte posta sunucusu)',
     smtp.close();
   }
 });
+
+// ===================== PARTİ 2: konu ve mesaj =====================
+
+test('ön ek, ikon ve ön ek değiştirme izni', async () => {
+  const pf = await ok('GET', '/api/prefixes?fid=3');
+  assert.ok(pf.prefixes.some((x) => x.name === 'Soru'));
+  assert.ok(!pf.prefixes.some((x) => x.name === 'Duyuru'), 'Duyuru ön eki sadece Duyurular forumunda');
+  await failsWith(400, 'POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Ön ek', message: 'x x', prefix: 4 } });
+  await failsWith(400, 'POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'İkon', message: 'x x', icon: 99 } });
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Soru konusu', message: 'yardım', prefix: 1, icon: 2 } });
+  assert.equal(t.prefix.name, 'Soru'); assert.equal(t.icon, 2);
+  await failsWith(403, 'POST', `/api/thread/${t.tid}/prefix`, { token: veli, body: { prefix: 2 } });
+  assert.equal((await ok('POST', `/api/thread/${t.tid}/prefix`, { token: ali, body: { prefix: 2 } })).prefix.name, 'Çözüldü');
+  const f = await ok('GET', '/api/forum/3?prefix=2');
+  assert.ok(f.threads.every((x) => x.prefix && x.prefix.id === 2) && f.threads.length >= 1);
+});
+
+test('konu puanlama', async () => {
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Puanla beni', message: 'x x' } });
+  await failsWith(403, 'POST', `/api/thread/${t.tid}/rate`, { token: ali, body: { rating: 5 } });
+  await failsWith(400, 'POST', `/api/thread/${t.tid}/rate`, { token: veli, body: { rating: 6 } });
+  await ok('POST', `/api/thread/${t.tid}/rate`, { token: veli, body: { rating: 4 } });
+  await failsWith(409, 'POST', `/api/thread/${t.tid}/rate`, { token: veli, body: { rating: 1 } });
+  const r = await ok('POST', `/api/thread/${t.tid}/rate`, { token: admin, body: { rating: 5 } });
+  assert.equal(r.rating, 4.5); assert.equal(r.numratings, 2);
+  assert.equal((await ok('GET', `/api/thread/${t.tid}`, { token: veli })).thread.myRating, 4);
+});
+
+test('taslaklar: kaydet, güncelle, yayınlayınca silinir', async () => {
+  const d = await ok('POST', '/api/drafts', { token: ali, body: { type: 'thread', fid: 3, subject: 'Taslak', message: 'yarım' } });
+  await ok('POST', '/api/drafts', { token: ali, body: { did: d.did, type: 'thread', fid: 3, subject: 'Taslak 2', message: 'daha uzun' } });
+  let list = await ok('GET', '/api/drafts', { token: ali });
+  assert.equal(list.drafts.length, 1); assert.equal(list.drafts[0].subject, 'Taslak 2');
+  assert.equal((await ok('GET', '/api/drafts', { token: veli })).drafts.length, 0, 'başkasının taslağı görünmez');
+  await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Taslak 2', message: 'daha uzun', draftId: d.did } });
+  list = await ok('GET', '/api/drafts', { token: ali });
+  assert.equal(list.drafts.length, 0);
+  const r = await ok('POST', '/api/drafts', { token: ali, body: { type: 'reply', tid: tid || 1, message: 'yanıt taslağı' } }).catch(() => null);
+  if (r) await ok('POST', `/api/drafts/${r.did}/delete`, { token: ali });
+});
+
+test('düzenleme nedeni ve geçmişi', async () => {
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Geçmiş', message: 'ilk hali' } });
+  const d = await ok('GET', `/api/thread/${t.tid}`, { token: ali });
+  const pid = d.posts[0].pid;
+  await ok('POST', `/api/post/${pid}/edit`, { token: ali, body: { message: 'ikinci hali', reason: 'yazım hatası' } });
+  await ok('POST', `/api/post/${pid}/edit`, { token: ali, body: { message: 'üçüncü hali' } });
+  const h = await ok('GET', `/api/post/${pid}/history`, { token: ali });
+  assert.deepEqual(h.history.map((x) => x.message), ['ikinci hali', 'ilk hali']);
+  assert.equal(h.history[0].reason, 'yazım hatası');
+  await failsWith(403, 'GET', `/api/post/${pid}/history`, { token: veli });
+  await ok('GET', `/api/post/${pid}/history`, { token: admin });
+  const after = await ok('GET', `/api/thread/${t.tid}`, { token: ali });
+  assert.equal(after.posts[0].hasHistory, true);
+});
+
+test('okunmamış takibi, ilk okunmamışa git, yeni/bugün listeleri, okundu say', async () => {
+  const o = await reg('okuyucu');
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Okunacak konu', message: 'bir' } });
+  let f = await ok('GET', '/api/forum/3', { token: o.token });
+  assert.equal(f.threads.find((x) => x.tid === t.tid).unread, true);
+  assert.ok((await ok('GET', '/api/latest?mode=new', { token: o.token })).threads.some((x) => x.tid === t.tid));
+  await ok('GET', `/api/thread/${t.tid}`, { token: o.token });
+  f = await ok('GET', '/api/forum/3', { token: o.token });
+  assert.equal(f.threads.find((x) => x.tid === t.tid).unread, false, 'okununca okunmamış olmaktan çıkar');
+  await new Promise((r) => setTimeout(r, 5));
+  const r2 = await ok('POST', `/api/thread/${t.tid}/reply`, { token: veli, body: { message: 'iki' } });
+  await ok('POST', `/api/thread/${t.tid}/reply`, { token: veli, body: { message: 'üç' } });
+  const d = await ok('GET', `/api/thread/${t.tid}?goto=unread`, { token: o.token });
+  assert.equal(d.focusPid, r2.pid, 'ilk okunmamış mesaja gitmeli');
+  assert.ok((await ok('GET', '/api/latest?mode=today')).threads.some((x) => x.tid === t.tid));
+  await failsWith(401, 'GET', '/api/latest?mode=new');
+  await ok('POST', `/api/thread/${t.tid}/reply`, { token: veli, body: { message: 'dört' } });
+  await ok('POST', '/api/markread', { token: o.token, body: {} });
+  assert.equal((await ok('GET', '/api/latest?mode=new', { token: o.token })).total, 0, 'tümü okundu sayılmalı');
+  const idx = await ok('GET', '/api/index', { token: o.token });
+  assert.ok(idx.icons.length === 10);
+});
+
+test('dosya ekleri: pdf/zip/txt kabul, sahte ve yasaklı reddedilir', async () => {
+  const up = async (name, bytes, type) => {
+    const fd = new FormData();
+    fd.append('file', new Blob([bytes], { type }), name);
+    const r = await fetch(base + '/api/upload', { method: 'POST', headers: { Authorization: `Bearer ${ali}` }, body: fd });
+    return { status: r.status, data: await r.json() };
+  };
+  const pdf = await up('belge.pdf', Buffer.from('%PDF-1.4\n%test\n'), 'application/pdf');
+  assert.equal(pdf.status, 200, JSON.stringify(pdf.data));
+  assert.match(pdf.data.bbcode, /^\[url=http.*\]📎 belge\.pdf \(1 KB\)\[\/url\]$/);
+  const dl = await fetch(pdf.data.url);
+  assert.match(dl.headers.get('content-disposition'), /belge\.pdf/);
+  assert.equal((await up('not.txt', Buffer.from('merhaba dünya'), 'text/plain')).status, 200);
+  assert.equal((await up('arsiv.zip', Buffer.from('504b030414000000', 'hex'), 'application/zip')).status, 200);
+  assert.equal((await up('sahte.pdf', Buffer.from('<html>kötü</html>'), 'application/pdf')).status, 415);
+  assert.equal((await up('virus.exe', Buffer.from('MZ....'), 'application/octet-stream')).status, 415);
+  assert.equal((await up('kod.php', Buffer.from('<?php ?>'), 'text/plain')).status, 415);
+});
+
+test('mesaj bildirme (rapor)', async () => {
+  const t = await ok('POST', '/api/forum/3/newthread', { token: veli, body: { subject: 'Spam konusu', message: 'reklam reklam' } });
+  const pid = (await ok('GET', `/api/thread/${t.tid}`)).posts[0].pid;
+  await failsWith(400, 'POST', `/api/post/${pid}/report`, { token: veli, body: { reason: 'kendim' } });
+  await failsWith(400, 'POST', `/api/post/${pid}/report`, { token: ali, body: { reason: '' } });
+  await ok('POST', `/api/post/${pid}/report`, { token: ali, body: { reason: 'Reklam yapıyor' } });
+  await failsWith(409, 'POST', `/api/post/${pid}/report`, { token: ali, body: { reason: 'tekrar' } });
+  const d = await ok('GET', `/api/thread/${t.tid}`, { token: ali });
+  assert.equal(d.posts[0].reported, true);
+});
+
+test('gelişmiş arama: yazar, forum, sadece başlık, tarih', async () => {
+  await ok('POST', '/api/forum/6/newthread', { token: veli, body: { subject: 'Kotlin coroutine sorusu', message: 'launch mı async mi?' } });
+  await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Sohbet', message: 'coroutine konuşalım' } });
+  let r = await ok('GET', '/api/search?q=coroutine&author=veli');
+  assert.ok(r.results.length >= 1 && r.results.every((x) => x.username === 'veli'));
+  r = await ok('GET', '/api/search?q=coroutine&fid=5');            // Donanım & Yazılım + alt forumu Android
+  assert.ok(r.results.every((x) => [5, 6].includes(x.fid)) && r.results.length >= 1);
+  r = await ok('GET', '/api/search?q=coroutine&titles=1');
+  assert.ok(r.results.every((x) => x.subject.toLowerCase().includes('coroutine')));
+  r = await ok('GET', '/api/search?author=veli&days=1');
+  assert.ok(r.results.length >= 1);
+  await failsWith(404, 'GET', '/api/search?author=hayalet');
+  await failsWith(400, 'GET', '/api/search?q=ab');
+});
+
+test('kelime filtresi: sadece yönetici, joker, kelime sınırı', async () => {
+  await failsWith(403, 'POST', '/api/admin/badwords', { token: ali, body: { find: 'salak' } });
+  await ok('POST', '/api/admin/badwords', { token: admin, body: { find: 'salak' } });
+  await ok('POST', '/api/admin/badwords', { token: admin, body: { find: 'aptal*', replace: '[sansür]' } });
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Salak başlık', message: 'sen salak mısın? aptallık etme. salakça değil, salamura.' } });
+  const d = await ok('GET', `/api/thread/${t.tid}`);
+  assert.equal(d.thread.subject, '**** başlık');
+  assert.equal(d.posts[0].message, 'sen **** mısın? [sansür] etme. salakça değil, salamura.');
+  const list = (await ok('GET', '/api/admin/badwords', { token: admin })).badwords;
+  for (const w of list) await ok('POST', '/api/admin/badwords', { token: admin, body: { delete: w.id } });
+});
