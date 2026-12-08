@@ -56,8 +56,8 @@ fun SettingsScreen(vm: ForumViewModel) {
             Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            // ---- Sunucu ----
-            TableBox("Sunucu", subtitle = if (saved.isConfigured) "Bağlı: ${saved.baseUrl}" else "Şu an demo modundasın (sahte veriler)") {
+            // ---- Sunucu (gelişmiş: sürüm satırına 7 kez dokun) ----
+            if (vm.devMode) TableBox("Sunucu", subtitle = if (saved.isConfigured) "Bağlı: ${saved.baseUrl}" else "Şu an demo modundasın (sahte veriler)") {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedTextField(
                         value = address, onValueChange = { address = it.trim() },
@@ -108,21 +108,6 @@ fun SettingsScreen(vm: ForumViewModel) {
                     } else {
                         Text("${me.second} olarak giriş yapıldı.", fontSize = 13.sp)
                         OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
-                    }
-                }
-            }
-
-            // ---- Görünüm ----
-            TableBox("Görünüm") {
-                Column(Modifier.padding(12.dp)) {
-                    AppTheme.entries.forEach { th ->
-                        Row(Modifier.fillMaxWidth().clickable { vm.setLook(th, saved.dynamicColor) }, verticalAlignment = Alignment.CenterVertically) {
-                            RadioButton(selected = saved.theme == th, onClick = { vm.setLook(th, saved.dynamicColor) })
-                            Text(th.label, fontSize = 15.sp)
-                        }
-                    }
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                        ToggleRow("Material You renkleri", "Duvar kağıdından renk al", saved.dynamicColor) { vm.setLook(saved.theme, it) }
                     }
                 }
             }

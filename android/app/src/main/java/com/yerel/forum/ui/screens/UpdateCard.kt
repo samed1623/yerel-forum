@@ -1,5 +1,6 @@
 package com.yerel.forum.ui.screens
 
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -37,7 +38,8 @@ fun UpdateSection(vm: ForumViewModel) {
     Surface(shape = LeafShape, color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Text("GÜNCELLEME", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary)
-            Text("Yüklü sürüm: v${Updater.currentVersion}", style = MaterialTheme.typography.titleMedium)
+            Text("Yüklü sürüm: v${Updater.currentVersion}", style = MaterialTheme.typography.titleMedium,
+                modifier = Modifier.clickable { vm.tapVersion() })
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val official = androidx.compose.runtime.remember { Updater.isOfficialBuild(ctx) }
             when (official) {

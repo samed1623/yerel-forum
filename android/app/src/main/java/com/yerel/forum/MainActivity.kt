@@ -23,6 +23,12 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.consumeWindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.material3.SnackbarHost
@@ -57,14 +63,18 @@ import com.yerel.forum.ui.screens.SettingsScreen
 import com.yerel.forum.ui.screens.ThreadScreen
 import com.yerel.forum.ui.theme.ForumTheme
 
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 class MainActivity : ComponentActivity() {
     /** Telefon bildirimine dokunulunca açılacak konu / özel mesaj (tid, pmid) */
     private val pendingOpen = mutableStateOf<Pair<Int, Int>?>(null)
+    private val demoRequested = mutableStateOf(false)
 
     private fun readIntent(i: Intent?) {
         val tid = i?.getIntExtra(NoticeWorker.EXTRA_TID, 0) ?: 0
         val pmid = i?.getIntExtra(NoticeWorker.EXTRA_PMID, 0) ?: 0
         if (tid > 0 || pmid > 0) pendingOpen.value = tid to pmid
+        // Otomatik testler için: gerçek foruma yazmasın diye demo moduna geç (adb ... --ez demo true)
+        if (i?.getBooleanExtra("demo", false) == true) demoRequested.value = true
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -103,6 +113,8 @@ class MainActivity : ComponentActivity() {
 
                     BackHandler(enabled = vm.canGoBack) { vm.back() }
 
+                    if (demoRequested.value) LaunchedEffect(Unit) { vm.useDemo(); demoRequested.value = false }
+
                     // Bildirime dokunulduysa ilgili yere git
                     val open = pendingOpen.value
                     LaunchedEffect(open) {
@@ -131,7 +143,13 @@ class MainActivity : ComponentActivity() {
                         vm.notice?.let { snack.showSnackbar(it); vm.clearNotice() }
                     }
 
-                    Box(Modifier.fillMaxSize()) {
+                    // Alt gezinme çubuğu (forumfena.com mobil teması gibi); klavye açıkken ve yazma ekranlarında gizli
+                    val ime = WindowInsets.isImeVisible
+                    val sc = vm.screen
+                    val showNav = !ime && sc !is Screen.NewThread && sc !is Screen.PmCompose && sc !is Screen.EditPost && sc !is Screen.Login
+                    Column(Modifier.fillMaxSize()) {
+                    Box(Modifier.weight(1f).fillMaxWidth().then(
+                        if (showNav) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
                     AnimatedContent(
                         targetState = vm.screen,
                         transitionSpec = { (slideInHorizontally { it / 6 } + fadeIn()) togetherWith fadeOut() },
@@ -156,6 +174,7 @@ class MainActivity : ComponentActivity() {
                             is Screen.Calendar -> com.yerel.forum.ui.screens.CalendarScreen(vm)
                             is Screen.Event -> com.yerel.forum.ui.screens.EventScreen(vm, screen.eid)
                             Screen.Team -> com.yerel.forum.ui.screens.TeamScreen(vm)
+                            Screen.Leaderboard -> com.yerel.forum.ui.screens.LeaderboardScreen(vm)
                             Screen.Online -> com.yerel.forum.ui.screens.OnlineScreen(vm)
                             is Screen.Announcement -> com.yerel.forum.ui.screens.AnnouncementScreen(vm, screen.aid)
                             Screen.UserCP -> UserCPScreen(vm)
@@ -169,6 +188,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                    }
+                    if (showNav) com.yerel.forum.ui.screens.BottomNav(vm)
                     }
                 }
             }

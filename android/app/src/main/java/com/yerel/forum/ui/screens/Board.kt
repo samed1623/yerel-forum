@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -32,6 +34,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -188,15 +192,11 @@ fun BoardHeader(vm: ForumViewModel) {
             if (vm.canGoBack) IconButton(onClick = vm::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = b.onHeader) }
             else Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).clickable { vm.resetTo(Screen.Index) }) {
-                Text(vm.info?.name ?: if (vm.isDemo) "Demo Forum" else "Forum", color = b.onHeader,
+                Text(vm.info?.name ?: if (vm.isDemo) "Demo Forum" else "Forum FENA", color = b.onHeader,
                     fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
-                    when {
-                        vm.isDemo -> "demo modu · sahte veriler"
-                        vm.info?.software == "mybb" -> "MyBB forumu"
-                        else -> vm.settings.value?.address.orEmpty()
-                    },
-                    color = b.onHeader.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1,
+                    if (vm.isDemo) "demo modu · sahte veriler" else boardTagline(vm),
+                    color = b.onHeader.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
                 )
             }
             if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }) {
@@ -211,15 +211,17 @@ fun BoardHeader(vm: ForumViewModel) {
             Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(18.dp),
         ) {
+            // Sitedeki (forumfena.com) üst menüyle aynı sıra
             MenuLink("🏠 Ana Sayfa") { vm.resetTo(Screen.Index) }
             MenuLink("📰 Portal") { vm.go(Screen.Portal) }
-            MenuLink("📆 Takvim") { vm.go(Screen.Calendar()) }
-            MenuLink("🔍 Ara") { vm.go(Screen.Search) }
-            if (me != null) MenuLink("🆕 Yeni") { vm.go(Screen.Latest("new")) }
-            MenuLink("📅 Bugün") { vm.go(Screen.Latest("today")) }
-            MenuLink("👥 Üye Listesi") { vm.go(Screen.Members) }
+            MenuLink("🆕 Yeni Mesajlar") { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
+            MenuLink("👥 Üyeler") { vm.go(Screen.Members) }
+            MenuLink("🏆 Lider Tablosu") { vm.go(Screen.Leaderboard) }
             MenuLink("👮 Forum Ekibi") { vm.go(Screen.Team) }
-            MenuLink("🟢 Çevrimiçi") { vm.go(Screen.Online) }
+            MenuLink("📆 Takvim") { vm.go(Screen.Calendar()) }
+            MenuLink("🟢 Kimler Çevrimiçi") { vm.go(Screen.Online) }
+            MenuLink("🔍 Ara") { vm.go(Screen.Search) }
+            MenuLink("📅 Bugünün Mesajları") { vm.go(Screen.Latest("today")) }
             if (me != null) MenuLink("✉ Özel Mesajlar") { vm.go(Screen.PmList()) }
             if (me != null) MenuLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { vm.go(Screen.Notices) }
             if (vm.isMod) MenuLink("🛡 Mod Paneli") { vm.go(Screen.ModCP) }
@@ -336,5 +338,90 @@ fun InfoBar(text: String, action: String? = null, onAction: (() -> Unit)? = null
     ) {
         Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.weight(1f))
         if (action != null && onAction != null) OutlinedButton(onClick = onAction, modifier = Modifier.padding(start = 8.dp)) { Text(action) }
+    }
+}
+
+
+/** Sitenin üst yazısı (MyBB'de ayar yok; forumfena.com temasındaki slogan) */
+const val FENA_TAGLINE = "Sorularını paylaş, toplulukla tartış ve en güncel konuları keşfet."
+fun boardTagline(vm: ForumViewModel): String = vm.info?.description?.takeIf { it.isNotBlank() } ?: FENA_TAGLINE
+
+/** forumfena.com mobil temasındaki gibi alt gezinme çubuğu: Ana Sayfa · Yeni · Mesajlar · Ara · Menü */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun BottomNav(vm: ForumViewModel) {
+    val me = vm.me
+    var menu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    val s = vm.screen
+    androidx.compose.material3.NavigationBar(containerColor = board.header, contentColor = board.onHeader) {
+        NavItem("Ana Sayfa", "🏠", s == Screen.Index) { vm.resetTo(Screen.Index) }
+        NavItem("Yeni", "🆕", s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
+        NavItem("Mesajlar", "✉", s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
+        NavItem("Ara", "🔍", s == Screen.Search) { vm.go(Screen.Search) }
+        NavItem("Menü", "☰", menu) { menu = true }
+    }
+    if (menu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { menu = false }) {
+        val go: (Screen) -> Unit = { menu = false; vm.go(it) }
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+            if (me != null) {
+                SheetLink("👤 Profilim") { go(Screen.Profile(me.first)) }
+                SheetLink("⚙ Kontrol Paneli (KP)") { go(Screen.UserCP) }
+                SheetLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { go(Screen.Notices) }
+                SheetLink("⭐ Takip ettiğim konular") { go(Screen.Subscriptions) }
+                SheetLink("💾 Taslaklarım") { go(Screen.Drafts) }
+                if (vm.isMod) SheetLink("🛡 Moderatör Paneli") { go(Screen.ModCP) }
+                if (vm.isAdmin) SheetLink("🔧 Yönetim Paneli") { go(Screen.Admin) }
+                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            }
+            SheetLink("📰 Portal") { go(Screen.Portal) }
+            SheetLink("👥 Üyeler") { go(Screen.Members) }
+            SheetLink("🏆 Lider Tablosu") { go(Screen.Leaderboard) }
+            SheetLink("👮 Forum Ekibi") { go(Screen.Team) }
+            SheetLink("📆 Takvim") { go(Screen.Calendar()) }
+            SheetLink("🟢 Kimler Çevrimiçi") { go(Screen.Online) }
+            SheetLink("📅 Bugünün Mesajları") { go(Screen.Latest("today")) }
+            HorizontalDivider(Modifier.padding(vertical = 6.dp))
+            SheetLink("🛠 Ayarlar") { go(Screen.Settings) }
+            if (me == null) {
+                SheetLink("🔑 Giriş Yap") { go(Screen.Login()) }
+                SheetLink("✨ Ücretsiz Katıl") { go(Screen.Login(register = true)) }
+            } else SheetLink("🚪 Çıkış") { menu = false; vm.logout() }
+            Spacer(Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, icon: String, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    androidx.compose.material3.NavigationBarItem(
+        selected = selected, onClick = onClick,
+        icon = { BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) { Text(icon, fontSize = 20.sp) } },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+        colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
+            selectedTextColor = board.onHeader, unselectedTextColor = board.onHeader.copy(alpha = 0.75f),
+            indicatorColor = Color.White.copy(alpha = 0.18f)),
+    )
+}
+
+@Composable
+private fun SheetLink(text: String, onClick: () -> Unit) {
+    Text(text, fontSize = 16.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp))
+}
+
+/** Misafirlere ana sayfada sitedeki "Welcome" kutusu */
+@Composable
+fun GuestWelcome(vm: ForumViewModel) {
+    if (vm.me != null) return
+    androidx.compose.material3.Surface(color = board.header, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin 👋", color = board.onHeader, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+            Text(boardTagline(vm), color = board.onHeader.copy(alpha = 0.85f), fontSize = 13.sp)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.Button(onClick = { vm.go(Screen.Login(register = true)) }, shape = MaterialTheme.shapes.small,
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = board.header)) { Text("Ücretsiz Katıl") }
+                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.small) {
+                    Text("Giriş Yap", color = board.onHeader) }
+            }
+        }
     }
 }

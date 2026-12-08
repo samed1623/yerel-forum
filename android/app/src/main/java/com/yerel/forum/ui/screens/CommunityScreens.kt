@@ -369,3 +369,41 @@ private fun OnlineRow(vm: ForumViewModel, o: com.yerel.forum.data.OnlineEntry, i
         Text(mybbDate(o.at), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
+
+
+// ---------------- Lider Tablosu (sitedeki "Leaderboard") ----------------
+@Composable
+fun LeaderboardScreen(vm: ForumViewModel) {
+    val s = vm.leaderboard
+    var tab by rememberSaveable { mutableStateOf(0) }
+    FormPage(vm) {
+        val d = s.data
+        when {
+            d == null && s.error != null -> ErrorBox(s.error) { vm.loadLeaderboard() }
+            d == null -> LoadingBox()
+            else -> TableBox("🏆 Lider Tablosu") {
+                androidx.compose.material3.TabRow(selectedTabIndex = tab) {
+                    androidx.compose.material3.Tab(tab == 0, { tab = 0 }, text = { Text("En çok mesaj") })
+                    androidx.compose.material3.Tab(tab == 1, { tab = 1 }, text = { Text("En yüksek itibar") })
+                }
+                val list = if (tab == 0) d.first else d.second
+                if (list.isEmpty()) Text("Henüz kimse yok.", Modifier.padding(12.dp), fontSize = 13.sp)
+                list.forEachIndexed { i, u ->
+                    if (i > 0) RowDivider()
+                    Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Profile(u.uid)) }.padding(horizontal = 12.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically) {
+                        Text(when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${i + 1}." }, fontSize = if (i < 3) 22.sp else 14.sp,
+                            fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
+                        Avatar(u.username, u.groupColor, size = 36, url = u.avatar)
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            UserName(u.username, u.groupColor, size = 15)
+                            Text(u.usertitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Text(if (tab == 0) "${u.postnum} mesaj" else "${u.reputation} itibar", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    }
+                }
+            }
+        }
+    }
+}

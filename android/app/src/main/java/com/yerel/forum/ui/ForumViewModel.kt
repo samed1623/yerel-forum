@@ -63,6 +63,7 @@ sealed interface Screen {
     data class Calendar(val year: Int = 0, val month: Int = 0) : Screen
     data class Event(val eid: Int) : Screen
     data object Team : Screen
+    data object Leaderboard : Screen
     data object Online : Screen
     data class Announcement(val aid: Int) : Screen
     data object UserCP : Screen
@@ -128,6 +129,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Calendar -> loadCalendar(s.year, s.month)
             is Screen.Event -> loadEvent(s.eid)
             Screen.Team -> loadTeam()
+            Screen.Leaderboard -> loadLeaderboard()
             Screen.Online -> loadOnline()
             is Screen.Announcement -> loadAnnouncement(s.aid)
             Screen.Notices -> loadNotices()
@@ -806,6 +808,11 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
     var team by mutableStateOf(Load<List<com.yerel.forum.data.TeamGroup>>()); private set
     fun loadTeam() = load({ team = it }, Load(team.data)) { it.team() }
+    /** Lider tablosu: en çok mesaj yazanlar ve en yüksek itibarlılar */
+    var leaderboard by mutableStateOf(Load<Pair<List<com.yerel.forum.data.User>, List<com.yerel.forum.data.User>>>()); private set
+    fun loadLeaderboard() = load({ leaderboard = it }, Load(leaderboard.data)) { api ->
+        api.members(1, "postnum", "").members.take(20) to api.members(1, "reputation", "").members.take(20)
+    }
     var online by mutableStateOf(Load<com.yerel.forum.data.OnlineData>()); private set
     fun loadOnline() = load({ online = it }, Load(online.data)) { it.online() }
 
@@ -1042,6 +1049,11 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun clearTest() { test = null }
+
+    /** Gelişmiş ayarlar (sunucu adresi, demo) — Ayarlar'da sürüm satırına 7 kez dokununca açılır */
+    var devMode by mutableStateOf(false); private set
+    private var devTaps = 0
+    fun tapVersion() { if (++devTaps >= 7 && !devMode) { devMode = true; notice = "Gelişmiş ayarlar açıldı" } }
 
     fun useDemo() {
         test = null

@@ -9,6 +9,10 @@ adb shell settings put global window_animation_scale 0
 adb shell settings put global transition_animation_scale 0
 adb shell settings put global animator_duration_scale 0
 adb logcat -c
+# Uygulama varsayılan olarak forumfena.com'a bağlanır; test gerçek foruma yazmasın diye demo moduna al
+adb shell am start -W -n $PKG/.MainActivity --ez demo true
+sleep 4
+adb shell am force-stop $PKG
 adb shell am start -W -n $PKG/.MainActivity
 sleep 10
 VISITED=""
@@ -80,7 +84,7 @@ front() { adb shell am start -n $PKG/.MainActivity >/dev/null 2>&1; sleep 2; }
 # Forum → konu
 if tap_text "Sohbet"; then tap_text "Kendinizi tanıtın" && back; back; fi
 front
-tap_text "👥 Üye Listesi" && back
+tap_text "👥 Üyeler" && back
 front
 tap_text "🔍 Ara" && back
 front
@@ -115,7 +119,7 @@ front
 if tap_text "✉ Özel Mesajlar"; then tap_text "Hoş geldin testci! 👋" && back; back; fi
 front
 # Parti 1: profil → arkadaş ekle → engelle → tüm mesajları; KP sekmeleri
-if tap_text "👥 Üye Listesi"; then
+if tap_text "👥 Üyeler"; then
   if tap_text "mert"; then
     tap_text "👥 Arkadaş ekle"; sleep 1
     tap_text "🚫 Engelle"; sleep 1
@@ -148,7 +152,7 @@ if tap_text "🔍 Ara"; then tap_text "▼ Gelişmiş arama"; tap_text "Son 1 ha
 front
 if tap_text "KP"; then tap_text "💾 Taslaklarım" && back; back; fi
 front
-if tap_text "Ayarlar"; then tap_text "Gece Asidi"; tap_text "Klasik MyBB"; back; fi
+if tap_text "Ayarlar"; then back; fi
 front
 # Parti 3: ÖM klasörleri/okundu bilgisi, yönetici olarak moderatör paneli, taşı, toplu, uyarı
 if tap_text "ÖM" prefix; then
@@ -185,7 +189,7 @@ if tap_text "Sohbet"; then
   back
 fi
 front
-if tap_text "👥 Üye Listesi"; then
+if tap_text "👥 Üyeler"; then
   if tap_text "kaan"; then
     if tap_text "⚠ Uyar"; then tap_text "• Spam / reklam (2 puan)"; tap_text "Uyar" last; sleep 2; fi
     back
@@ -213,7 +217,7 @@ if tap_text "KP"; then
   back
 fi
 front
-if tap_text "👥 Üye Listesi"; then
+if tap_text "👥 Üyeler"; then
   if tap_text "mert"; then
     if tap_text "👑 Grubu değiştir (Üye)"; then tap_text "Moderatör"; sleep 2; fi
     back
@@ -238,6 +242,11 @@ tap_text "👮 Forum Ekibi" && back
 front
 tap_text "Kimler Çevrimiçi ›" && back
 
+front
+# Forum FENA: alt menü ve lider tablosu
+tap_text "Menü" && { tap_text "🏆 Lider Tablosu" && { tap_text "En yüksek itibar"; back; } || back; }
+front
+
 CRASH=$(adb logcat -d -b crash)
 RUNNING=$(adb shell pidof $PKG || true)
 if [ -n "$CRASH" ]; then
@@ -247,3 +256,4 @@ if [ -n "$CRASH" ]; then
 fi
 if [ -z "$RUNNING" ]; then echo "::error title=CRASH::Uygulama çalışmıyor ama crash logu yok"; exit 1; fi
 echo "::notice title=OK::Çökme yok. Gezilen:$VISITED"
+

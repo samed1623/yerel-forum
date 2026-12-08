@@ -14,10 +14,13 @@ private val Context.dataStore by preferencesDataStore(name = "ayarlar")
 
 enum class AppTheme(val label: String) { MYBB("Klasik MyBB"), ACID("Gece Asidi") }
 
+/** Uygulamanın bağlandığı forum: forumfena.com (MyBB). Gelişmiş ayarlardan değiştirilebilir. */
+const val DEFAULT_ADDRESS = "forumfena.com"
+
 data class AppSettings(
     /** Domain / IP / köprü adresi. Ör: "192.168.1.20:3000", "forum.site.com", "site.com/yerelforum-api.php" */
-    val address: String = "",
-    val https: Boolean = false,
+    val address: String = DEFAULT_ADDRESS,
+    val https: Boolean = true,
     val theme: AppTheme = AppTheme.MYBB,
     val dynamicColor: Boolean = false,
     /** Giriş oturumu — hangi sunucuya ait olduğu da saklanır, adres değişince geçersiz sayılır */
@@ -65,10 +68,11 @@ class SettingsStore(private val context: Context) {
 
     val settings: Flow<AppSettings> = context.dataStore.data.map { p ->
         AppSettings(
-            address = p[K.address] ?: "",
-            https = p[K.https] ?: false,
-            theme = runCatching { AppTheme.valueOf(p[K.theme] ?: "MYBB") }.getOrDefault(AppTheme.MYBB),
-            dynamicColor = p[K.dynamic] ?: false,
+            address = p[K.address] ?: DEFAULT_ADDRESS,
+            https = if (p[K.address] == null) true else p[K.https] ?: false,
+            // Forum FENA: tek görünüm, sitedeki MyBB teması
+            theme = AppTheme.MYBB,
+            dynamicColor = false,
             token = p[K.token],
             tokenFor = p[K.tokenFor] ?: "",
             myUid = p[K.myUid] ?: 0,

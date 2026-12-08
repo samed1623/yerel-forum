@@ -46,6 +46,7 @@ fun IndexScreen(vm: ForumViewModel) {
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             ) {
                 item { UpdateBanner(vm) }
+                if (vm.me == null) item { GuestWelcome(vm) }
                 if (vm.account?.emailVerified == false) item {
                     InfoBar("📧 E-posta adresini doğrulaman gerekiyor; doğrulayana kadar yazamazsın.", "Doğrula") { vm.go(Screen.UserCP) }
                 }
