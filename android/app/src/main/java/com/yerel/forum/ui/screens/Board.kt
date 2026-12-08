@@ -19,6 +19,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -353,7 +354,7 @@ fun BottomNav(vm: ForumViewModel) {
     val me = vm.me
     var menu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val s = vm.screen
-    androidx.compose.material3.NavigationBar(containerColor = board.header, contentColor = board.onHeader) {
+    androidx.compose.material3.NavigationBar(containerColor = Color(0xFF0B4A72), contentColor = board.onHeader) {
         NavItem("Ana Sayfa", "🏠", s == Screen.Index) { vm.resetTo(Screen.Index) }
         NavItem("Yeni", "🆕", s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
         NavItem("Mesajlar", "✉", s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
@@ -393,7 +394,7 @@ fun BottomNav(vm: ForumViewModel) {
 
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, icon: String, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
-    androidx.compose.material3.NavigationBarItem(
+    NavigationBarItem(
         selected = selected, onClick = onClick,
         icon = { BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) { Text(icon, fontSize = 20.sp) } },
         label = { Text(label, fontSize = 11.sp, maxLines = 1) },
@@ -412,13 +413,13 @@ private fun SheetLink(text: String, onClick: () -> Unit) {
 @Composable
 fun GuestWelcome(vm: ForumViewModel) {
     if (vm.me != null) return
-    androidx.compose.material3.Surface(color = board.header, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    androidx.compose.material3.Surface(color = Color.Transparent, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.background(board.header).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin 👋", color = board.onHeader, fontWeight = FontWeight.Bold, fontSize = 18.sp)
             Text(boardTagline(vm), color = board.onHeader.copy(alpha = 0.85f), fontSize = 13.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 androidx.compose.material3.Button(onClick = { vm.go(Screen.Login(register = true)) }, shape = MaterialTheme.shapes.small,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = board.header)) { Text("Ücretsiz Katıl") }
+                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0B4A72))) { Text("Ücretsiz Katıl") }
                 androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.small) {
                     Text("Giriş Yap", color = board.onHeader) }
             }
