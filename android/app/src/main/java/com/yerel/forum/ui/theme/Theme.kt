@@ -225,8 +225,23 @@ private fun onAccent(c: Color) = if (c.red * 0.299f + c.green * 0.587f + c.blue 
 /** Vurgu rengini zemine karıştırarak tonal kap rengi üretir (M3 "container") */
 private fun tone(accent: Color, over: Color, amount: Float) = accent.copy(alpha = amount).compositeOver(over)
 
+/** Balon stili açık mı (iOS × Android 17 görünümü) */
+val LocalBubble = staticCompositionLocalOf { true }
+
+/** Balon stili şekilleri: her şey baloncuk gibi yumuşak ve büyük köşeli */
+private val BubbleShapes = Shapes(
+    extraSmall = RoundedCornerShape(10.dp),
+    small = RoundedCornerShape(16.dp),
+    medium = RoundedCornerShape(24.dp),
+    large = RoundedCornerShape(32.dp),
+    extraLarge = RoundedCornerShape(44.dp),
+)
+
 @Composable
-fun ForumTheme(accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent.COBALT, dark: Boolean = true, content: @Composable () -> Unit) {
+fun ForumTheme(
+    accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent.COBALT, dark: Boolean = true,
+    bubble: Boolean = true, content: @Composable () -> Unit,
+) {
     val p = if (dark) FenaDark else FenaLight
     val a = Color(accent.argb)
     val onA = onAccent(a)
@@ -267,8 +282,8 @@ fun ForumTheme(accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent
         quoteBg = p.high,
         codeBg = if (dark) Color(0xFF080A11) else Color(0xFFEEF0F6),
     )
-    CompositionLocalProvider(LocalBoard provides board) {
-        MaterialTheme(colorScheme = scheme, typography = FenaType, shapes = FenaShapes, content = content)
+    CompositionLocalProvider(LocalBoard provides board, LocalBubble provides bubble) {
+        MaterialTheme(colorScheme = scheme, typography = FenaType, shapes = if (bubble) BubbleShapes else FenaShapes, content = content)
     }
 }
 

@@ -1,6 +1,7 @@
 package com.yerel.forum.ui.screens
 
 import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.bubbleClick
 import com.yerel.forum.ui.IcText
 
 import androidx.compose.foundation.background
@@ -95,7 +96,7 @@ fun ForumRow(vm: ForumViewModel, f: Forum, i: Int) {
     val b = board
     val fresh = if (vm.me != null) f.unread else f.lastpost != null && System.currentTimeMillis() - f.lastpost.dateline < 24 * 3600_000L
     Row(
-        Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Forum(f.fid)) }.padding(12.dp),
+        Modifier.fillMaxWidth().background(rowColor(i)).bubbleClick(pressedScale = 0.97f) { vm.go(Screen.Forum(f.fid)) }.padding(12.dp),
         verticalAlignment = Alignment.Top,
     ) {
         StatusIcon(active = fresh)

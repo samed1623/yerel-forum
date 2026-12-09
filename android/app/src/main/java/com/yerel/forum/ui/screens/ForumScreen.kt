@@ -2,6 +2,7 @@ package com.yerel.forum.ui.screens
 import androidx.compose.foundation.layout.size
 
 import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.bubbleClick
 import com.yerel.forum.ui.IcText
 
 import androidx.compose.foundation.background
@@ -127,7 +128,7 @@ private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
     Row(
         Modifier.fillMaxWidth()
             .background(if (sel != null && t.tid in sel) b.sticky.copy(alpha = 0.7f) else if (t.sticky) b.sticky else rowColor(i))
-            .clickable { if (sel != null) vm.toggleBulk(t.tid) else vm.go(Screen.Thread(t.tid, unread = t.unread)) }
+            .bubbleClick(pressedScale = 0.97f) { if (sel != null) vm.toggleBulk(t.tid) else vm.go(Screen.Thread(t.tid, unread = t.unread)) }
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.Top,
     ) {

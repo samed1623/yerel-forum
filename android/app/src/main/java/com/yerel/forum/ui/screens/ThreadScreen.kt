@@ -151,7 +151,9 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
     }
     var warnOpen by remember { mutableStateOf(false) }
     if (warnOpen) WarnDialog(vm, p.uid, p.username, p.pid) { warnOpen = false }
-    TableBox(null) {
+    val bubble = com.yerel.forum.ui.theme.LocalBubble.current
+    val mine = p.uid > 0 && vm.me?.first == p.uid
+    PostShell(bubble) {
         vm.splitSel?.let { sel ->
             Row(Modifier.fillMaxWidth().background(if (p.pid in sel) b.sticky else b.trow1).clickable { vm.toggleSplit(p.pid) }.padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically) {
@@ -159,6 +161,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
                 Text(if (p.pid in sel) "Yeni konuya taşınacak" else "Bölmek için seç", fontSize = 13.sp)
             }
         }
+        if (bubble) BubbleAuthor(vm, p, number) else {
         // tcat: tarih ve mesaj numarası
         Row(Modifier.fillMaxWidth().background(b.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
             if (p.icon > 0) { PostIconView(vm.icons.find { it.id == p.icon }, 14); Spacer(Modifier.width(6.dp)) }
@@ -184,8 +187,15 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
             }
         }
         RowDivider()
+        }
         // mesaj
-        Column(Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp)) {
+        val msgMod = if (bubble) Modifier
+            .padding(start = if (mine) 48.dp else 20.dp, end = if (mine) 0.dp else 28.dp).fillMaxWidth()
+            .clip(bubbleShape(mine))
+            .background(if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+        else Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp)
+        Column(msgMod) {
             BBText(p.message, attachments = p.attachments)
             // Mesajda kullanılmayan ekler: MyBB'deki "Ekli Dosyalar"
             val used = referencedAttachments(p.message)
@@ -211,7 +221,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         // düğmeler
         var askDelete by remember { mutableStateOf(false) }
         var askReport by remember { mutableStateOf(false) }
-        Row(Modifier.fillMaxWidth().background(b.trow1).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
+        Row(Modifier.fillMaxWidth().background(if (bubble) androidx.compose.ui.graphics.Color.Transparent else b.trow1).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
             if (vm.me != null && vm.me?.first != p.uid) TextButton(onClick = { if (!p.reported) askReport = true }) {
                 IcText(Ic.Flag, if (p.reported) "Bildirildi" else "Bildir", fontSize = 13.sp,
                     color = if (p.reported) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.error)
@@ -472,4 +482,40 @@ fun HistoryDialog(vm: ForumViewModel) {
         },
         confirmButton = { TextButton(onClick = vm::clearHistory) { Text("Kapat") } },
     )
+}
+
+/** Balon stilinde mesaj kabuğu: kart yerine serbest akış (sohbet gibi) */
+@Composable
+private fun PostShell(bubble: Boolean, content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit) {
+    if (bubble) Column(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalArrangement = Arrangement.spacedBy(6.dp), content = content)
+    else TableBox(null, content = content)
+}
+
+/** Konuşma balonu şekli: yazara bakan üst köşe sivri (kuyruk), diğerleri yuvarlak */
+private fun bubbleShape(mine: Boolean) = if (mine)
+    androidx.compose.foundation.shape.RoundedCornerShape(topStart = 26.dp, topEnd = 6.dp, bottomEnd = 26.dp, bottomStart = 26.dp)
+else androidx.compose.foundation.shape.RoundedCornerShape(topStart = 6.dp, topEnd = 26.dp, bottomEnd = 26.dp, bottomStart = 26.dp)
+
+/** Balon stilinde yazar satırı: avatar, ad, unvan · tarih ve mesaj numarası baloncuğu */
+@Composable
+private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int) {
+    val a = p.author
+    val cs = MaterialTheme.colorScheme
+    val mine = p.uid > 0 && vm.me?.first == p.uid
+    Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
+        if (!mine) { Avatar(p.username, a?.groupColor, size = 38, url = a?.avatar ?: ""); Spacer(Modifier.width(10.dp)) }
+        Column(Modifier.weight(1f, fill = false), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
+                if (a != null && a.stars > 0) { Spacer(Modifier.width(6.dp)); Stars(a.stars.coerceAtMost(5)) }
+            }
+            Text((a?.usertitle ?: "Misafir") + " · " + mybbDate(p.dateline), fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 1)
+        }
+        Spacer(Modifier.width(8.dp))
+        if (p.icon > 0) { PostIconView(vm.icons.find { it.id == p.icon }, 14); Spacer(Modifier.width(6.dp)) }
+        Text("#$number", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = cs.primary,
+            modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(cs.primary.copy(alpha = 0.14f)).padding(horizontal = 9.dp, vertical = 3.dp))
+        if (mine) { Spacer(Modifier.width(10.dp)); Avatar(p.username, a?.groupColor, size = 38, url = a?.avatar ?: "") }
+    }
 }

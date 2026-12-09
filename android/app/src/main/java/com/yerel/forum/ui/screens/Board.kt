@@ -23,6 +23,13 @@ import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.bubbleClick
+import com.yerel.forum.ui.glass
+import com.yerel.forum.ui.animatedBubbleColor
+import com.yerel.forum.ui.theme.LocalBubble
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.ui.graphics.Brush
 import com.yerel.forum.ui.IcText
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
@@ -157,10 +164,14 @@ fun TableBox(
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
+    val shape = MaterialTheme.shapes.large
+    val edge = if (LocalBubble.current) Modifier.border(1.dp,
+        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent)), shape) else Modifier
     Column(
         modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.large)
-            .background(cs.surfaceContainer),
+            .clip(shape)
+            .background(cs.surfaceContainer)
+            .then(edge),
     ) {
         if (title != null) Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
@@ -204,9 +215,14 @@ fun BoardHeader(vm: ForumViewModel) {
     val b = board
     val cs = MaterialTheme.colorScheme
     val me = vm.me
+    val bubble = LocalBubble.current
+    // Balon stilinde üst düğmeler cam baloncuk içinde (iOS gibi)
+    val pill = if (bubble) Modifier.padding(horizontal = 3.dp).size(42.dp).glass(elevation = 4.dp) else Modifier
     Column(Modifier.fillMaxWidth().background(cs.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (vm.canGoBack) androidx.compose.material3.FilledTonalIconButton(onClick = vm::back, modifier = Modifier.padding(start = 4.dp)) {
+            if (vm.canGoBack && bubble) IconButton(onClick = vm::back, modifier = Modifier.padding(start = 6.dp).then(pill)) {
+                Icon(Ic.Back, "Geri", tint = b.onHeader)
+            } else if (vm.canGoBack) androidx.compose.material3.FilledTonalIconButton(onClick = vm::back, modifier = Modifier.padding(start = 4.dp)) {
                 Icon(Ic.Back, "Geri")
             } else Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).padding(start = 8.dp).clickable { vm.resetTo(Screen.Index) }) {
@@ -214,12 +230,12 @@ fun BoardHeader(vm: ForumViewModel) {
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (vm.isDemo) Text("demo modu · sahte veriler", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
-            if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }) {
+            if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }, modifier = pill) {
                 BadgedBox(badge = { if (vm.unreadNotices > 0) Badge { Text("${vm.unreadNotices.coerceAtMost(99)}") } }) {
                     Icon(if (vm.unreadNotices > 0) Ic.BellOn else Ic.BellOutlined, "Bildirimler", tint = b.onHeader)
                 }
             }
-            IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Ic.SettingsOutlined, "Ayarlar", tint = b.onHeader) }
+            IconButton(onClick = { vm.go(Screen.Settings) }, modifier = pill) { Icon(Ic.SettingsOutlined, "Ayarlar", tint = b.onHeader) }
             if (me != null) {
                 val av = vm.myProfile?.avatar.orEmpty()
                 Box(Modifier.padding(start = 2.dp, end = 10.dp).clip(CircleShape).clickable { vm.go(Screen.UserCP) }) { Avatar(me.second, null, size = 34, url = av) }
@@ -336,7 +352,19 @@ fun BottomNav(vm: ForumViewModel) {
     val me = vm.me
     var menu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val s = vm.screen
-    androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface,
+    if (LocalBubble.current) {
+        // iOS × Android 17: ekranın altında yüzen cam kapsül; seçili sekme yaylı baloncukla vurgulanır
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)) {
+            Row(Modifier.fillMaxWidth().height(66.dp).glass(CircleShape, elevation = 14.dp).padding(5.dp),
+                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                BubbleNavItem("Ana Sayfa", Ic.Home, Ic.HomeOutlined, s == Screen.Index) { vm.resetTo(Screen.Index) }
+                BubbleNavItem("Yeni", Ic.New, Ic.NewOutlined, s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
+                BubbleNavItem("Mesajlar", Ic.Mail, Ic.MailOutlined, s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
+                BubbleNavItem("Ara", Ic.Search, Ic.SearchOutlined, s == Screen.Search) { vm.go(Screen.Search) }
+                BubbleNavItem("Menü", Ic.Menu, Ic.MenuOutlined, menu) { menu = true }
+            }
+        }
+    } else androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp) {
         NavItem("Ana Sayfa", Ic.Home, Ic.HomeOutlined, s == Screen.Index) { vm.resetTo(Screen.Index) }
         NavItem("Yeni", Ic.New, Ic.NewOutlined, s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
@@ -393,6 +421,23 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, i
     )
 }
 
+@Composable
+private fun androidx.compose.foundation.layout.RowScope.BubbleNavItem(label: String, icon: ImageVector, iconOff: ImageVector, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val bg = animatedBubbleColor(selected, cs.primary.copy(alpha = 0.22f), Color.Transparent)
+    val fg = animatedBubbleColor(selected, cs.primary, cs.onSurfaceVariant)
+    Column(
+        Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(bg).bubbleClick(pressedScale = 0.88f, onClick = onClick),
+        horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+    ) {
+        BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) {
+            Icon(if (selected) icon else iconOff, label, tint = fg, modifier = Modifier.size(24.dp))
+        }
+        Text(label, fontSize = 10.sp, maxLines = 1, softWrap = false, color = fg,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium)
+    }
+}
+
 /** Menü sayfasında gruplanmış kart (M3 Expressive liste grubu) */
 @Composable
 private fun SheetGroup(content: @Composable ColumnScope.() -> Unit) {
@@ -408,7 +453,7 @@ private fun SheetLink(icon: ImageVector, text: String, danger: Boolean = false, 
     val cs = MaterialTheme.colorScheme
     val fg = if (danger) cs.error else cs.primary
     Row(
-        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        Modifier.fillMaxWidth().bubbleClick(pressedScale = 0.97f, onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {

@@ -122,6 +122,7 @@ fun SettingsScreen(vm: ForumViewModel) {
             // ---- Görünüm (sitedeki ForumFena M3 Zero tema seçenekleri) ----
             TableBox("Görünüm") {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToggleRow("Balon stili", "iOS × Android 17: yüzen cam alt çubuk, baloncuk kartlar ve mesajlar", saved.bubble) { vm.setBubble(it) }
                     ToggleRow("Koyu tema", "Sitedeki gibi koyu zemin", saved.dark) { vm.setFena(saved.accent, it) }
                     Text("Vurgu rengi", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     com.yerel.forum.data.Accent.entries.forEach { ac ->

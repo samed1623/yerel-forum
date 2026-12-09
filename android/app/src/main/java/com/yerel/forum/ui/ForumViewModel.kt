@@ -1061,6 +1061,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun setLook(theme: AppTheme, dynamic: Boolean) { viewModelScope.launch { store.saveLook(theme, dynamic) } }
+    fun setBubble(on: Boolean) { viewModelScope.launch { store.saveBubble(on) } }
     fun setFena(accent: com.yerel.forum.data.Accent, dark: Boolean) { viewModelScope.launch { store.saveFena(accent, dark) } }
 
     // ---------------- uygulama içi güncelleme ----------------

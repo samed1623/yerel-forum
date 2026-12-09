@@ -32,6 +32,8 @@ data class AppSettings(
     val accent: Accent = Accent.COBALT,
     /** Site gibi koyu tema (varsayılan) */
     val dark: Boolean = true,
+    /** Balon stili (iOS × Android 17): yüzen cam çubuk, baloncuk kartlar ve mesajlar */
+    val bubble: Boolean = true,
     /** Giriş oturumu — hangi sunucuya ait olduğu da saklanır, adres değişince geçersiz sayılır */
     val token: String? = null,
     val tokenFor: String = "",
@@ -67,6 +69,7 @@ class SettingsStore(private val context: Context) {
         val dynamic = booleanPreferencesKey("dynamic_color")
         val accent = stringPreferencesKey("accent")
         val dark = booleanPreferencesKey("dark")
+        val bubble = booleanPreferencesKey("bubble_style")
         val token = stringPreferencesKey("token")
         val tokenFor = stringPreferencesKey("token_for")
         val myUid = intPreferencesKey("my_uid")
@@ -86,6 +89,7 @@ class SettingsStore(private val context: Context) {
             dynamicColor = false,
             accent = runCatching { Accent.valueOf(p[K.accent] ?: "COBALT") }.getOrDefault(Accent.COBALT),
             dark = p[K.dark] ?: true,
+            bubble = p[K.bubble] ?: true,
             token = p[K.token],
             tokenFor = p[K.tokenFor] ?: "",
             myUid = p[K.myUid] ?: 0,
@@ -107,6 +111,8 @@ class SettingsStore(private val context: Context) {
     suspend fun saveServer(address: String, https: Boolean) = context.dataStore.edit {
         it[K.address] = address.trim(); it[K.https] = https
     }
+
+    suspend fun saveBubble(on: Boolean) = context.dataStore.edit { it[K.bubble] = on }
 
     suspend fun saveFena(accent: Accent, dark: Boolean) = context.dataStore.edit { it[K.accent] = accent.name; it[K.dark] = dark }
 
