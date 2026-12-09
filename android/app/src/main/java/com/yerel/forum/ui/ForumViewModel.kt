@@ -69,6 +69,7 @@ sealed interface Screen {
     data object UserCP : Screen
     data object Notices : Screen
     data object Subscriptions : Screen
+    data object Bookmarks : Screen
     data class UserContent(val uid: Int, val kind: String, val name: String) : Screen
     data object LostPassword : Screen
     data object Settings : Screen
@@ -137,6 +138,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             is Screen.Announcement -> loadAnnouncement(s.aid)
             Screen.Notices -> loadNotices()
             Screen.Subscriptions -> loadSubscriptions()
+            Screen.Bookmarks -> loadBookmarks()
             is Screen.UserContent -> loadUserContent(s.uid, s.kind, 1)
             else -> Unit
         }
@@ -380,6 +382,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var editError by mutableStateOf<String?>(null); private set
     /** Konu ekranında kısa bilgi/hata mesajı */
     var notice by mutableStateOf<String?>(null); private set
+    fun showNotice(s: String) { notice = s }
     var modBusy by mutableStateOf(false); private set
 
     fun clearNotice() { notice = null }
@@ -487,6 +490,58 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             }
         }
     }
+
+    // ---------------- ForumFena M3 Zero: tepkiler, çözüldü, kaydedilenler ----------------
+    /** Tepki ver; aynı tepkiye tekrar basınca kalkar. Ekranda hemen güncellenir, sunucu cevabıyla düzeltilir. */
+    fun react(pid: Int, reaction: String) {
+        val api = api() ?: run { go(Screen.Login()); return }
+        if (me == null) { go(Screen.Login()); return }
+        fun patch(r: Map<String, Int>, mine: String) {
+            thread.data?.let { d -> thread = thread.copy(data = d.copy(posts = d.posts.map { p -> if (p.pid == pid) p.copy(reactions = r, myReaction = mine) else p })) }
+        }
+        val old = thread.data?.posts?.find { it.pid == pid } ?: return
+        val r = old.reactions.toMutableMap()
+        if (old.myReaction.isNotEmpty()) r[old.myReaction] = ((r[old.myReaction] ?: 1) - 1).coerceAtLeast(0)
+        val mine = if (old.myReaction == reaction) "" else reaction
+        if (mine.isNotEmpty()) r[mine] = (r[mine] ?: 0) + 1
+        patch(r, mine)
+        viewModelScope.launch {
+            try { val (rr, mm) = api.react(pid, reaction); patch(rr, mm) }
+            catch (e: CancellationException) { throw e }
+            catch (e: AuthRequiredException) { patch(old.reactions, old.myReaction); go(Screen.Login()) }
+            catch (e: Exception) { patch(old.reactions, old.myReaction); notice = e.niceMessage() }
+        }
+    }
+
+    /** En iyi cevap olarak işaretle (pid=0 kaldırır) */
+    fun solve(tid: Int, pid: Int) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                val now = api.solve(tid, pid)
+                thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(solvedPid = now, solved = now > 0))) }
+                notice = if (now > 0) "En iyi cevap seçildi, konu çözüldü" else "Çözüm işareti kaldırıldı"
+            } catch (e: CancellationException) { throw e }
+            catch (e: AuthRequiredException) { go(Screen.Login()) }
+            catch (e: Exception) { notice = e.niceMessage() }
+        }
+    }
+
+    fun toggleBookmark(tid: Int, on: Boolean) {
+        val api = api() ?: return
+        if (me == null) { go(Screen.Login()); return }
+        viewModelScope.launch {
+            try {
+                val now = api.bookmark(tid, on)
+                thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(bookmarked = now))) }
+                notice = if (now) "Konu kaydedildi" else "Konu kaydedilenlerden çıkarıldı"
+            } catch (e: CancellationException) { throw e }
+            catch (e: AuthRequiredException) { go(Screen.Login()) }
+            catch (e: Exception) { notice = e.niceMessage() }
+        }
+    }
+    var bookmarks by mutableStateOf(Load<List<com.yerel.forum.data.LatestThread>>()); private set
+    fun loadBookmarks() = load({ bookmarks = it }, Load(bookmarks.data)) { it.bookmarks() }
 
     var subscriptions by mutableStateOf(Load<List<com.yerel.forum.data.LatestThread>>()); private set
     fun loadSubscriptions() = load({ subscriptions = it }, Load(subscriptions.data)) { it.subscriptions() }

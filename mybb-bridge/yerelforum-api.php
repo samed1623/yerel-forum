@@ -264,8 +264,60 @@ function yf_thread_out($t, $u = null) {
             'prefix' => yf_prefix((int)($t['prefix'] ?? 0)), 'icon' => (int)($t['icon'] ?? 0),
             'rating' => (int)$t['numratings'] > 0 ? round((int)$t['totalratings'] / (int)$t['numratings'], 1) : 0, 'numratings' => (int)$t['numratings']];
     if ($u) $o['unread'] = (int)$t['lastpost'] > yf_readtime($u, $t['tid'], $t['fid']) && (int)$t['lastposteruid'] !== (int)$u['uid'];
+    $o['solved'] = yf_solution_pid($t['tid']) > 0;
     return $o;
 }
+
+// ---------- ForumFena M3 Zero eklentisiyle ortak: tepkiler, çözüldü (en iyi cevap), kaydedilen konular ----------
+// Sitedeki ffm3 eklentisinin tablolarını kullanır (ffm3_reactions, ffm3_solutions, ffm3_bookmarks); böylece
+// sitede verilen tepki uygulamada, uygulamada verilen sitede görünür. Eklenti kurulu değilse aynı şemayla oluşturulur.
+const YF_REACTIONS = ['like', 'fire', 'love', 'idea', 'haha'];
+function yf_ffm3_tables() {
+    global $db;
+    static $done = false;
+    if ($done) return;
+    $done = true;
+    $coll = $db->build_create_table_collation();
+    if (!$db->table_exists('ffm3_reactions')) $db->write_query('CREATE TABLE ' . TABLE_PREFIX . "ffm3_reactions (
+        rid INT UNSIGNED NOT NULL AUTO_INCREMENT, pid INT UNSIGNED NOT NULL, uid INT UNSIGNED NOT NULL,
+        reaction VARCHAR(16) NOT NULL DEFAULT 'like', dateline INT UNSIGNED NOT NULL DEFAULT 0,
+        PRIMARY KEY (rid), UNIQUE KEY uniq_pid_uid (pid, uid), KEY idx_pid (pid)) ENGINE=MyISAM{$coll}");
+    if (!$db->table_exists('ffm3_solutions')) $db->write_query('CREATE TABLE ' . TABLE_PREFIX . "ffm3_solutions (
+        tid INT UNSIGNED NOT NULL, pid INT UNSIGNED NOT NULL, marked_by INT UNSIGNED NOT NULL DEFAULT 0,
+        dateline INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (tid), KEY idx_pid (pid)) ENGINE=MyISAM{$coll}");
+    if (!$db->table_exists('ffm3_bookmarks')) $db->write_query('CREATE TABLE ' . TABLE_PREFIX . "ffm3_bookmarks (
+        bid INT UNSIGNED NOT NULL AUTO_INCREMENT, uid INT UNSIGNED NOT NULL, tid INT UNSIGNED NOT NULL,
+        dateline INT UNSIGNED NOT NULL DEFAULT 0, PRIMARY KEY (bid), UNIQUE KEY uniq_uid_tid (uid, tid), KEY idx_uid (uid)) ENGINE=MyISAM{$coll}");
+}
+/** pid => ['counts' => [tür => sayı], 'mine' => tür|''] */
+function yf_reactions_for($pids, $u) {
+    global $db;
+    yf_ffm3_tables();
+    $out = [];
+    $pids = array_values(array_filter(array_map('intval', $pids)));
+    foreach ($pids as $pid) $out[$pid] = ['counts' => array_fill_keys(YF_REACTIONS, 0), 'mine' => ''];
+    if (!$pids) return $out;
+    $q = $db->simple_select('ffm3_reactions', 'pid,uid,reaction', 'pid IN (' . implode(',', $pids) . ')');
+    while ($r = $db->fetch_array($q)) {
+        $pid = (int)$r['pid']; $k = (string)$r['reaction'];
+        if (!isset($out[$pid]['counts'][$k])) continue;
+        $out[$pid]['counts'][$k]++;
+        if ($u && (int)$r['uid'] === (int)$u['uid']) $out[$pid]['mine'] = $k;
+    }
+    return $out;
+}
+function yf_solution_pid($tid) {
+    global $db;
+    yf_ffm3_tables();
+    return (int)$db->fetch_field($db->simple_select('ffm3_solutions', 'pid', 'tid=' . (int)$tid, ['limit' => 1]), 'pid');
+}
+function yf_bookmarked($tid, $u) {
+    global $db;
+    if (!$u) return false;
+    yf_ffm3_tables();
+    return (int)$db->fetch_field($db->simple_select('ffm3_bookmarks', 'COUNT(*) AS c', 'tid=' . (int)$tid . ' AND uid=' . (int)$u['uid']), 'c') > 0;
+}
+
 /** MyBB mesaj ikonları (resim) */
 function yf_icons() {
     global $cache, $mybb;
@@ -397,7 +449,12 @@ if ($method === 'GET' && preg_match('#^/api/thread/(\d+)$#', $route, $m)) {
                 'reported' => $u && $GLOBALS['db']->fetch_field($GLOBALS['db']->simple_select('reportedcontent', 'COUNT(*) AS c',
                     "type='post' AND id=" . (int)$p['pid'] . " AND reporters LIKE '%i:" . (int)$u['uid'] . ";%'"), 'c') > 0];
     }, $rows);
-    foreach ($posts as &$pp) $pp['message'] = yf_filter($pp['message']);
+    $rx = yf_reactions_for(array_column($rows, 'pid'), $u);
+    foreach ($posts as &$pp) {
+        $pp['message'] = yf_filter($pp['message']);
+        $pp['reactions'] = $rx[$pp['pid']]['counts'] ?? (object)[];
+        $pp['myReaction'] = $rx[$pp['pid']]['mine'] ?? '';
+    }
     unset($pp);
     // okundu işaretle (MyBB mark_thread_read)
     if ($u && $rows) {
@@ -412,7 +469,9 @@ if ($method === 'GET' && preg_match('#^/api/thread/(\d+)$#', $route, $m)) {
     yf_out(['poll' => yf_poll_out($t, $u),
             'thread' => yf_thread_out($t) + ['breadcrumb' => yf_breadcrumb($all, $t['fid']), 'canModerate' => (bool)$mod, 'canReply' => (bool)$canReply,
                 'subscribed' => (bool)$subscribed, 'myRating' => $myRating, 'canEditPrefix' => $u && ($mod || (int)$t['uid'] === (int)$u['uid']),
-                'prefixes' => yf_prefixes_for($fid, $u)],
+                'prefixes' => yf_prefixes_for($fid, $u),
+                'solvedPid' => yf_solution_pid($tid), 'canSolve' => $u && ($mod || (int)$t['uid'] === (int)$u['uid']),
+                'bookmarked' => yf_bookmarked($tid, $u)],
             'posts' => $posts, 'page' => $page, 'pages' => $pages, 'perPage' => $ppp, 'focusPid' => $focusPid]);
 }
 
@@ -1755,6 +1814,65 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/vote$#', $route, $m)) 
 }
 
 // ---------- Konu aboneliği ----------
+
+// Tepki ver / değiştir / geri al (aynı tepkiye tekrar basınca kalkar) — sitedeki ffm3 tepki çubuğuyla aynı tablo
+if ($method === 'POST' && preg_match('#^/api/post/(\d+)/react$#', $route, $m)) {
+    $u = yf_require_user();
+    $p = get_post((int)$m[1]);
+    if (!$p || (int)$p['visible'] !== 1) yf_fail(404, 'Mesaj bulunamadı');
+    $t = get_thread((int)$p['tid']);
+    $perms = yf_perms($u);
+    if (!$t || !yf_can($perms, $t['fid'], 'canview')) yf_fail(404, 'Mesaj bulunamadı');
+    $type = (string)(yf_body()['reaction'] ?? '');
+    if (!in_array($type, YF_REACTIONS, true)) yf_fail(400, 'Geçersiz tepki');
+    yf_ffm3_tables();
+    $pid = (int)$p['pid'];
+    $ex = $db->fetch_array($db->simple_select('ffm3_reactions', 'rid,reaction', "pid=$pid AND uid=" . (int)$u['uid'], ['limit' => 1]));
+    if ($ex && $ex['reaction'] === $type) $db->delete_query('ffm3_reactions', 'rid=' . (int)$ex['rid']);
+    elseif ($ex) $db->update_query('ffm3_reactions', ['reaction' => $db->escape_string($type), 'dateline' => TIME_NOW], 'rid=' . (int)$ex['rid']);
+    else $db->insert_query('ffm3_reactions', ['pid' => $pid, 'uid' => (int)$u['uid'], 'reaction' => $db->escape_string($type), 'dateline' => TIME_NOW]);
+    $r = yf_reactions_for([$pid], $u)[$pid];
+    yf_out(['pid' => $pid, 'reactions' => $r['counts'], 'myReaction' => $r['mine']]);
+}
+// En iyi cevap / çözüldü işaretle (pid=0 → kaldır). Konu sahibi ve moderatörler.
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/solve$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    $mod = is_moderator((int)$t['fid'], '', $u['uid']);
+    if (!$mod && (int)$t['uid'] !== (int)$u['uid']) yf_fail(403, 'Sadece konu sahibi ve moderatörler çözüm seçebilir');
+    yf_ffm3_tables();
+    $tid = (int)$t['tid'];
+    $pid = (int)(yf_body()['pid'] ?? 0);
+    $db->delete_query('ffm3_solutions', "tid=$tid");
+    if ($pid > 0) {
+        $p = get_post($pid);
+        if (!$p || (int)$p['tid'] !== $tid) yf_fail(400, 'Bu mesaj bu konuya ait değil');
+        $db->insert_query('ffm3_solutions', ['tid' => $tid, 'pid' => $pid, 'marked_by' => (int)$u['uid'], 'dateline' => TIME_NOW]);
+    }
+    yf_out(['solvedPid' => $pid]);
+}
+// Konuyu kaydet / kayıttan çıkar
+if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/bookmark$#', $route, $m)) {
+    $u = yf_require_user();
+    $t = get_thread((int)$m[1]);
+    if (!$t) yf_fail(404, 'Konu bulunamadı');
+    yf_ffm3_tables();
+    $tid = (int)$t['tid'];
+    $db->delete_query('ffm3_bookmarks', "tid=$tid AND uid=" . (int)$u['uid']);
+    if ((yf_body()['on'] ?? true) !== false) $db->insert_query('ffm3_bookmarks', ['uid' => (int)$u['uid'], 'tid' => $tid, 'dateline' => TIME_NOW]);
+    yf_out(['bookmarked' => yf_bookmarked($tid, $u)]);
+}
+if ($method === 'GET' && $route === '/api/bookmarks') {
+    $u = yf_require_user();
+    yf_ffm3_tables();
+    $all = yf_forums();
+    $out = [];
+    $q = $db->query('SELECT t.* FROM ' . TABLE_PREFIX . 'ffm3_bookmarks b JOIN ' . TABLE_PREFIX . 'threads t ON t.tid=b.tid
+                     WHERE b.uid=' . (int)$u['uid'] . ' AND t.visible=1 ORDER BY b.dateline DESC LIMIT 100');
+    while ($t = $db->fetch_array($q)) $out[] = yf_thread_out($t) + ['forumName' => $all[$t['fid']]['name'] ?? ''];
+    yf_out(['threads' => $out]);
+}
 if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/subscribe$#', $route, $m)) {
     $u = yf_require_user();
     $t = get_thread((int)$m[1]);

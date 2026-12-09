@@ -245,6 +245,7 @@ class MainActivity : ComponentActivity() {
                             Screen.UserCP -> UserCPScreen(vm)
                             Screen.Notices -> NoticesScreen(vm)
                             Screen.Subscriptions -> SubscriptionsScreen(vm)
+                            Screen.Bookmarks -> com.yerel.forum.ui.screens.BookmarksScreen(vm)
                             is Screen.UserContent -> com.yerel.forum.ui.screens.UserContentScreen(vm, screen.uid, screen.kind, screen.name)
                             Screen.LostPassword -> com.yerel.forum.ui.screens.LostPasswordScreen(vm)
                             is Screen.Latest -> com.yerel.forum.ui.screens.LatestScreen(vm, screen.mode)

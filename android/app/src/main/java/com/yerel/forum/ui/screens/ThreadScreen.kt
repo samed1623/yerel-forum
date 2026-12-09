@@ -1,4 +1,6 @@
 package com.yerel.forum.ui.screens
+
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 
@@ -18,6 +20,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
@@ -114,10 +117,25 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                                 ThreadHeaderExtras(vm, d.thread)
                                 if (vm.me != null) Row(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp),
                                     horizontalArrangement = Arrangement.End) {
+                                    // sitedeki "Kaydet" (ffm3 yer imleri)
+                                    TextButton(onClick = { vm.toggleBookmark(tid, !d.thread.bookmarked) }) {
+                                        IcText(if (d.thread.bookmarked) Ic.Bookmark else Ic.BookmarkAdd, if (d.thread.bookmarked) "Kaydedildi" else "Kaydet", fontSize = 13.sp)
+                                    }
                                     TextButton(onClick = { vm.toggleSubscribe(tid, !d.thread.subscribed) }) {
-                                        IcText(if (d.thread.subscribed) Ic.BellOff else Ic.Bell, if (d.thread.subscribed) "Takibi bırak" else "Konuyu takip et", fontSize = 13.sp)
+                                        IcText(if (d.thread.subscribed) Ic.BellOff else Ic.Bell, if (d.thread.subscribed) "Takibi bırak" else "Takip et", fontSize = 13.sp)
                                     }
                                 }
+                            }
+                        }
+                        if (d.thread.solvedPid > 0) item {
+                            val scope = androidx.compose.runtime.rememberCoroutineScope()
+                            SolutionBanner {
+                                // çözüm bu sayfadaysa oraya kaydır
+                                val idx = d.posts.indexOfFirst { it.pid == d.thread.solvedPid }
+                                val before = 3 + (if (d.poll != null) 1 else 0) + (if (d.thread.canModerate) 1 else 0) +
+                                    (if (vm.splitSel != null) 1 else 0) + (if (d.pages > 1) 1 else 0)
+                                if (idx >= 0) scope.launch { listState.animateScrollToItem(before + idx) }
+                                else vm.showNotice("En iyi cevap başka bir sayfada")
                             }
                         }
                         d.poll?.let { poll -> item { PollBox(vm, tid, poll) } }
@@ -125,7 +143,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         if (vm.splitSel != null) item { SplitBar(vm, d.thread) }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         itemsIndexed(d.posts, key = { _, p -> p.pid }) { i, p ->
-                            PostBit(vm, p, number = (d.page - 1) * 20 + i + 1, opUid = d.thread.uid)
+                            PostBit(vm, p, number = (d.page - 1) * 20 + i + 1, opUid = d.thread.uid, solvedPid = d.thread.solvedPid, canSolve = d.thread.canSolve)
                         }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         item { QuickReply(vm, canReply = d.thread.canReply, closed = d.thread.closed) }
@@ -139,7 +157,8 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
 /** MyBB "postbit": yazar bilgisi + mesaj + düğmeler */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
+private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0, solvedPid: Int = 0, canSolve: Boolean = false) {
+    val best = solvedPid > 0 && p.pid == solvedPid
     val b = board
     val a = p.author
     // Engellenen üyenin mesajı: MyBB'deki gibi gizli, istenirse açılır
@@ -179,6 +198,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
+                    if (a != null) { Spacer(Modifier.width(6.dp)); LevelChip(a) }
                     if (opUid > 0 && p.uid == opUid && number > 1) { Spacer(Modifier.width(6.dp)); OpBadge() }
                 }
                 if (a != null) {
@@ -205,11 +225,14 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
             .padding(start = if (mine) 48.dp else 20.dp, end = if (mine) 0.dp else 28.dp).fillMaxWidth()
             .clip(bubbleShape(mine))
             .background(if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f))
-            .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f), androidx.compose.ui.graphics.Color.White.copy(alpha = 0.02f))), bubbleShape(mine))
+            .then(if (best) Modifier.border(2.dp, com.yerel.forum.ui.theme.LocalBrand.current.success, bubbleShape(mine))
+                else Modifier.border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f), androidx.compose.ui.graphics.Color.White.copy(alpha = 0.02f))), bubbleShape(mine)))
             // Uzun basınca cam menü (Android'deki gibi titreşim + dalga efekti)
             .combinedClickable(onClick = {}, onLongClick = { haptic(true); longMenu = true })
             .padding(horizontal = 16.dp, vertical = 14.dp)
         else Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp)
+        if (best) Row(Modifier.fillMaxWidth().padding(start = if (bubble && !mine) 20.dp else 0.dp),
+            horizontalArrangement = if (bubble && mine) Arrangement.End else Arrangement.Start) { BestAnswerChip() }
         Column(msgMod) {
             if (longMenu) PostGlassMenu(
                 onDismiss = { longMenu = false },
@@ -219,6 +242,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
                     add(Triple(Ic.Doc, "Metni kopyala") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(p.message)) })
                     if (p.uid > 0 && vm.me != null && vm.me?.first != p.uid) add(Triple(Ic.Mail, "Özel mesaj gönder") { vm.go(Screen.PmCompose(to = p.username)) })
                     if (p.uid > 0) add(Triple(Ic.Person, "Profili aç") { vm.go(Screen.Profile(p.uid)) })
+                    if (canSolve && number > 1) add(Triple(Ic.Solved, if (best) "En iyi cevabı kaldır" else "En iyi cevap seç") { vm.solve(p.tid, if (best) 0 else p.pid) })
                     if (p.canEdit) add(Triple(Ic.Edit, "Düzenle") { vm.startEdit(p) })
                     if (vm.me != null && vm.me?.first != p.uid && !p.reported) add(Triple(Ic.Flag, "Bildir") { askReport = true })
                     if (p.canEdit) add(Triple(Ic.Delete, "Sil") { askDelete = true })
@@ -246,6 +270,11 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
                 if (p.hasHistory) Text("  Geçmiş", fontSize = 11.sp, color = b.link, modifier = Modifier.clickable { vm.loadHistory(p.pid) })
             }
         }
+        // ForumFena M3 Zero tepki çubuğu (sitedekiyle aynı tablo: verilen tepki iki yerde de görünür)
+        Row(Modifier.fillMaxWidth().padding(start = if (bubble && !mine) 20.dp else 10.dp, end = 10.dp, top = if (bubble) 0.dp else 8.dp),
+            horizontalArrangement = if (bubble && mine) Arrangement.End else Arrangement.Start) {
+            ReactionBar(p.reactions, p.myReaction, enabled = !p.pending) { vm.react(p.pid, it) }
+        }
         // düğmeler
         Row(Modifier.fillMaxWidth().background(if (bubble) androidx.compose.ui.graphics.Color.Transparent else b.trow1).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
             if (vm.me != null && vm.me?.first != p.uid) TextButton(onClick = { if (!p.reported) askReport = true }) {
@@ -261,6 +290,9 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
             if (p.uid > 0 && vm.me != null && vm.me?.first != p.uid)
                 TextButton(onClick = { vm.go(Screen.PmCompose(to = p.username)) }) { IcText(Ic.Mail, "ÖM", fontSize = 13.sp) }
             if (p.uid > 0) TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("Profil", fontSize = 13.sp) }
+            if (canSolve && number > 1) TextButton(onClick = { vm.solve(p.tid, if (best) 0 else p.pid) }) {
+                IcText(Ic.Solved, if (best) "Çözümü kaldır" else "Çözüm", fontSize = 13.sp, color = com.yerel.forum.ui.theme.LocalBrand.current.success)
+            }
             val inMq = p.pid in vm.multiQuote
             TextButton(onClick = { vm.toggleMultiQuote(p) }) { IcText(if (inMq) Ic.Check else Ic.Quote, if (inMq) "Çoklu" else "+ Çoklu", fontSize = 13.sp) }
             TextButton(onClick = { vm.quote(p.username, p.message) }) { IcText(Ic.Quote, "Alıntı", fontSize = 13.sp) }
@@ -530,11 +562,12 @@ private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int, isOp: Boolean
     val mine = p.uid > 0 && vm.me?.first == p.uid
     Row(Modifier.fillMaxWidth().padding(horizontal = 2.dp), verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start) {
-        if (!mine) { Avatar(p.username, a?.groupColor, size = 38, url = a?.avatar ?: ""); Spacer(Modifier.width(10.dp)) }
+        if (!mine) { ToneAvatar(p.username, a, 38); Spacer(Modifier.width(10.dp)) }
         Column(Modifier.weight(1f, fill = false), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
                 if (a != null && a.stars > 0) { Spacer(Modifier.width(6.dp)); Stars(a.stars.coerceAtMost(5)) }
+                if (a != null) { Spacer(Modifier.width(6.dp)); LevelChip(a) }
                 if (isOp) { Spacer(Modifier.width(6.dp)); OpBadge() }
             }
             Text((a?.usertitle ?: "Misafir") + " · " + mybbDate(p.dateline), fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 1)
@@ -543,7 +576,7 @@ private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int, isOp: Boolean
         if (p.icon > 0) { PostIconView(vm.icons.find { it.id == p.icon }, 14); Spacer(Modifier.width(6.dp)) }
         Text("#$number", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = cs.primary,
             modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(cs.primary.copy(alpha = 0.14f)).padding(horizontal = 9.dp, vertical = 3.dp))
-        if (mine) { Spacer(Modifier.width(10.dp)); Avatar(p.username, a?.groupColor, size = 38, url = a?.avatar ?: "") }
+        if (mine) { Spacer(Modifier.width(10.dp)); ToneAvatar(p.username, a, 38) }
     }
 }
 
@@ -584,4 +617,13 @@ private fun OpBadge() {
 private fun readMinutes(message: String): Int {
     val words = message.replace(Regex("\\[[^\\]]*\\]"), " ").split(Regex("\\s+")).count { it.isNotBlank() }
     return (words / 200).coerceAtLeast(1)
+}
+
+/** Sitedeki gibi kullanıcının ton gradyanında halkalı avatar */
+@Composable
+private fun ToneAvatar(name: String, a: com.yerel.forum.data.User?, size: Int) {
+    Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+        .border(2.dp, androidx.compose.ui.graphics.Brush.linearGradient(toneOf(a)), androidx.compose.foundation.shape.CircleShape).padding(2.dp)) {
+        Avatar(name, a?.groupColor, size = size - 4, url = a?.avatar ?: "")
+    }
 }

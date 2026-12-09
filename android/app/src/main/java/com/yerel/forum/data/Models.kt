@@ -221,6 +221,12 @@ data class ForumThread(
     val prefixes: List<Prefix> = emptyList(),
     /** Onay bekliyor (moderatör onayından sonra görünür) */
     val pending: Boolean = false,
+    /** ForumFena M3 Zero: en iyi cevap seçilmiş (Çözüldü) */
+    val solved: Boolean = false,
+    val solvedPid: Int = 0,
+    val canSolve: Boolean = false,
+    /** Kaydedilen konular listesinde */
+    val bookmarked: Boolean = false,
 )
 
 /** Konu ön eki: [Soru], [Çözüldü] … */
@@ -280,6 +286,10 @@ data class Post(
     val hasHistory: Boolean = false,
     val reported: Boolean = false,
     val pending: Boolean = false,
+    /** ForumFena M3 Zero tepkileri: tür → sayı (like, fire, love, idea, haha) */
+    val reactions: Map<String, Int> = emptyMap(),
+    /** Benim verdiğim tepki ("" = yok) */
+    val myReaction: String = "",
 )
 
 /** MyBB ek dosyası */
@@ -517,6 +527,10 @@ internal fun JSONObject.toThread(): ForumThread {
         canEditPrefix = optBoolean("canEditPrefix"),
         prefixes = optJSONArray("prefixes").list { it.toPrefix() },
         pending = optBoolean("pending"),
+        solved = optBoolean("solved") || optInt("solvedPid") > 0,
+        solvedPid = optInt("solvedPid"),
+        canSolve = optBoolean("canSolve"),
+        bookmarked = optBoolean("bookmarked"),
     )
 }
 
@@ -550,6 +564,8 @@ internal fun JSONObject.toPost() = Post(
     hasHistory = optBoolean("hasHistory"),
     reported = optBoolean("reported"),
     pending = optBoolean("pending"),
+    reactions = optJSONObject("reactions")?.let { o -> o.keys().asSequence().associateWith { o.optInt(it) } } ?: emptyMap(),
+    myReaction = str("myReaction"),
 )
 
 internal fun JSONObject.toPoll(): Poll {

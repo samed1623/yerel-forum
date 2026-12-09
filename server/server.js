@@ -101,6 +101,17 @@ db.prefixes = db.prefixes || [
 ];
 db.ratings = db.ratings || [];        // { tid, uid, rating }
 db.drafts = db.drafts || [];          // { did, uid, type, fid, tid, subject, message, icon, prefix, dateline }
+db.reactions = db.reactions || [];  // ForumFena M3 Zero: { pid, uid, reaction, dateline }
+db.solutions = db.solutions || [];  // { tid, pid, by, dateline }
+db.bookmarks = db.bookmarks || [];  // { uid, tid, dateline }
+const REACTIONS = ['like', 'fire', 'love', 'idea', 'haha'];
+function reactionsOf(pid, u) {
+  const counts = Object.fromEntries(REACTIONS.map((k) => [k, 0]));
+  let mine = '';
+  for (const r of db.reactions) if (r.pid === pid) { counts[r.reaction]++; if (u && r.uid === u.uid) mine = r.reaction; }
+  return { reactions: counts, myReaction: mine };
+}
+function solutionOf(tid) { return (db.solutions.find((x) => x.tid === tid) || {}).pid || 0; }
 db.edits = db.edits || [];            // düzenleme geçmişi { pid, message, dateline, uid, reason }
 db.reads = db.reads || {};            // { uid: { tid: okunma zamanı } }
 db.reports = db.reports || [];        // { rid, pid, tid, uid, reason, dateline, status }
@@ -227,7 +238,7 @@ function threadOut(t) {
   return { tid: t.tid, fid: t.fid, subject: filterText(t.subject), uid: t.uid, username: t.username, dateline: t.dateline,
     replies: Math.max(0, ps.length - 1), views: t.views, sticky: !!t.sticky, closed: !!t.closed,
     lastpost: { uid: last.uid, username: last.username, dateline: last.dateline },
-    prefix: prefixOut(t.prefix), icon: (ps[0] && ps[0].icon) || 0, ...ratingOf(t.tid) };
+    prefix: prefixOut(t.prefix), icon: (ps[0] && ps[0].icon) || 0, ...ratingOf(t.tid), solved: solutionOf(t.tid) > 0 };
 }
 
 
@@ -721,11 +732,12 @@ async function api(req, url) {
     const mine = u ? (db.ratings.find((x) => x.tid === t.tid && x.uid === u.uid) || {}).rating || 0 : 0;
     return { perPage: pg.size, focusPid, thread: { ...threadOut(t), breadcrumb: breadcrumb(t.fid), canModerate: mod, canReply: !!u && (!t.closed || mod) && can(u, 'canPostReplies', t.fid),
       subscribed: !!u && isSubscribed(u.uid, t.tid), myRating: mine, canEditPrefix: !!u && (u.uid === t.uid || mod),
-      prefixes: prefixesFor(t.fid).map((x) => prefixOut(x.id)) },
+      prefixes: prefixesFor(t.fid).map((x) => prefixOut(x.id)),
+      solvedPid: solutionOf(t.tid), canSolve: !!u && (u.uid === t.uid || mod), bookmarked: !!u && db.bookmarks.some((x) => x.uid === u.uid && x.tid === t.tid) },
       poll: pollOut(t, u),
       posts: pg.items.map((x) => ({ ...x, message: filterText(x.message), author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod),
         ignored: !!u && u.ignored.includes(x.uid), hasHistory: db.edits.some((e) => e.pid === x.pid) && !!u && (u.uid === x.uid || mod),
-        reported: !!u && db.reports.some((r) => r.pid === x.pid && r.uid === u.uid) })),
+        reported: !!u && db.reports.some((r) => r.pid === x.pid && r.uid === u.uid), ...reactionsOf(x.pid, u) })),
       page: pg.page, pages: pg.pages };
   }
 
@@ -1561,6 +1573,46 @@ async function api(req, url) {
     for (const o of opts) pl.votes.push({ uid: u.uid, option: o, dateline: now() });
     save();
     return pollOut(t, u);
+  }
+
+  // ---------- ForumFena M3 Zero: tepkiler, çözüldü, kaydedilen konular ----------
+  if (M === 'POST' && (m = p.match(/^\/api\/post\/(\d+)\/react$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const post = db.posts.find((x) => x.pid === Number(m[1])) || fail(404, 'Mesaj bulunamadı');
+    const t = db.threads.find((x) => x.tid === post.tid);
+    if (!t || !canSee(u, t.fid)) fail(404, 'Mesaj bulunamadı');
+    if (!REACTIONS.includes(b.reaction)) fail(400, 'Geçersiz tepki');
+    const ex = db.reactions.find((x) => x.pid === post.pid && x.uid === u.uid);
+    if (ex && ex.reaction === b.reaction) db.reactions = db.reactions.filter((x) => x !== ex);
+    else if (ex) { ex.reaction = b.reaction; ex.dateline = now(); }
+    else db.reactions.push({ pid: post.pid, uid: u.uid, reaction: b.reaction, dateline: now() });
+    save();
+    return { pid: post.pid, ...reactionsOf(post.pid, u) };
+  }
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/solve$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    if (u.uid !== t.uid && !isMod(u)) fail(403, 'Sadece konu sahibi ve moderatörler çözüm seçebilir');
+    const pid = Number(b.pid) || 0;
+    if (pid && !db.posts.some((x) => x.pid === pid && x.tid === t.tid)) fail(400, 'Bu mesaj bu konuya ait değil');
+    db.solutions = db.solutions.filter((x) => x.tid !== t.tid);
+    if (pid) db.solutions.push({ tid: t.tid, pid, by: u.uid, dateline: now() });
+    save();
+    return { solvedPid: pid };
+  }
+  if (M === 'POST' && (m = p.match(/^\/api\/thread\/(\d+)\/bookmark$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    db.bookmarks = db.bookmarks.filter((x) => !(x.uid === u.uid && x.tid === t.tid));
+    if (b.on !== false) db.bookmarks.unshift({ uid: u.uid, tid: t.tid, dateline: now() });
+    save();
+    return { bookmarked: b.on !== false };
+  }
+  if (M === 'GET' && p === '/api/bookmarks') {
+    const u = requireUser(req);
+    const list = db.bookmarks.filter((x) => x.uid === u.uid).map((x) => db.threads.find((t) => t.tid === x.tid)).filter((t) => t && canSee(u, t.fid))
+      .map((t) => ({ ...threadOut(t), forumName: forumName(t.fid) }));
+    return { threads: list };
   }
 
   // ---------- Konu aboneliği (usercp2.php) ----------

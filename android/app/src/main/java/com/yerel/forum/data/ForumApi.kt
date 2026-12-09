@@ -44,6 +44,12 @@ interface ForumBackend {
     suspend fun vote(tid: Int, options: List<Int>): Poll
     suspend fun subscribe(tid: Int, on: Boolean): Boolean
     suspend fun subscriptions(): List<LatestThread>
+    /** ForumFena M3 Zero: tepki ver/değiştir/geri al → (sayılar, benim tepkim) */
+    suspend fun react(pid: Int, reaction: String): Pair<Map<String, Int>, String>
+    /** En iyi cevap seç (pid=0 kaldırır) → seçilen pid */
+    suspend fun solve(tid: Int, pid: Int): Int
+    suspend fun bookmark(tid: Int, on: Boolean): Boolean
+    suspend fun bookmarks(): List<LatestThread>
     suspend fun notifications(since: Long): NoticePage
     suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult
 
@@ -158,6 +164,15 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
         obj("/api/subscriptions").optJSONArray("threads").list { LatestThread(it.toThread(), it.optString("forumName")) }
 
     override suspend fun notifications(since: Long) = obj("/api/notifications?since=$since").toNotices()
+
+    override suspend fun react(pid: Int, reaction: String) =
+        obj("/api/post/$pid/react", JSONObject().put("reaction", reaction)).let { o ->
+            val r = o.optJSONObject("reactions")
+            (r?.keys()?.asSequence()?.associateWith { r.optInt(it) } ?: emptyMap()) to o.optString("myReaction")
+        }
+    override suspend fun solve(tid: Int, pid: Int) = obj("/api/thread/$tid/solve", JSONObject().put("pid", pid)).optInt("solvedPid")
+    override suspend fun bookmark(tid: Int, on: Boolean) = obj("/api/thread/$tid/bookmark", JSONObject().put("on", on)).optBoolean("bookmarked")
+    override suspend fun bookmarks() = obj("/api/bookmarks").optJSONArray("threads").list { LatestThread(it.toThread(), it.optString("forumName")) }
 
     /** multipart/form-data ile resim gönderir (Node sunucusu ve MyBB köprüsü aynı biçimi bekler) */
     override suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult {

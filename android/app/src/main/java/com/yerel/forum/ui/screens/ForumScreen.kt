@@ -137,6 +137,7 @@ private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                if (t.solved) SolvedChip()
                 if (t.icon > 0) PostIconView(vm.icons.find { it.id == t.icon }, 15)
                 t.prefix?.let { PrefixBadge(it) }
             }

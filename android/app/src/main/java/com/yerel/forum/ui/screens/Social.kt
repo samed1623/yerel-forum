@@ -371,6 +371,7 @@ fun UserCPScreen(vm: ForumViewModel) {
                     TextButton(onClick = { vm.go(Screen.PmList()) }) { IcText(Ic.Mail, "Özel Mesajlar" + if (vm.unreadPms > 0) " (${vm.unreadPms} yeni)" else "") }
                     TextButton(onClick = { vm.go(Screen.Notices) }) { IcText(Ic.Bell, "Bildirimler") }
                     TextButton(onClick = { vm.go(Screen.Subscriptions) }) { IcText(Ic.Pin, "Takip ettiğim konular") }
+                    TextButton(onClick = { vm.go(Screen.Bookmarks) }) { IcText(Ic.Bookmark, "Kaydedilen konular") }
                     TextButton(onClick = { vm.go(Screen.UserContent(p.uid, "posts", p.username)) }) { IcText(Ic.Note, "Mesajlarım") }
                     TextButton(onClick = { vm.go(Screen.Drafts) }) { IcText(Ic.Save, "Taslaklarım") }
                     TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { IcText(Ic.Warning, "Uyarı durumum") }
@@ -619,6 +620,42 @@ fun SubscriptionsScreen(vm: ForumViewModel) {
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         TextButton(onClick = { vm.toggleSubscribe(t.tid, false); vm.loadSubscriptions() }) { IcText(Ic.BellOff, "", fontSize = 16.sp) }
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ---------------- Kaydedilen Konular (ForumFena M3 Zero yer imleri) ----------------
+@Composable
+fun BookmarksScreen(vm: ForumViewModel) {
+    val s = vm.bookmarks
+    FormPage(vm) {
+        val d = s.data
+        TableBox("Kaydedilen Konular", icon = Ic.Bookmark, subtitle = "Sitede ve uygulamada kaydettiğin konular") {
+            when {
+                vm.me == null -> InfoBar("Giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
+                d == null && s.error != null -> ErrorBox(s.error) { vm.loadBookmarks() }
+                d == null -> LoadingBox()
+                d.isEmpty() -> Text("Henüz kaydedilen konu yok. Bir konunun içindeki Kaydet düğmesiyle ekleyebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
+                else -> d.forEachIndexed { i, lt ->
+                    if (i > 0) RowDivider()
+                    val t = lt.thread
+                    Row(
+                        Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Thread(t.tid)) }
+                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (t.solved) { SolvedChip(); Spacer(Modifier.width(6.dp)) }
+                                Text(t.subject, color = board.link, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                            }
+                            Text("${lt.forumName} · ${t.replies} yanıt · son: ${t.lastpost.username}, ${mybbDate(t.lastpost.dateline)}",
+                                fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        TextButton(onClick = { vm.toggleBookmark(t.tid, false); vm.loadBookmarks() }) { IcText(Ic.BookmarkRemove, "", fontSize = 16.sp) }
                     }
                 }
             }

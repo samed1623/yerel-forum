@@ -36,6 +36,8 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
 import com.yerel.forum.ui.IcText
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -171,6 +173,8 @@ fun StatusIcon(active: Boolean, locked: Boolean = false, sticky: Boolean = false
 @Composable
 fun TableBox(
     title: String?, modifier: Modifier = Modifier, subtitle: String? = null, icon: ImageVector? = null,
+    /** Başlık şeridinin arkasındaki görsel (sitedeki kategori/istatistik başlık çizimleri) */
+    cover: Int? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
     val cs = MaterialTheme.colorScheme
@@ -181,7 +185,9 @@ fun TableBox(
             else Modifier.clip(shape).background(cs.surfaceContainer)),
     ) {
         if (title != null) Row(
-            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+            Modifier.fillMaxWidth()
+                .then(if (cover != null) Modifier.coverImage(cover, cs.surfaceContainer) else Modifier)
+                .padding(start = 16.dp, end = 16.dp, top = if (cover != null) 22.dp else 16.dp, bottom = if (cover != null) 16.dp else 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (icon != null) {
@@ -196,6 +202,20 @@ fun TableBox(
             }
         }
         content()
+    }
+}
+
+/** Başlık arkasına görsel + aşağı doğru kartın rengine eriyen gradyan (ffm3 "ambient banner artworks") */
+@Composable
+private fun Modifier.coverImage(res: Int, fade: Color): Modifier {
+    val painter = androidx.compose.ui.res.painterResource(res)
+    return this.drawBehind {
+        val ps = painter.intrinsicSize
+        // genişliğe göre ölçekle, dikeyde ortadan kırp
+        val sc = maxOf(size.width / ps.width, size.height / ps.height)
+        val w = ps.width * sc; val h = ps.height * sc
+        translate((size.width - w) / 2f, (size.height - h) / 2f) { with(painter) { draw(androidx.compose.ui.geometry.Size(w, h), alpha = 0.85f) } }
+        drawRect(Brush.horizontalGradient(listOf(fade.copy(alpha = 0.92f), fade.copy(alpha = 0.55f), fade.copy(alpha = 0.15f))))
     }
 }
 
@@ -445,6 +465,7 @@ fun BottomNav(vm: ForumViewModel) {
                     SheetLink(Ic.Tune, "Kontrol Paneli (KP)") { go(Screen.UserCP) }
                     SheetLink(Ic.Bell, if (vm.unreadNotices > 0) "Bildirimler (${vm.unreadNotices})" else "Bildirimler") { go(Screen.Notices) }
                     SheetLink(Ic.Star, "Takip ettiğim konular") { go(Screen.Subscriptions) }
+                    SheetLink(Ic.Bookmark, "Kaydedilen konular") { go(Screen.Bookmarks) }
                     SheetLink(Ic.Save, "Taslaklarım") { go(Screen.Drafts) }
                     if (vm.isMod) SheetLink(Ic.Shield, "Moderatör Paneli") { go(Screen.ModCP) }
                     if (vm.isAdmin) SheetLink(Ic.Wrench, "Yönetim Paneli") { go(Screen.Admin) }

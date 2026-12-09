@@ -1,4 +1,10 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 
 import com.yerel.forum.ui.Ic
 import com.yerel.forum.ui.IcText
@@ -19,6 +25,8 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
@@ -52,9 +60,15 @@ private sealed interface BB {
     data class Text(val s: String) : BB
     data class Quote(val author: String?, val children: List<BB>) : BB
     data class Code(val s: String) : BB
+    /** ForumFena M3 Zero bilgi kutuları: [tip] [info] [warn] [danger] */
+    data class Callout(val kind: String, val children: List<BB>) : BB
+    /** [h2] / [h3] başlıkları */
+    data class Heading(val level: Int, val s: String) : BB
+    /** [spoiler] / [spoiler=başlık] gizli içerik */
+    data class Spoiler(val title: String?, val children: List<BB>) : BB
 }
 
-private val openBlock = Regex("""\[(quote|code|php)(=[^\]]*)?\]|\[quote [^\]]*\]""", RegexOption.IGNORE_CASE)
+private val openBlock = Regex("""\[(quote|code|php|tip|info|warn|danger|spoiler|h2|h3)(=[^\]]*)?\]|\[quote [^\]]*\]""", RegexOption.IGNORE_CASE)
 
 private fun parseBlocks(src: String, depth: Int = 0): List<BB> {
     val out = mutableListOf<BB>()
@@ -81,7 +95,13 @@ private fun parseBlocks(src: String, depth: Int = 0): List<BB> {
         } else {
             val close = src.indexOf("[/$tag]", bodyStart, ignoreCase = true)
             if (close < 0) { out += BB.Text(src.substring(i, bodyStart)); i = bodyStart; continue }
-            out += BB.Code(src.substring(bodyStart, close).trim('\n'))
+            val body = src.substring(bodyStart, close).trim('\n')
+            out += when (tag) {
+                "code", "php" -> BB.Code(body)
+                "h2", "h3" -> BB.Heading(if (tag == "h2") 2 else 3, body)
+                "spoiler" -> BB.Spoiler(m.groupValues[2].removePrefix("=").trim('"', '\'', ' ').ifBlank { null }, parseBlocks(body, depth + 1))
+                else -> BB.Callout(tag, parseBlocks(body, depth + 1))
+            }
             i = close + tag.length + 3
         }
     }
@@ -261,13 +281,15 @@ fun referencedAttachments(message: String): Set<Int> =
 
 @Composable
 fun InlineImage(url: String, maxHeight: Int = 420) {
-    val uri = LocalUriHandler.current
+    // dokununca sitedeki gibi tam ekran galeri (lightbox): iki parmakla yakınlaştır, çift dokun büyüt
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
     AsyncImage(
         model = url, contentDescription = "resim", contentScale = ContentScale.Fit,
         modifier = Modifier.fillMaxWidth().heightIn(min = 40.dp, max = maxHeight.dp)
             .clip(MaterialTheme.shapes.small)
-            .clickable { runCatching { uri.openUri(url) } },
+            .clickable { open = true },
     )
+    if (open) Lightbox(url) { open = false }
 }
 
 @Composable
@@ -319,13 +341,26 @@ private fun Blocks(blocks: List<BB>, atts: Map<Int, Attachment>) {
             )
             Blocks(bl.children, atts)
         }
+        is BB.Callout -> Callout(bl.kind) { Blocks(bl.children, atts) }
+        is BB.Heading -> Text(bl.s, style = if (bl.level == 2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp))
+        is BB.Spoiler -> SpoilerBox(bl.title) { Blocks(bl.children, atts) }
         is BB.Code -> Column(
             Modifier.fillMaxWidth()
                 .background(b.codeBg, MaterialTheme.shapes.small)
                 .border(1.dp, b.border, MaterialTheme.shapes.small)
                 .padding(10.dp),
         ) {
-            Text("KOD:", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            // sitedeki gibi "Kopyala" düğmesi
+            val clip = androidx.compose.ui.platform.LocalClipboardManager.current
+            var copied by remember { androidx.compose.runtime.mutableStateOf(false) }
+            androidx.compose.foundation.layout.Row(Modifier.fillMaxWidth(), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text("KOD", style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.weight(1f))
+                IcText(if (copied) Ic.Check else Ic.Doc, if (copied) "Kopyalandı" else "Kopyala", fontSize = 11.sp, color = board.link,
+                    modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+                        .clickable { clip.setText(AnnotatedString(bl.s)); copied = true }.padding(horizontal = 8.dp, vertical = 3.dp))
+            }
             Text(bl.s, fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp,
                 modifier = Modifier.horizontalScroll(rememberScrollState()).padding(top = 4.dp))
         }
@@ -337,4 +372,67 @@ fun quoteFor(username: String, message: String): String {
     var m = message
     repeat(5) { m = m.replace(Regex("""\[quote[^\]]*\][\s\S]*?\[/quote\]""", RegexOption.IGNORE_CASE), "") }
     return "[quote=\"$username\"]${m.trim()}[/quote]\n"
+}
+
+/** Sitedeki ff-callout kutuları: İpucu / Bilgi / Dikkat / Kritik */
+@Composable
+private fun Callout(kind: String, content: @Composable () -> Unit) {
+    val brand = com.yerel.forum.ui.theme.LocalBrand.current
+    val (color, icon, label) = when (kind) {
+        "tip" -> Triple(brand.success, Ic.Idea, "İpucu")
+        "warn" -> Triple(brand.warning, Ic.Warning, "Dikkat")
+        "danger" -> Triple(MaterialTheme.colorScheme.error, Ic.Error, "Kritik")
+        else -> Triple(MaterialTheme.colorScheme.primary, Ic.Info, "Bilgi")
+    }
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(18.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(color.copy(alpha = 0.12f)).border(1.dp, color.copy(alpha = 0.35f), shape)
+            .padding(12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp),
+    ) {
+        IcText(icon, label, fontWeight = FontWeight.Bold, fontSize = 13.sp, color = color)
+        content()
+    }
+}
+
+/** Gizli içerik: dokununca açılır */
+@Composable
+private fun SpoilerBox(title: String?, content: @Composable () -> Unit) {
+    var open by remember { androidx.compose.runtime.mutableStateOf(false) }
+    val shape = MaterialTheme.shapes.small
+    Column(Modifier.fillMaxWidth().clip(shape).background(board.quoteBg).border(1.dp, board.border, shape)) {
+        IcText(if (open) Ic.Eye else Ic.Ghost, (title ?: "Gizli içerik") + if (open) "" else " · göster", fontWeight = FontWeight.Bold, fontSize = 13.sp,
+            color = board.link, modifier = Modifier.fillMaxWidth().clickable { open = !open }.padding(10.dp))
+        if (open) Column(Modifier.padding(start = 10.dp, end = 10.dp, bottom = 10.dp)) { content() }
+    }
+}
+
+/** Tam ekran resim görüntüleyici: iki parmakla yakınlaştır/kaydır, çift dokun 2x, dış bağlantıda aç */
+@Composable
+fun Lightbox(url: String, onClose: () -> Unit) {
+    val uri = LocalUriHandler.current
+    androidx.compose.ui.window.Dialog(onDismissRequest = onClose,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false)) {
+        var scale by remember { androidx.compose.runtime.mutableFloatStateOf(1f) }
+        var offset by remember { androidx.compose.runtime.mutableStateOf(androidx.compose.ui.geometry.Offset.Zero) }
+        androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.94f))) {
+            AsyncImage(
+                model = url, contentDescription = "resim", contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize()
+                    .pointerInput(Unit) {
+                        detectTransformGestures { _, pan, zoom, _ ->
+                            scale = (scale * zoom).coerceIn(1f, 5f)
+                            offset = if (scale > 1f) offset + pan else androidx.compose.ui.geometry.Offset.Zero
+                        }
+                    }
+                    .pointerInput(Unit) { detectTapGestures(onDoubleTap = { if (scale > 1f) { scale = 1f; offset = androidx.compose.ui.geometry.Offset.Zero } else scale = 2.5f }, onTap = { if (scale <= 1f) onClose() }) }
+                    .graphicsLayer { scaleX = scale; scaleY = scale; translationX = offset.x; translationY = offset.y },
+            )
+            androidx.compose.foundation.layout.Row(Modifier.align(androidx.compose.ui.Alignment.TopEnd).statusBarsPadding().padding(12.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.FilledTonalIconButton(onClick = { runCatching { uri.openUri(url) } }) { androidx.compose.material3.Icon(Ic.Web, "Tarayıcıda aç") }
+                androidx.compose.material3.FilledTonalIconButton(onClick = onClose) { androidx.compose.material3.Icon(Ic.Close, "Kapat") }
+            }
+        }
+    }
 }

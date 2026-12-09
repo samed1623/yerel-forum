@@ -65,7 +65,7 @@ fun IndexScreen(vm: ForumViewModel) {
                         if (vm.info?.closed == true) item { InfoBar("Forum kapalı (bakım modu). Sadece yöneticiler görebiliyor.", "Ayarlar", icon = Ic.Wrench) { vm.go(Screen.Admin) } }
                         if (d.announcements.isNotEmpty()) item { AnnouncementsBox(vm, d.announcements) }
                         items(d.categories, key = { it.fid }) { cat ->
-                            TableBox(cat.name, icon = Ic.Forum) {
+                            TableBox(cat.name, icon = Ic.Forum, cover = com.yerel.forum.R.drawable.ff_cat_bg) {
                                 Tcat("Forum", "Son Mesaj")
                                 if (cat.forums.isEmpty()) Text("Bu kategoride forum yok.", Modifier.padding(12.dp), fontSize = 13.sp)
                                 cat.forums.forEachIndexed { i, f ->
@@ -134,7 +134,7 @@ fun ForumRow(vm: ForumViewModel, f: Forum, i: Int) {
 @Composable
 private fun LatestBox(vm: ForumViewModel) {
     val d = vm.index.data ?: return
-    TableBox("Son Konular") {
+    TableBox("Son Konular", icon = Ic.Bolt) {
         d.latest.forEachIndexed { i, lt ->
             if (i > 0) RowDivider()
             val t = lt.thread
@@ -160,7 +160,7 @@ private fun LatestBox(vm: ForumViewModel) {
 @Composable
 private fun StatsBox(vm: ForumViewModel) {
     val d = vm.index.data ?: return
-    TableBox("Forum Bilgileri") {
+    TableBox("Forum Bilgileri", icon = Ic.Leaderboard, cover = com.yerel.forum.R.drawable.ff_stats_bg) {
         Row(Modifier.fillMaxWidth().background(board.tcat).clickable { vm.go(Screen.Online) }.padding(horizontal = 12.dp, vertical = 6.dp)) {
             Text("Kimler Çevrimiçi ›", color = board.onTcat, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
             Text("${d.online.size} üye, ${d.guests} misafir", color = board.onTcat, fontSize = 12.sp)

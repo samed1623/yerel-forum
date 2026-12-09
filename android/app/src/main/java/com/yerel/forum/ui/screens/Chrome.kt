@@ -129,6 +129,7 @@ fun screenTitle(vm: ForumViewModel): String {
         Screen.UserCP -> "Kontrol Paneli"
         Screen.Notices -> "Bildirimler"
         Screen.Subscriptions -> "Takip Edilenler"
+        Screen.Bookmarks -> "Kaydedilenler"
         is Screen.UserContent -> s.name
         Screen.LostPassword -> "Şifremi Unuttum"
         is Screen.Latest -> if (s.mode == "new") "Yeni Mesajlar" else "Bugün"

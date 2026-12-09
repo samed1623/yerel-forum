@@ -760,3 +760,37 @@ test('portal, forum ekibi, kimler çevrimiçi (konum + gizli üye + misafir)', a
   assert.ok(asMod.mostOnline.count >= 2);
   await ok('POST', '/api/ucp/prefs', { token: ali, body: { invisible: false } });
 });
+
+test('ForumFena M3 Zero: tepkiler, çözüldü ve kaydedilen konular', async () => {
+  const t = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Tepki denemesi', message: 'Bir sorum var' } });
+  const tid = t.tid || t.thread?.tid;
+  assert.ok(tid, JSON.stringify(t));
+  await ok('POST', `/api/thread/${tid}/reply`, { token: veli, body: { message: 'Cevabım bu' } });
+  let d = await ok('GET', `/api/thread/${tid}`, { token: veli });
+  const [first, answer] = d.posts;
+  assert.ok(answer, 'yanıt eklendi');
+  assert.equal(first.reactions.like, 0);
+  // tepki ver, değiştir, geri al
+  let x = await ok('POST', `/api/post/${first.pid}/react`, { token: veli, body: { reaction: 'like' } });
+  assert.equal(x.reactions.like, 1); assert.equal(x.myReaction, 'like');
+  x = await ok('POST', `/api/post/${first.pid}/react`, { token: veli, body: { reaction: 'fire' } });
+  assert.equal(x.reactions.like, 0); assert.equal(x.reactions.fire, 1);
+  x = await ok('POST', `/api/post/${first.pid}/react`, { token: veli, body: { reaction: 'fire' } });
+  assert.equal(x.reactions.fire, 0); assert.equal(x.myReaction, '');
+  await failsWith(400, 'POST', `/api/post/${first.pid}/react`, { token: veli, body: { reaction: 'kotu' } });
+  await failsWith(401, 'POST', `/api/post/${first.pid}/react`, { body: { reaction: 'like' } });
+  // çözüm: sadece konu sahibi (ali) ya da moderatör
+  await failsWith(403, 'POST', `/api/thread/${tid}/solve`, { token: veli, body: { pid: answer.pid } });
+  await ok('POST', `/api/thread/${tid}/solve`, { token: ali, body: { pid: answer.pid } });
+  d = await ok('GET', `/api/thread/${tid}`, { token: ali });
+  assert.equal(d.thread.solvedPid, answer.pid); assert.equal(d.thread.canSolve, true);
+  const f = await ok('GET', '/api/forum/3', { token: ali });
+  assert.ok(f.threads.find((y) => y.tid === tid).solved, 'listede çözüldü');
+  await ok('POST', `/api/thread/${tid}/solve`, { token: ali, body: { pid: 0 } });
+  // kaydet
+  await ok('POST', `/api/thread/${tid}/bookmark`, { token: veli, body: { on: true } });
+  assert.equal((await ok('GET', `/api/thread/${tid}`, { token: veli })).thread.bookmarked, true);
+  assert.ok((await ok('GET', '/api/bookmarks', { token: veli })).threads.some((y) => y.tid === tid));
+  await ok('POST', `/api/thread/${tid}/bookmark`, { token: veli, body: { on: false } });
+  assert.equal((await ok('GET', '/api/bookmarks', { token: veli })).threads.length, 0);
+});

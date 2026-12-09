@@ -73,13 +73,13 @@ private fun userColor(u: User): Color = groupColor(u.groupColor) ?: MaterialThem
 fun ProfileHero(vm: ForumViewModel, u: User, reputation: Int) {
     val cs = MaterialTheme.colorScheme
     val me = vm.me
-    val tint = userColor(u)
+    val tone = toneOf(u)   // sitedeki kart tonu (ffm3 [data-uc-tone])
     val shape = RoundedCornerShape(36.dp)
     Column(Modifier.fillMaxWidth().card(shape)) {
         // Kapak: grup renginden süzülen ışıklar
         Box(Modifier.fillMaxWidth().height(118.dp)) {
             Canvas(Modifier.fillMaxWidth().height(118.dp)) {
-                drawRect(Brush.linearGradient(listOf(tint.copy(alpha = 0.55f), cs.secondary.copy(alpha = 0.35f), tint.copy(alpha = 0.15f)),
+                drawRect(Brush.linearGradient(tone.map { it.copy(alpha = 0.6f) },
                     start = Offset.Zero, end = Offset(size.width, size.height)))
                 drawCircle(Brush.radialGradient(listOf(Color.White.copy(alpha = 0.22f), Color.Transparent),
                     center = Offset(size.width * 0.82f, size.height * 0.2f), radius = size.width * 0.35f),
@@ -104,7 +104,7 @@ fun ProfileHero(vm: ForumViewModel, u: User, reputation: Int) {
         ) {
             Box {
                 Box(Modifier.size(104.dp).clip(CircleShape).background(cs.surfaceContainerHigh).padding(5.dp)) {
-                    Box(Modifier.clip(CircleShape).border(2.dp, tint, CircleShape).padding(3.dp)) {
+                    Box(Modifier.clip(CircleShape).border(3.dp, Brush.linearGradient(tone), CircleShape).padding(3.dp)) {
                         Avatar(u.username, u.groupColor, size = 88, url = u.avatar)
                     }
                 }
@@ -130,7 +130,11 @@ fun ProfileHero(vm: ForumViewModel, u: User, reputation: Int) {
                 Spacer(Modifier.width(6.dp))
                 Text(status, fontSize = 12.sp, color = cs.onSurfaceVariant)
             }
-            Spacer(Modifier.height(16.dp))
+            Spacer(Modifier.height(10.dp))
+            BadgeRow(u)
+            Spacer(Modifier.height(12.dp))
+            LevelBox(u)
+            Spacer(Modifier.height(10.dp))
             // İstatistik baloncukları
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StatBubble(Modifier.weight(1f), "${u.postnum}", "Gönderi", Ic.Chat) { vm.go(Screen.UserContent(u.uid, "posts", u.username)) }
@@ -241,22 +245,24 @@ fun ProfileSignature(signature: String) {
 @Composable
 fun MemberCard(vm: ForumViewModel, u: User) {
     val cs = MaterialTheme.colorScheme
-    val tint = userColor(u)
+    val tone = toneOf(u)
     Row(
         Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 5.dp).clip(RoundedCornerShape(24.dp))
-            .background(Brush.horizontalGradient(listOf(tint.copy(alpha = 0.14f), Color.Transparent)))
+            .background(Brush.horizontalGradient(listOf(tone[0].copy(alpha = 0.16f), tone[1].copy(alpha = 0.05f), Color.Transparent)))
             .bubbleClick { vm.go(Screen.Profile(u.uid)) }
             .padding(10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box {
-            Box(Modifier.clip(CircleShape).border(2.dp, tint, CircleShape).padding(2.dp)) { Avatar(u.username, u.groupColor, size = 44, url = u.avatar) }
+            Box(Modifier.clip(CircleShape).border(2.dp, Brush.linearGradient(tone), CircleShape).padding(2.dp)) { Avatar(u.username, u.groupColor, size = 44, url = u.avatar) }
             if (u.online) Box(Modifier.align(Alignment.BottomEnd).size(14.dp).clip(CircleShape).background(cs.surfaceContainer).padding(2.dp)
                 .clip(CircleShape).background(Online))
         }
         Spacer(Modifier.width(12.dp))
         Column(Modifier.weight(1f)) {
-            UserName(u.username, u.groupColor, size = 15)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                UserName(u.username, u.groupColor, size = 15); Spacer(Modifier.width(6.dp)); LevelChip(u)
+            }
             Text(u.usertitle.ifBlank { u.groupName }, fontSize = 12.sp, color = cs.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
             Text("Katılım: ${monthYear(u.regdate)}", fontSize = 11.sp, color = cs.onSurfaceVariant)
         }

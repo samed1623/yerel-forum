@@ -81,6 +81,13 @@ import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.PushPin
 import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Bookmark
+import androidx.compose.material.icons.rounded.BookmarkBorder
+import androidx.compose.material.icons.rounded.BookmarkRemove
+import androidx.compose.material.icons.rounded.Verified
+import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.Lightbulb
+import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
@@ -208,6 +215,13 @@ object Ic {
     val Cake = Icons.Rounded.Cake
     val Clock = Icons.Rounded.Schedule
     val Place = Icons.Rounded.Place
+    val Bookmark = Icons.Rounded.Bookmark
+    val BookmarkAdd = Icons.Rounded.BookmarkBorder
+    val BookmarkRemove = Icons.Rounded.BookmarkRemove
+    val Solved = Icons.Rounded.Verified
+    val Bolt = Icons.Rounded.Bolt
+    val Idea = Icons.Rounded.Lightbulb
+    val Info = Icons.Rounded.Info
     val Web = Icons.Rounded.Language
 
     // Durum / moderasyon

@@ -135,6 +135,18 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             mutableListOf(4 to 0, 4 to 3, 3 to 0, 6 to 1)),
     )
     private val subs = mutableSetOf<Pair<Int, Int>>()   // (uid, tid)
+    // ForumFena M3 Zero: tepkiler (pid → uid → tür), çözümler (tid → pid), kaydedilenler (uid, tid)
+    private val reacts = mutableMapOf<Int, MutableMap<Int, String>>(
+        1 to mutableMapOf(2 to "like", 3 to "love", 4 to "fire"),
+        2 to mutableMapOf(1 to "idea", 3 to "like"),
+        3 to mutableMapOf(2 to "haha"),
+    )
+    private val solutions = mutableMapOf<Int, Int>()
+    private val bookmarks = mutableListOf<Pair<Int, Int>>()
+    private fun reactOut(pid: Int): Pair<Map<String, Int>, String> {
+        val m = reacts[pid].orEmpty()
+        return listOf("like", "fire", "love", "idea", "haha").associateWith { k -> m.values.count { it == k } } to (me?.let { m[it.uid] } ?: "")
+    }
 
     private var me: U? = null
     private val perPage = 20
@@ -176,7 +188,8 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
             ThreadLast(last?.uid ?: uid, last?.let { userBy(it.uid).name } ?: "", last?.date ?: 0),
             prefix = prefixList.find { it.id == prefix }, icon = first?.icon ?: 0,
             rating = if (rs.isEmpty()) 0.0 else Math.round(rs.values.average() * 10) / 10.0, numratings = rs.size,
-            unread = me != null && last != null && last.uid != me?.uid && last.date > readTime(tid))
+            unread = me != null && last != null && last.uid != me?.uid && last.date > readTime(tid),
+            solved = solutions.containsKey(tid))
     }
 
     private fun descendants(fid: Int): List<Int> = forums.filter { it.pid == fid }.flatMap { listOf(it.fid) + descendants(it.fid) }
@@ -270,7 +283,8 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
                 canEdit = me != null && (me?.uid == it.uid || mod), editdateline = it.editDate, edituser = it.editUser,
                 ignored = me?.ignored?.contains(it.uid) == true, icon = it.icon, editreason = it.reason,
                 hasHistory = it.history.isNotEmpty() && me != null && (me?.uid == it.uid || mod),
-                reported = me?.let { m -> (m.uid to it.pid) in reported } == true)
+                reported = me?.let { m -> (m.uid to it.pid) in reported } == true,
+                reactions = reactOut(it.pid).first, myReaction = reactOut(it.pid).second)
         }
         val shown = all.drop((p - 1) * size).take(size)
         val before = t.out()
@@ -278,7 +292,8 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return ThreadPage(
             before.copy(canModerate = mod, canReply = me != null && (!t.closed || mod) && canDo(me, "canPostReplies", t.fid), subscribed = me?.let { (it.uid to tid) in subs } ?: false,
                 myRating = me?.let { m -> ratings[tid]?.get(m.uid) } ?: 0, canEditPrefix = me != null && (me?.uid == t.uid || mod),
-                prefixes = prefixesFor(t.fid)),
+                prefixes = prefixesFor(t.fid), solvedPid = solutions[tid] ?: 0, canSolve = me != null && (me?.uid == t.uid || mod),
+                bookmarked = me?.let { (it.uid to tid) in bookmarks } ?: false),
             crumb(t.fid), out, p, pages, pollOut(t), focus,
         )
     }
@@ -336,6 +351,41 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         val u = requireMe()
         if (on) subs.add(u.uid to tid) else subs.remove(u.uid to tid)
         return on
+    }
+
+    override suspend fun react(pid: Int, reaction: String): Pair<Map<String, Int>, String> {
+        lag()
+        val u = requireMe()
+        if (reaction !in listOf("like", "fire", "love", "idea", "haha")) throw IOException("Geçersiz tepki")
+        if (posts.none { it.pid == pid }) throw IOException("Mesaj bulunamadı")
+        val m = reacts.getOrPut(pid) { mutableMapOf() }
+        if (m[u.uid] == reaction) m.remove(u.uid) else m[u.uid] = reaction
+        return reactOut(pid)
+    }
+
+    override suspend fun solve(tid: Int, pid: Int): Int {
+        lag()
+        val u = requireMe()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        if (u.uid != t.uid && !u.isModU) throw IOException("Sadece konu sahibi ve moderatörler çözüm seçebilir")
+        if (pid > 0 && posts.none { it.pid == pid && it.tid == tid }) throw IOException("Bu mesaj bu konuya ait değil")
+        if (pid > 0) solutions[tid] = pid else solutions.remove(tid)
+        return pid
+    }
+
+    override suspend fun bookmark(tid: Int, on: Boolean): Boolean {
+        lag()
+        val u = requireMe()
+        bookmarks.remove(u.uid to tid)
+        if (on) bookmarks.add(0, u.uid to tid)
+        return on
+    }
+
+    override suspend fun bookmarks(): List<LatestThread> {
+        lag()
+        val u = requireMe()
+        return bookmarks.filter { it.first == u.uid }.mapNotNull { b -> threads.find { it.tid == b.second } }
+            .map { it.out() }.map { t -> LatestThread(t, forums.first { it.fid == t.fid }.name) }
     }
 
     override suspend fun subscriptions(): List<LatestThread> {
