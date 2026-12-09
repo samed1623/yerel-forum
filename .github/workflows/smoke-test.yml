@@ -5,6 +5,9 @@ on:
   push:
     branches: [main]
 
+permissions:
+  contents: write
+
 jobs:
   smoke:
     runs-on: ubuntu-latest
@@ -38,4 +41,13 @@ jobs:
           target: google_apis
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
           disable-animations: true
-          script: bash .github/smoke.sh
+          script: bash .github/smoke.sh; if [ "${{ matrix.api }}" = "34" ]; then bash .github/shots.sh || true; fi
+
+      - name: Ekran görüntülerini "screenshots" dalına koy
+        if: matrix.api == 34 && always()
+        run: |
+          [ -d shots ] || exit 0
+          mkdir /tmp/sh && cp shots/*.png /tmp/sh/ && cd /tmp/sh
+          git init -q -b screenshots && git add . 
+          git -c user.name=github-actions -c user.email=actions@github.com commit -qm "Ekran görüntüleri ${{ github.sha }}"
+          git push -qf "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" screenshots
