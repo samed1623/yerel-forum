@@ -64,7 +64,7 @@ fun IndexScreen(vm: ForumViewModel) {
                         if (vm.info?.closed == true) item { InfoBar("Forum kapalı (bakım modu). Sadece yöneticiler görebiliyor.", "Ayarlar", icon = Ic.Wrench) { vm.go(Screen.Admin) } }
                         if (d.announcements.isNotEmpty()) item { AnnouncementsBox(vm, d.announcements) }
                         items(d.categories, key = { it.fid }) { cat ->
-                            TableBox(cat.name) {
+                            TableBox(cat.name, icon = Ic.Forum) {
                                 Tcat("Forum", "Son Mesaj")
                                 if (cat.forums.isEmpty()) Text("Bu kategoride forum yok.", Modifier.padding(12.dp), fontSize = 13.sp)
                                 cat.forums.forEachIndexed { i, f ->

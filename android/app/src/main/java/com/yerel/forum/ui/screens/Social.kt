@@ -239,7 +239,7 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
                 TableBox(m.subject) {
                     Row(Modifier.fillMaxWidth().background(board.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
                         Text(mybbDate(m.dateline), fontSize = 12.sp, color = board.onTcat, modifier = Modifier.weight(1f))
-                        Text(pmFolderIcon(m.folder) + " " + (vm.pmList.data?.folders?.find { it.id == m.folder }?.name ?: "Özel Mesaj"), fontSize = 12.sp, color = board.onTcat)
+                        IcText(pmFolderIcon(m.folder), (vm.pmList.data?.folders?.find { it.id == m.folder }?.name ?: "Özel Mesaj"), fontSize = 12.sp, color = board.onTcat)
                     }
                     Row(Modifier.fillMaxWidth().background(board.trow2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(from?.username ?: "?", from?.groupColor, size = 44, url = from?.avatar ?: "")
