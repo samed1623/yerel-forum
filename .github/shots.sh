@@ -35,3 +35,4 @@ tap "Bu akşam ne izliyorsunuz?" && shot 05-konu
 up; shot 06-konu-asagi
 start; tap "Ayarlar" && shot 07-ayarlar
 tap "Koyu tema" && { start; shot 08-acik-tema; tap "Sohbet" && tap "Bu akşam ne izliyorsunuz?" && shot 09-acik-konu; start; tap "Ayarlar" && tap "Koyu tema"; }
+start; tap "Menü" && tap "Üyeler" && shot 10-uyeler && tap "mert" && shot 11-profil

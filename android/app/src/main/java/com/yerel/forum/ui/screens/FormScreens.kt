@@ -257,69 +257,17 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
             u == null && s.error != null -> ErrorBox(s.error) { vm.loadProfile(uid) }
             u == null -> LoadingBox()
             else -> {
-                TableBox("${u.username} adlı üyenin profili") {
-                    Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(u.username, u.groupColor, size = 80, url = u.avatar)
-                        Column(Modifier.padding(start = 14.dp)) {
-                            UserName(u.username, u.groupColor, size = 20)
-                            Text(u.usertitle, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Stars(u.stars)
-                            Text(if (u.online) "● Çevrimiçi" else "○ Çevrimdışı", fontSize = 12.sp,
-                                color = if (u.online) Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                    if (me != null && me.first != uid) {
-                        val acc = vm.account
-                        val isBuddy = acc?.buddies?.any { it.uid == uid } == true
-                        val isIgnored = acc?.ignored?.any { it.uid == uid } == true
-                        FlowRow(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.go(Screen.PmCompose(to = u.username)) }) { IcText(Ic.Mail, "Özel Mesaj") }
-                            OutlinedButton(onClick = { vm.setBuddy(uid, !isBuddy) }, enabled = !vm.accBusy) {
-                                IcText(Ic.Group, if (isBuddy) "Arkadaşlıktan çıkar" else "Arkadaş ekle")
-                            }
-                            OutlinedButton(onClick = { vm.setIgnore(uid, !isIgnored) }, enabled = !vm.accBusy) {
-                                IcText(Ic.Block, if (isIgnored) "Engeli kaldır" else "Engelle", color = if (isIgnored) Color.Unspecified else MaterialTheme.colorScheme.error)
-                            }
-                        }
-                    }
-                    if (vm.isAdmin && me?.first != uid) {
-                        var groupOpen by remember { mutableStateOf(false) }
-                        OutlinedButton(onClick = { vm.clearAccError(); groupOpen = true }, shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.padding(horizontal = 14.dp)) { IcText(Ic.Crown, "Grubu değiştir (${u.groupName})") }
-                        if (groupOpen) UserGroupDialog(vm, uid, u.username, u.gid) { groupOpen = false }
-                    }
-                    Row(Modifier.padding(horizontal = 6.dp)) {
-                        TextButton(onClick = { vm.go(Screen.UserContent(uid, "posts", u.username)) }) { Text("Tüm mesajları") }
-                        TextButton(onClick = { vm.go(Screen.UserContent(uid, "threads", u.username)) }) { Text("Tüm konuları") }
-                    }
-                    Tcat("Forum Bilgileri")
-                    InfoRow("Grup", u.groupName, 0)
-                    InfoRow("Katılım tarihi", mybbDate(u.regdate), 1)
-                    InfoRow("Son ziyaret", if (u.lastactive > 0) mybbDate(u.lastactive) else "-", 2)
-                    InfoRow("Toplam mesaj", "${u.postnum}", 3)
-                    InfoRow("Toplam konu", "${u.threadnum}", 4)
-                    InfoRow("İtibar", "${vm.rep.data?.reputation ?: u.reputation}", 5)
-                    val pf = u.profile
-                    if (pf.location.isNotBlank() || pf.birthday.isNotBlank() || pf.website.isNotBlank() || pf.bio.isNotBlank()) {
-                        Tcat("Hakkında")
-                        var row = 0
-                        if (pf.location.isNotBlank()) InfoRow("Konum", pf.location, row++)
-                        if (pf.birthday.isNotBlank()) InfoRow("Doğum günü", birthdayText(pf.birthday), row++)
-                        if (pf.website.isNotBlank()) {
-                            val uri = LocalUriHandler.current
-                            Row(Modifier.fillMaxWidth().background(rowColor(row++)).clickable { runCatching { uri.openUri(pf.website) } }
-                                .padding(horizontal = 14.dp, vertical = 9.dp)) {
-                                Text("Web sitesi", fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.weight(1f))
-                                Text(pf.website, fontSize = 13.sp, color = board.link, maxLines = 1)
-                            }
-                        }
-                        if (pf.bio.isNotBlank()) Text(pf.bio, Modifier.fillMaxWidth().background(rowColor(row)).padding(14.dp), fontSize = 13.sp)
-                    }
-                    if (u.signature.isNotBlank()) {
-                        Tcat("İmza")
-                        BBText(u.signature, Modifier.padding(14.dp))
-                    }
+                ProfileHero(vm, u, vm.rep.data?.reputation ?: u.reputation)
+                if (vm.isAdmin && me?.first != uid) {
+                    var groupOpen by remember { mutableStateOf(false) }
+                    androidx.compose.material3.AssistChip(onClick = { vm.clearAccError(); groupOpen = true },
+                        label = { Text("Grubu değiştir (${u.groupName})") },
+                        leadingIcon = { androidx.compose.material3.Icon(Ic.Crown, null, Modifier.size(18.dp)) },
+                        shape = androidx.compose.foundation.shape.CircleShape)
+                    if (groupOpen) UserGroupDialog(vm, uid, u.username, u.gid) { groupOpen = false }
                 }
+                ProfileAbout(u)
+                if (u.signature.isNotBlank()) ProfileSignature(u.signature)
                 if (u.banned) InfoBar("Bu üye yasaklı" + if (u.bannedUntil > 0) " (bitiş: ${mybbDate(u.bannedUntil)})" else " (süresiz)", icon = Ic.Ban)
                 WarningsBox(vm, uid, u.username)
                 // İtibar (reputation.php)
@@ -350,10 +298,6 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                             if (r.comment.isNotBlank()) Text(r.comment, fontSize = 13.sp)
                         }
                     }
-                }
-                if (me?.first == uid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.go(Screen.UserCP) }) { Text("Kontrol Paneli") }
-                    OutlinedButton(onClick = vm::logout) { Text("Çıkış Yap") }
                 }
             }
         }

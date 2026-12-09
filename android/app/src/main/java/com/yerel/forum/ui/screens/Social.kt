@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -85,28 +86,9 @@ fun MembersScreen(vm: ForumViewModel) {
                 d == null && s.error != null -> ErrorBox(s.error) { vm.loadMembers() }
                 d == null -> LoadingBox()
                 else -> {
-                    Tcat("Üye", "Mesaj · İtibar")
                     if (d.members.isEmpty()) Text("Üye bulunamadı.", Modifier.padding(12.dp), fontSize = 13.sp)
-                    d.members.forEachIndexed { i, u ->
-                        if (i > 0) RowDivider()
-                        Row(
-                            Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Profile(u.uid)) }
-                                .padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Avatar(u.username, u.groupColor, size = 38, url = u.avatar)
-                            Spacer(Modifier.width(10.dp))
-                            Column(Modifier.weight(1f)) {
-                                UserName(u.username, u.groupColor, size = 14)
-                                Text("${u.usertitle} · Katılım: ${monthYear(u.regdate)}", fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                            Column(horizontalAlignment = Alignment.End) {
-                                Text("${u.postnum}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                                Text("İtibar ${u.reputation}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
+                    d.members.forEach { u -> MemberCard(vm, u) }
+                    Spacer(Modifier.height(6.dp))
                 }
             }
         }

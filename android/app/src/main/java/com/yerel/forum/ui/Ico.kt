@@ -80,6 +80,8 @@ import androidx.compose.material.icons.rounded.PersonRemove
 import androidx.compose.material.icons.rounded.PhotoCamera
 import androidx.compose.material.icons.rounded.Poll
 import androidx.compose.material.icons.rounded.PushPin
+import androidx.compose.material.icons.rounded.Place
+import androidx.compose.material.icons.rounded.Language
 import androidx.compose.material.icons.rounded.RocketLaunch
 import androidx.compose.material.icons.rounded.Save
 import androidx.compose.material.icons.rounded.Schedule
@@ -205,6 +207,8 @@ object Ic {
     val Today = Icons.Rounded.Today
     val Cake = Icons.Rounded.Cake
     val Clock = Icons.Rounded.Schedule
+    val Place = Icons.Rounded.Place
+    val Web = Icons.Rounded.Language
 
     // Durum / moderasyon
     val Check = Icons.Rounded.Check

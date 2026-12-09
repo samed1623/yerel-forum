@@ -125,7 +125,7 @@ if menu_item "Üyeler"; then
   if tap_text "mert"; then
     tap_text "Arkadaş ekle"; sleep 1
     tap_text "Engelle"; sleep 1
-    tap_text "Tüm mesajları" && back
+    tap_text "Gönderi" && back
     back
   fi
   back
