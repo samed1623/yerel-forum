@@ -31,7 +31,7 @@ start; shot 01-ana-sayfa
 up; up; shot 02-ana-sayfa-forumlar
 tap "Menü"; shot 03-menu
 start; tap "Sohbet" && shot 04-forum
-tap "Kendinizi tanıtın" && shot 05-konu
+tap "Bu akşam ne izliyorsunuz?" && shot 05-konu
 up; shot 06-konu-asagi
 start; tap "Ayarlar" && shot 07-ayarlar
-tap "Koyu tema" && { start; shot 08-acik-tema; tap "Sohbet" && tap "Kendinizi tanıtın" && shot 09-acik-konu; start; tap "Ayarlar" && tap "Koyu tema"; }
+tap "Koyu tema" && { start; shot 08-acik-tema; tap "Sohbet" && tap "Bu akşam ne izliyorsunuz?" && shot 09-acik-konu; start; tap "Ayarlar" && tap "Koyu tema"; }
