@@ -289,7 +289,7 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
                         text = {
                             Column {
                                 targets.forEach { f ->
-                                    Text("${pmFolderIcon(f.id)} ${f.name}", fontSize = 15.sp, modifier = Modifier.fillMaxWidth()
+                                    IcText(pmFolderIcon(f.id), f.name, fontSize = 15.sp, modifier = Modifier.fillMaxWidth()
                                         .clickable { askMove = false; vm.movePm(pmid, f.id, f.name) }.padding(vertical = 10.dp))
                                 }
                             }
