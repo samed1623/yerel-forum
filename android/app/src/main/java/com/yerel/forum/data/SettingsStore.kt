@@ -34,6 +34,12 @@ data class AppSettings(
     val dark: Boolean = true,
     /** Balon stili (iOS × Android 17): yüzen cam çubuk, baloncuk kartlar ve mesajlar */
     val bubble: Boolean = true,
+    /** Dokunuşlarda hafif titreşim */
+    val haptics: Boolean = true,
+    /** Cam arka planı: lights (süzülen ışıklar), still (sabit ışıklar), plain (düz renk), image (galeriden görsel) */
+    val background: String = "lights",
+    /** Arka plan görseli her değiştiğinde artar (önbelleği tazelemek için) */
+    val backgroundVer: Long = 0,
     /** Giriş oturumu — hangi sunucuya ait olduğu da saklanır, adres değişince geçersiz sayılır */
     val token: String? = null,
     val tokenFor: String = "",
@@ -70,6 +76,9 @@ class SettingsStore(private val context: Context) {
         val accent = stringPreferencesKey("accent")
         val dark = booleanPreferencesKey("dark")
         val bubble = booleanPreferencesKey("bubble_style")
+        val haptics = booleanPreferencesKey("haptics")
+        val bg = stringPreferencesKey("glass_background")
+        val bgVer = longPreferencesKey("glass_background_ver")
         val token = stringPreferencesKey("token")
         val tokenFor = stringPreferencesKey("token_for")
         val myUid = intPreferencesKey("my_uid")
@@ -90,6 +99,9 @@ class SettingsStore(private val context: Context) {
             accent = runCatching { Accent.valueOf(p[K.accent] ?: "COBALT") }.getOrDefault(Accent.COBALT),
             dark = p[K.dark] ?: true,
             bubble = p[K.bubble] ?: true,
+            haptics = p[K.haptics] ?: true,
+            background = p[K.bg] ?: "lights",
+            backgroundVer = p[K.bgVer] ?: 0L,
             token = p[K.token],
             tokenFor = p[K.tokenFor] ?: "",
             myUid = p[K.myUid] ?: 0,
@@ -113,6 +125,10 @@ class SettingsStore(private val context: Context) {
     }
 
     suspend fun saveBubble(on: Boolean) = context.dataStore.edit { it[K.bubble] = on }
+    suspend fun saveHaptics(on: Boolean) = context.dataStore.edit { it[K.haptics] = on }
+    suspend fun saveBackground(mode: String, bump: Boolean = false) = context.dataStore.edit {
+        it[K.bg] = mode; if (bump) it[K.bgVer] = System.currentTimeMillis()
+    }
 
     suspend fun saveFena(accent: Accent, dark: Boolean) = context.dataStore.edit { it[K.accent] = accent.name; it[K.dark] = dark }
 

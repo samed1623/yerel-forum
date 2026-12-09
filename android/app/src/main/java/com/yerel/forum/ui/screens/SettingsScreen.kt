@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import kotlinx.coroutines.launch
+import androidx.compose.material3.Icon
+
 import com.yerel.forum.ui.Ic
 import com.yerel.forum.ui.IcText
 
@@ -49,6 +52,7 @@ import com.yerel.forum.ui.Screen
 import com.yerel.forum.ui.TestResult
 
 @Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 fun SettingsScreen(vm: ForumViewModel) {
     val saved = vm.settings.value ?: AppSettings()
     var address by rememberSaveable { mutableStateOf(saved.address) }
@@ -60,7 +64,7 @@ fun SettingsScreen(vm: ForumViewModel) {
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp).padding(bottom = LocalNavOverlay.current),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp).padding(top = LocalTopOverlay.current, bottom = LocalNavOverlay.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ---- Sunucu (gelişmiş: sürüm satırına 7 kez dokun) ----
@@ -123,6 +127,34 @@ fun SettingsScreen(vm: ForumViewModel) {
             TableBox("Görünüm") {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToggleRow("Balon stili", "iOS × Android 17: yüzen cam alt çubuk, baloncuk kartlar ve mesajlar", saved.bubble) { vm.setBubble(it) }
+                    ToggleRow("Titreşim", "Dokunuşlarda ve uzun basınca hafif titreşim", saved.haptics) { vm.setHaptics(it) }
+                    if (saved.bubble) {
+                        val ctx = androidx.compose.ui.platform.LocalContext.current
+                        val scope = androidx.compose.runtime.rememberCoroutineScope()
+                        val pick = androidx.activity.compose.rememberLauncherForActivityResult(
+                            androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia()) { uri ->
+                            if (uri != null) scope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                // Seçilen görseli uygulamanın içine kopyala (galeri izni gerekmez, sonra da açılır)
+                                val ok = runCatching {
+                                    ctx.contentResolver.openInputStream(uri)!!.use { inp ->
+                                        com.yerel.forum.ui.backgroundFile(ctx).outputStream().use { inp.copyTo(it) }
+                                    }
+                                }.isSuccess
+                                if (ok) vm.setBackground("image", bump = true)
+                            }
+                        }
+                        Text("Cam arka planı", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            listOf("lights" to "Süzülen ışıklar", "still" to "Sabit ışıklar", "plain" to "Düz renk").forEach { (k, l) ->
+                                androidx.compose.material3.FilterChip(selected = saved.background == k, onClick = { vm.setBackground(k) }, label = { Text(l) },
+                                    leadingIcon = if (saved.background == k) ({ Icon(Ic.Check, null, Modifier.size(18.dp)) }) else null)
+                            }
+                            androidx.compose.material3.FilterChip(selected = saved.background == "image",
+                                onClick = { pick.launch(androidx.activity.result.PickVisualMediaRequest(androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                                label = { Text(if (saved.background == "image") "Görsel (değiştir)" else "Galeriden görsel") },
+                                leadingIcon = { Icon(Ic.Image, null, Modifier.size(18.dp)) })
+                        }
+                    }
                     ToggleRow("Koyu tema", "Sitedeki gibi koyu zemin", saved.dark) { vm.setFena(saved.accent, it) }
                     Text("Vurgu rengi", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                     com.yerel.forum.data.Accent.entries.forEach { ac ->

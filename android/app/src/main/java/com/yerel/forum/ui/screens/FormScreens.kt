@@ -64,7 +64,7 @@ fun FormPage(vm: ForumViewModel, content: @Composable () -> Unit) {
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp).padding(bottom = LocalNavOverlay.current),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp).padding(top = LocalTopOverlay.current, bottom = LocalNavOverlay.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) { content() }
     }

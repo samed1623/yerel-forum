@@ -4,6 +4,7 @@ import androidx.compose.ui.draw.clip
 
 import com.yerel.forum.ui.Ic
 import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
 import com.yerel.forum.ui.IcText
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -32,7 +33,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.LinearProgressIndicator
@@ -90,14 +90,14 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
     HistoryDialog(vm)
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
-        PullToRefreshBox(
+        RefreshBox(
             isRefreshing = s.loading && d != null,
             onRefresh = { vm.loadThread(tid, d?.page ?: 1) },
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + LocalNavOverlay.current),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = LocalTopOverlay.current, bottom = 24.dp + LocalNavOverlay.current),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
             ) {
@@ -136,6 +136,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
 
 /** MyBB "postbit": yazar bilgisi + mesaj + düğmeler */
 @Composable
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
     val b = board
     val a = p.author
@@ -190,14 +191,34 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         RowDivider()
         }
         // mesaj
+        var askDelete by remember { mutableStateOf(false) }
+        var askReport by remember { mutableStateOf(false) }
+        var longMenu by remember { mutableStateOf(false) }
+        val haptic = com.yerel.forum.ui.rememberHaptic()
+        val clipboard = androidx.compose.ui.platform.LocalClipboardManager.current
         val msgMod = if (bubble) Modifier
             .padding(start = if (mine) 48.dp else 20.dp, end = if (mine) 0.dp else 28.dp).fillMaxWidth()
             .clip(bubbleShape(mine))
             .background(if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f))
             .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f), androidx.compose.ui.graphics.Color.White.copy(alpha = 0.02f))), bubbleShape(mine))
+            // Uzun basınca cam menü (Android'deki gibi titreşim + dalga efekti)
+            .combinedClickable(onClick = {}, onLongClick = { haptic(true); longMenu = true })
             .padding(horizontal = 16.dp, vertical = 14.dp)
         else Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp)
         Column(msgMod) {
+            if (longMenu) PostGlassMenu(
+                onDismiss = { longMenu = false },
+                items = buildList {
+                    add(Triple(Ic.Quote, "Alıntıla") { vm.quote(p.username, p.message) })
+                    add(Triple(if (p.pid in vm.multiQuote) Ic.Check else Ic.Quote, if (p.pid in vm.multiQuote) "Çoklu alıntıdan çıkar" else "Çoklu alıntıya ekle") { vm.toggleMultiQuote(p) })
+                    add(Triple(Ic.Doc, "Metni kopyala") { clipboard.setText(androidx.compose.ui.text.AnnotatedString(p.message)) })
+                    if (p.uid > 0 && vm.me != null && vm.me?.first != p.uid) add(Triple(Ic.Mail, "Özel mesaj gönder") { vm.go(Screen.PmCompose(to = p.username)) })
+                    if (p.uid > 0) add(Triple(Ic.Person, "Profili aç") { vm.go(Screen.Profile(p.uid)) })
+                    if (p.canEdit) add(Triple(Ic.Edit, "Düzenle") { vm.startEdit(p) })
+                    if (vm.me != null && vm.me?.first != p.uid && !p.reported) add(Triple(Ic.Flag, "Bildir") { askReport = true })
+                    if (p.canEdit) add(Triple(Ic.Delete, "Sil") { askDelete = true })
+                },
+            )
             BBText(p.message, attachments = p.attachments)
             // Mesajda kullanılmayan ekler: MyBB'deki "Ekli Dosyalar"
             val used = referencedAttachments(p.message)
@@ -221,8 +242,6 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
             }
         }
         // düğmeler
-        var askDelete by remember { mutableStateOf(false) }
-        var askReport by remember { mutableStateOf(false) }
         Row(Modifier.fillMaxWidth().background(if (bubble) androidx.compose.ui.graphics.Color.Transparent else b.trow1).horizontalScroll(rememberScrollState()).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
             if (vm.me != null && vm.me?.first != p.uid) TextButton(onClick = { if (!p.reported) askReport = true }) {
                 IcText(Ic.Flag, if (p.reported) "Bildirildi" else "Bildir", fontSize = 13.sp,
@@ -519,5 +538,28 @@ private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int) {
         Text("#$number", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = cs.primary,
             modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(cs.primary.copy(alpha = 0.14f)).padding(horizontal = 9.dp, vertical = 3.dp))
         if (mine) { Spacer(Modifier.width(10.dp)); Avatar(p.username, a?.groupColor, size = 38, url = a?.avatar ?: "") }
+    }
+}
+
+/** Uzun basınca açılan cam menü: Material 3 açılır menü (Android), sıvı cam zemin ve arkada bulanık ekran */
+@Composable
+private fun PostGlassMenu(onDismiss: () -> Unit, items: List<Triple<androidx.compose.ui.graphics.vector.ImageVector, String, () -> Unit>>) {
+    GlassScrim()
+    val cs = MaterialTheme.colorScheme
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp)
+    androidx.compose.material3.DropdownMenu(
+        expanded = true, onDismissRequest = onDismiss, shape = shape,
+        containerColor = cs.surfaceContainerHigh.copy(alpha = 0.9f),
+        border = androidx.compose.foundation.BorderStroke(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(
+            listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.3f), androidx.compose.ui.graphics.Color.White.copy(alpha = 0.04f)))),
+        shadowElevation = 18.dp,
+    ) {
+        items.forEach { (icon, label, action) ->
+            androidx.compose.material3.DropdownMenuItem(
+                text = { Text(label, fontWeight = FontWeight.SemiBold, color = if (icon == Ic.Delete || icon == Ic.Flag) cs.error else cs.onSurface) },
+                leadingIcon = { Icon(icon, null, tint = if (icon == Ic.Delete || icon == Ic.Flag) cs.error else cs.primary) },
+                onClick = { onDismiss(); action() },
+            )
+        }
     }
 }

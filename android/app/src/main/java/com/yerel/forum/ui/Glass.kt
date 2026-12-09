@@ -140,24 +140,46 @@ fun Modifier.glassCard(shape: Shape): Modifier {
         .border(1.dp, rim, shape)
 }
 
-/** Camın arkasında süzülen renkli ışık lekeleri (vurgu, ikincil ve üçüncül renk) */
+/** Arka plan görselinin dosyası (Ayarlar → Görünüm → Galeriden seç) */
+fun backgroundFile(ctx: android.content.Context) = java.io.File(ctx.filesDir, "cam_arka_plan.jpg")
+
+/**
+ * Camın arkasındaki zemin. mode: "lights" süzülen renkli ışıklar, "still" sabit ışıklar,
+ * "plain" düz renk, "image" galeriden seçilen görsel (üstünde okunaklılık için hafif karartma).
+ */
 @Composable
-fun GlassBackdrop(modifier: Modifier = Modifier) {
+fun GlassBackdrop(mode: String = "lights", imageVer: Long = 0, modifier: Modifier = Modifier) {
     val cs = MaterialTheme.colorScheme
     val dark = cs.background.red * 0.299f + cs.background.green * 0.587f + cs.background.blue * 0.114f < 0.5f
-    val t = rememberInfiniteTransition(label = "lekeler")
-    val a by t.animateFloat(0f, 1f, infiniteRepeatable(tween(22000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
-    val c by t.animateFloat(0f, 1f, infiniteRepeatable(tween(31000, easing = LinearEasing), RepeatMode.Reverse), label = "c")
-    val strength = if (dark) 0.55f else 0.4f
-    Canvas(modifier.fillMaxSize().background(cs.background)) {
-        val w = size.width; val h = size.height
-        fun blob(color: Color, x: Float, y: Float, r: Float) = drawCircle(
-            Brush.radialGradient(listOf(color.copy(alpha = strength), color.copy(alpha = 0f)), center = Offset(x, y), radius = r),
-            radius = r, center = Offset(x, y),
-        )
-        blob(cs.primary, w * (0.15f + 0.5f * a), h * (0.12f + 0.15f * c), w * 0.75f)
-        blob(cs.secondary, w * (0.95f - 0.4f * c), h * (0.45f + 0.2f * a), w * 0.7f)
-        blob(cs.tertiary, w * (0.2f + 0.3f * c), h * (0.88f - 0.15f * a), w * 0.6f)
+    androidx.compose.foundation.layout.Box(modifier.fillMaxSize().background(cs.background)) {
+        if (mode == "image") {
+            val ctx = androidx.compose.ui.platform.LocalContext.current
+            val f = remember(imageVer) { backgroundFile(ctx) }
+            if (f.exists()) coil3.compose.AsyncImage(
+                model = coil3.request.ImageRequest.Builder(ctx).data(f).memoryCacheKey("bg$imageVer").diskCacheKey("bg$imageVer").build(),
+                contentDescription = null, contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize(),
+            )
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(cs.background.copy(alpha = if (dark) 0.55f else 0.45f)))
+            return@Box
+        }
+        if (mode == "plain") return@Box
+        val animated = mode != "still"
+        val t = rememberInfiniteTransition(label = "lekeler")
+        val aa by t.animateFloat(0f, 1f, infiniteRepeatable(tween(22000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
+        val cc by t.animateFloat(0f, 1f, infiniteRepeatable(tween(31000, easing = LinearEasing), RepeatMode.Reverse), label = "c")
+        val strength = if (dark) 0.55f else 0.4f
+        Canvas(Modifier.fillMaxSize()) {
+            val a = if (animated) aa else 0.35f
+            val c = if (animated) cc else 0.6f
+            val w = size.width; val h = size.height
+            fun blob(color: Color, x: Float, y: Float, r: Float) = drawCircle(
+                Brush.radialGradient(listOf(color.copy(alpha = strength), color.copy(alpha = 0f)), center = Offset(x, y), radius = r),
+                radius = r, center = Offset(x, y),
+            )
+            blob(cs.primary, w * (0.15f + 0.5f * a), h * (0.12f + 0.15f * c), w * 0.75f)
+            blob(cs.secondary, w * (0.95f - 0.4f * c), h * (0.45f + 0.2f * a), w * 0.7f)
+            blob(cs.tertiary, w * (0.2f + 0.3f * c), h * (0.88f - 0.15f * a), w * 0.6f)
+        }
     }
 }
 

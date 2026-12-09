@@ -8,6 +8,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.clickable
@@ -24,7 +28,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.CircularProgressIndicator
@@ -236,6 +239,8 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
             m == null -> LoadingBox()
             else -> {
                 val from = m.from
+                if (com.yerel.forum.ui.theme.LocalBubble.current) PmChat(vm, m, onDelete = { askDelete = true }, onMove = { askMove = true })
+                else {
                 TableBox(m.subject) {
                     Row(Modifier.fillMaxWidth().background(board.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
                         Text(mybbDate(m.dateline), fontSize = 12.sp, color = board.onTcat, modifier = Modifier.weight(1f))
@@ -277,6 +282,7 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
                             TextButton(onClick = { vm.go(Screen.PmCompose(to = from.username, subject = subj, body = quoteFor(from.username, m.message))) }) { Text("↩ Yanıtla") }
                         }
                     }
+                }
                 }
                 if (askDelete) Confirm("Mesajı sil?", if (m.folder == 4) "Bu özel mesaj kalıcı olarak silinecek." else "Mesaj Çöp Kutusu'na taşınacak.",
                     onYes = { askDelete = false; vm.deletePm(pmid, m.folder) }, onNo = { askDelete = false })
@@ -696,6 +702,86 @@ fun DraftsScreen(vm: ForumViewModel) {
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun PmChat(vm: ForumViewModel, m: com.yerel.forum.data.PrivateMessage, onDelete: () -> Unit, onMove: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val from = m.from
+    val mine = m.folder == 2 || (from != null && from.uid == vm.me?.first)
+    var sent by rememberSaveable(m.pmid) { mutableStateOf(listOf<String>()) }
+    var text by rememberSaveable(m.pmid) { mutableStateOf("") }
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        // konu baloncuğu
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center) {
+            IcText(pmFolderIcon(m.folder), m.subject, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1,
+                modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(cs.surfaceContainerHigh.copy(alpha = 0.7f))
+                    .padding(horizontal = 14.dp, vertical = 7.dp))
+        }
+        ChatBubble(vm, from?.username ?: "Bilinmeyen", from?.groupColor, from?.avatar ?: "", from?.uid ?: 0, mine, mybbDate(m.dateline)) {
+            BBText(m.message)
+        }
+        if (m.folder == 2 && m.receipt) m.recipients.forEach { r ->
+            val rb = m.readBy.find { it.uid == r.uid }
+            IcText(if (rb != null) Ic.MailSeen else Ic.Clock, if (rb != null) "${r.username} okudu · ${mybbDate(rb.readAt)}" else "${r.username} henüz okumadı",
+                fontSize = 11.sp, color = cs.onSurfaceVariant, modifier = Modifier.align(Alignment.End))
+        }
+        sent.forEach { t -> ChatBubble(vm, vm.me?.second ?: "", null, vm.myProfile?.avatar.orEmpty(), vm.me?.first ?: 0, true, "şimdi") { BBText(t) } }
+        // eylem çipleri (Android Material çipleri)
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            androidx.compose.material3.AssistChip(onClick = onDelete, label = { Text(if (m.folder == 4) "Kalıcı sil" else "Sil") },
+                leadingIcon = { Icon(Ic.Delete, null, Modifier.size(18.dp), tint = cs.error) }, shape = androidx.compose.foundation.shape.CircleShape)
+            androidx.compose.material3.AssistChip(onClick = onMove, label = { Text("Taşı") },
+                leadingIcon = { Icon(Ic.Folder, null, Modifier.size(18.dp)) }, shape = androidx.compose.foundation.shape.CircleShape)
+            androidx.compose.material3.AssistChip(onClick = {
+                val subj = if (m.subject.startsWith("Fw:", true)) m.subject else "Fw: ${m.subject}"
+                vm.go(Screen.PmCompose(subject = subj, body = quoteFor(from?.username ?: "", m.message)))
+            }, label = { Text("İlet") }, leadingIcon = { Icon(Ic.Share, null, Modifier.size(18.dp)) }, shape = androidx.compose.foundation.shape.CircleShape)
+            if (m.folder != 2 && from != null) androidx.compose.material3.AssistChip(onClick = {
+                val subj = if (m.subject.startsWith("RE:", true)) m.subject else "RE: ${m.subject}"
+                vm.go(Screen.PmCompose(to = from.username, subject = subj, body = quoteFor(from.username, m.message)))
+            }, label = { Text("Alıntıyla yanıtla") }, leadingIcon = { Icon(Ic.Quote, null, Modifier.size(18.dp)) }, shape = androidx.compose.foundation.shape.CircleShape)
+        }
+        // hızlı yanıt: sohbet giriş kutusu + gönder düğmesi
+        if (m.folder != 2 && from != null) {
+            vm.pmError?.let { Text(it, color = cs.error, fontSize = 13.sp) }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it }, placeholder = { Text("${from.username} kişisine yanıt yaz…") },
+                    shape = androidx.compose.foundation.shape.RoundedCornerShape(28.dp), maxLines = 5,
+                    modifier = Modifier.weight(1f),
+                )
+                androidx.compose.material3.FilledIconButton(
+                    enabled = text.isNotBlank() && !vm.pmBusy, modifier = Modifier.size(52.dp),
+                    onClick = {
+                        val body = text.trim()
+                        val subj = if (m.subject.startsWith("RE:", true)) m.subject else "RE: ${m.subject}"
+                        vm.sendPm(from.username, subj, body) { sent = sent + body; text = "" }
+                    },
+                ) { if (vm.pmBusy) androidx.compose.material3.CircularProgressIndicator(Modifier.size(20.dp), strokeWidth = 2.dp) else Icon(Ic.Send, "Gönder") }
+            }
+        }
+    }
+}
+
+/** Sohbet balonu: karşı taraf solda gri cam, sen sağda vurgu renginde */
+@Composable
+private fun ChatBubble(vm: ForumViewModel, name: String, color: String?, avatar: String, uid: Int, mine: Boolean, time: String, content: @Composable () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val shape = if (mine) androidx.compose.foundation.shape.RoundedCornerShape(26.dp, 6.dp, 26.dp, 26.dp)
+    else androidx.compose.foundation.shape.RoundedCornerShape(6.dp, 26.dp, 26.dp, 26.dp)
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start, verticalAlignment = Alignment.Top) {
+        if (!mine) { Box(Modifier.clickable(enabled = uid > 0) { vm.go(Screen.Profile(uid)) }) { Avatar(name, color, size = 34, url = avatar) }; Spacer(Modifier.width(8.dp)) }
+        Column(Modifier.fillMaxWidth(0.86f), horizontalAlignment = if (mine) Alignment.End else Alignment.Start) {
+            if (!mine) UserName(name, color, size = 12)
+            Column(Modifier.clip(shape)
+                .background(if (mine) cs.primary.copy(alpha = 0.34f) else cs.surfaceContainerHigh.copy(alpha = 0.66f))
+                .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.18f), Color.White.copy(alpha = 0.02f))), shape)
+                .padding(horizontal = 14.dp, vertical = 11.dp)) { content() }
+            Text(time, fontSize = 10.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
         }
     }
 }

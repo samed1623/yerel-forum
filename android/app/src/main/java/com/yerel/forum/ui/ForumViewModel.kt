@@ -106,10 +106,13 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var screen by mutableStateOf<Screen>(Screen.Index); private set
     val canGoBack get() = backStack.isNotEmpty()
 
-    fun go(to: Screen) { backStack.add(screen); screen = to; onEnter(to) }
-    fun replace(to: Screen) { screen = to; onEnter(to) }
-    fun back() { if (backStack.isNotEmpty()) { screen = backStack.removeAt(backStack.lastIndex); onEnter(screen, refresh = false) } }
-    fun resetTo(to: Screen) { backStack.clear(); screen = to; onEnter(to) }
+    /** Son gezinme geri yönde miydi (ekran geçiş animasyonu yönü için) */
+    var navBack by mutableStateOf(false); private set
+
+    fun go(to: Screen) { navBack = false; backStack.add(screen); screen = to; onEnter(to) }
+    fun replace(to: Screen) { navBack = false; screen = to; onEnter(to) }
+    fun back() { if (backStack.isNotEmpty()) { navBack = true; screen = backStack.removeAt(backStack.lastIndex); onEnter(screen, refresh = false) } }
+    fun resetTo(to: Screen) { navBack = backStack.isNotEmpty(); backStack.clear(); screen = to; onEnter(to) }
 
     private fun onEnter(s: Screen, refresh: Boolean = true) {
         when (s) {
@@ -741,7 +744,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun loadPm(pmid: Int) = load({ pmRead = it }, Load()) { it.pm(pmid) }
     fun clearPmError() { pmError = null }
 
-    fun sendPm(to: String, subject: String, message: String, receipt: Boolean = false, draftId: Int = 0) {
+    fun sendPm(to: String, subject: String, message: String, receipt: Boolean = false, draftId: Int = 0, onSent: (() -> Unit)? = null) {
         val api = api() ?: return
         pmBusy = true; pmError = null
         viewModelScope.launch {
@@ -749,7 +752,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 api.sendPm(to.trim(), subject.trim(), message.trim(), receipt, draftId)
                 pmBusy = false
                 notice = "Mesaj gönderildi"
-                replace(Screen.PmList(2))
+                if (onSent != null) onSent() else replace(Screen.PmList(2))
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
@@ -1062,6 +1065,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     fun setLook(theme: AppTheme, dynamic: Boolean) { viewModelScope.launch { store.saveLook(theme, dynamic) } }
     fun setBubble(on: Boolean) { viewModelScope.launch { store.saveBubble(on) } }
+    fun setHaptics(on: Boolean) { viewModelScope.launch { store.saveHaptics(on) } }
+    fun setBackground(mode: String, bump: Boolean = false) { viewModelScope.launch { store.saveBackground(mode, bump) } }
     fun setFena(accent: com.yerel.forum.data.Accent, dark: Boolean) { viewModelScope.launch { store.saveFena(accent, dark) } }
 
     // ---------------- uygulama içi güncelleme ----------------

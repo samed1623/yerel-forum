@@ -52,13 +52,13 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
     val d = s.data?.takeIf { it.fid == fid }
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
-        PullToRefreshBox(
+        RefreshBox(
             isRefreshing = s.loading && d != null,
             onRefresh = { vm.loadForum(fid, d?.page ?: 1) },
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + LocalNavOverlay.current),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = LocalTopOverlay.current, bottom = 24.dp + LocalNavOverlay.current),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             ) {

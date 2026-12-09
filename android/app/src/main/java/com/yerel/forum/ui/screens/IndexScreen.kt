@@ -43,9 +43,9 @@ fun IndexScreen(vm: ForumViewModel) {
     val s = vm.index
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
-        PullToRefreshBox(isRefreshing = s.loading && s.data != null, onRefresh = vm::loadIndex, modifier = Modifier.weight(1f)) {
+        RefreshBox(isRefreshing = s.loading && s.data != null, onRefresh = vm::loadIndex, modifier = Modifier.weight(1f)) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + LocalNavOverlay.current),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp + LocalTopOverlay.current, bottom = 12.dp + LocalNavOverlay.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             ) {

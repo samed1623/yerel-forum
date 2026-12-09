@@ -11,6 +11,7 @@ import androidx.compose.material.icons.automirrored.rounded.Forward
 import androidx.compose.material.icons.automirrored.rounded.Login
 import androidx.compose.material.icons.automirrored.rounded.Logout
 import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.Send
 import androidx.compose.material.icons.automirrored.rounded.Article
 import androidx.compose.material.icons.automirrored.rounded.Chat
 import androidx.compose.material.icons.outlined.CalendarMonth
@@ -193,6 +194,7 @@ object Ic {
     val MailRead = Icons.Rounded.Drafts
     val MailSeen = Icons.Rounded.MarkEmailRead
     val Share = Icons.AutoMirrored.Rounded.Forward
+    val Send = Icons.AutoMirrored.Rounded.Send
     val News = Icons.Rounded.Newspaper
     val Megaphone = Icons.Rounded.Campaign
 

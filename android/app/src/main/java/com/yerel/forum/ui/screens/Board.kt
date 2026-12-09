@@ -31,6 +31,9 @@ import com.yerel.forum.ui.LocalBackdrop
 import com.yerel.forum.ui.animatedBubbleColor
 import com.yerel.forum.ui.theme.LocalBubble
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.Brush
 import com.yerel.forum.ui.IcText
@@ -215,6 +218,8 @@ fun RowDivider() = Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).heigh
 /** Üst çubuk: geri, forum adı, bildirim, ayarlar ve avatar */
 @Composable
 fun BoardHeader(vm: ForumViewModel) {
+    // Balon stilinde üst çubuğu MainActivity yüzen cam olarak çizer
+    if (LocalBubble.current && LocalChrome.current != null) return
     val b = board
     val cs = MaterialTheme.colorScheme
     val me = vm.me
@@ -250,6 +255,22 @@ fun BoardHeader(vm: ForumViewModel) {
             }
         }
     }
+}
+
+/** Aşağı çekip yenileme; gösterge yüzen cam üst çubuğun altında görünür */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+fun RefreshBox(isRefreshing: Boolean, onRefresh: () -> Unit, modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) {
+    val st = androidx.compose.material3.pulltorefresh.rememberPullToRefreshState()
+    val top = LocalTopOverlay.current
+    androidx.compose.material3.pulltorefresh.PullToRefreshBox(
+        isRefreshing = isRefreshing, onRefresh = onRefresh, modifier = modifier, state = st,
+        indicator = {
+            androidx.compose.material3.pulltorefresh.PullToRefreshDefaults.Indicator(
+                state = st, isRefreshing = isRefreshing, modifier = Modifier.align(Alignment.TopCenter).padding(top = top))
+        },
+        content = content,
+    )
 }
 
 /** Gezinti yolu: Forum › Kategori › Forum (hap şeklinde çipler) */
@@ -356,15 +377,51 @@ fun BottomNav(vm: ForumViewModel) {
     var menu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val s = vm.screen
     if (LocalBubble.current) {
-        // iOS × Android 17: ekranın altında yüzen cam kapsül; seçili sekme yaylı baloncukla vurgulanır
-        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)) {
-            Row(Modifier.fillMaxWidth().height(66.dp).liquidGlass(LocalBackdrop.current, CircleShape).padding(5.dp),
-                horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                BubbleNavItem("Ana Sayfa", Ic.Home, Ic.HomeOutlined, s == Screen.Index) { vm.resetTo(Screen.Index) }
-                BubbleNavItem("Yeni", Ic.New, Ic.NewOutlined, s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
-                BubbleNavItem("Mesajlar", Ic.Mail, Ic.MailOutlined, s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
-                BubbleNavItem("Ara", Ic.Search, Ic.SearchOutlined, s == Screen.Search) { vm.go(Screen.Search) }
-                BubbleNavItem("Menü", Ic.Menu, Ic.MenuOutlined, menu) { menu = true }
+        // iOS × Android 17: ekranın altında yüzen sıvı cam kapsül. Seçili sekmenin baloncuğu bir sekmeden
+        // diğerine akarak (önce ön kenarı, sonra arka kenarı yetişerek) kayar. Aşağı kaydırınca çubuk gizlenir.
+        val chrome = LocalChrome.current
+        val hide by androidx.compose.animation.core.animateFloatAsState(
+            if (chrome?.navHidden == true && !menu) 1f else 0f,
+            androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f), label = "çubuk")
+        val sel = when {
+            menu -> 4
+            s == Screen.Index -> 0
+            s is Screen.Latest -> 1
+            s is Screen.PmList || s is Screen.PmRead -> 2
+            s == Screen.Search -> 3
+            else -> -1
+        }
+        val haptic = com.yerel.forum.ui.rememberHaptic()
+        Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)
+            .graphicsLayer { translationY = hide * 130.dp.toPx(); alpha = 1f - hide * 0.6f }) {
+            androidx.compose.foundation.layout.BoxWithConstraints(
+                Modifier.fillMaxWidth().height(66.dp).liquidGlass(LocalBackdrop.current, CircleShape).padding(5.dp),
+            ) {
+                val step = maxWidth / 5
+                var prev by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(sel) }
+                val right = sel >= prev
+                val fast = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.62f, stiffness = 900f)
+                val slow = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.7f, stiffness = 260f)
+                val target = if (sel >= 0) sel else prev.coerceAtLeast(0)
+                val left by androidx.compose.animation.core.animateDpAsState(step * target, if (right) slow else fast, label = "sol")
+                val rightEdge by androidx.compose.animation.core.animateDpAsState(step * (target + 1), if (right) fast else slow, label = "sağ")
+                val shown by androidx.compose.animation.core.animateFloatAsState(if (sel >= 0) 1f else 0f, label = "görün")
+                androidx.compose.runtime.SideEffect { if (sel >= 0) prev = sel }
+                // akan baloncuk
+                Box(Modifier.offset(x = left).width(rightEdge - left).fillMaxHeight()
+                    .graphicsLayer { alpha = shown; scaleY = 0.85f + 0.15f * shown }
+                    .clip(CircleShape)
+                    .background(Brush.verticalGradient(listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.34f), MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))))
+                    .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape))
+                Row(Modifier.fillMaxSize()) {
+                    val tap: (() -> Unit) -> () -> Unit = { f -> { haptic(false); f() } }
+                    BubbleNavItem("Ana Sayfa", Ic.Home, Ic.HomeOutlined, sel == 0, onClick = tap { vm.resetTo(Screen.Index) })
+                    BubbleNavItem("Yeni", Ic.New, Ic.NewOutlined, sel == 1, onClick = tap { vm.go(Screen.Latest(if (me != null) "new" else "today")) })
+                    BubbleNavItem("Mesajlar", Ic.Mail, Ic.MailOutlined, sel == 2, badge = vm.unreadPms, onClick = tap { vm.go(if (me != null) Screen.PmList() else Screen.Login()) })
+                    BubbleNavItem("Ara", Ic.Search, Ic.SearchOutlined, sel == 3, onClick = tap { vm.go(Screen.Search) })
+                    BubbleNavItem("Menü", Ic.Menu, Ic.MenuOutlined, sel == 4, onClick = tap { menu = true })
+                }
             }
         }
     } else androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface,
@@ -375,7 +432,11 @@ fun BottomNav(vm: ForumViewModel) {
         NavItem("Ara", Ic.Search, Ic.SearchOutlined, s == Screen.Search) { vm.go(Screen.Search) }
         NavItem("Menü", Ic.Menu, Ic.MenuOutlined, menu) { menu = true }
     }
-    if (menu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
+    if (menu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { menu = false },
+        containerColor = if (LocalBubble.current) MaterialTheme.colorScheme.surfaceContainerLow.copy(alpha = 0.86f) else MaterialTheme.colorScheme.surfaceContainerLow,
+        shape = RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp),
+        modifier = if (LocalBubble.current) Modifier.androidBorder(RoundedCornerShape(topStart = 36.dp, topEnd = 36.dp)) else Modifier) {
+        if (LocalBubble.current) GlassScrim()
         val go: (Screen) -> Unit = { menu = false; vm.go(it) }
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
             if (me != null) {
@@ -427,10 +488,9 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, i
 @Composable
 private fun androidx.compose.foundation.layout.RowScope.BubbleNavItem(label: String, icon: ImageVector, iconOff: ImageVector, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
     val cs = MaterialTheme.colorScheme
-    val bg = animatedBubbleColor(selected, cs.primary.copy(alpha = 0.22f), Color.Transparent)
     val fg = animatedBubbleColor(selected, cs.primary, cs.onSurfaceVariant)
     Column(
-        Modifier.weight(1f).fillMaxHeight().clip(CircleShape).background(bg).bubbleClick(pressedScale = 0.88f, onClick = onClick),
+        Modifier.weight(1f).fillMaxHeight().clip(CircleShape).clickable(onClick = onClick),
         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
     ) {
         BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) {

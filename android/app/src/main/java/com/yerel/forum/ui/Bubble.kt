@@ -26,6 +26,9 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.yerel.forum.ui.theme.LocalBubble
+import android.view.HapticFeedbackConstants
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.platform.LocalView
 
 /*
  * Balon stili (iOS × Android 17) yardımcıları:
@@ -33,11 +36,25 @@ import com.yerel.forum.ui.theme.LocalBubble
  *  - glass: yarı saydam "cam" yüzey + üstten ışık alan ince kenar + yumuşak gölge
  */
 
+/** Titreşim ayarı (Ayarlar → Görünüm → Titreşim) */
+val LocalHaptics = staticCompositionLocalOf { true }
+
+/** Hafif "tık" titreşimi; ayar kapalıysa hiçbir şey yapmaz. [long] uzun basma için daha belirgin */
+@Composable
+fun rememberHaptic(): (long: Boolean) -> Unit {
+    val view = LocalView.current
+    val on = LocalHaptics.current
+    return remember(view, on) {
+        { long -> if (on) view.performHapticFeedback(if (long) HapticFeedbackConstants.LONG_PRESS else HapticFeedbackConstants.KEYBOARD_TAP) }
+    }
+}
+
 /** Yaylı dokunma: basılıyken %95'e küçülür, bırakınca zıplayarak geri gelir */
 fun Modifier.bubbleClick(enabled: Boolean = true, pressedScale: Float = 0.95f, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val bubble = LocalBubble.current
+    val haptic = rememberHaptic()
     val scale by animateFloatAsState(
         targetValue = if (pressed && bubble) pressedScale else 1f,
         animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
@@ -45,7 +62,7 @@ fun Modifier.bubbleClick(enabled: Boolean = true, pressedScale: Float = 0.95f, o
     )
     this
         .graphicsLayer { scaleX = scale; scaleY = scale }
-        .clickable(interactionSource = source, indication = LocalIndication.current, enabled = enabled, onClick = onClick)
+        .clickable(interactionSource = source, indication = LocalIndication.current, enabled = enabled) { haptic(false); onClick() }
 }
 
 /** Cam yüzey: koyu temada hafif aydınlık, açık temada beyazımsı; üst kenarı parlak */

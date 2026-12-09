@@ -45,6 +45,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.yerel.forum.ui.ForumViewModel
@@ -122,7 +125,15 @@ class MainActivity : ComponentActivity() {
                     if (settings == null) return@Surface // ayarlar okunuyor (birkaç ms)
                     com.yerel.forum.ui.screens.DateStyle.relative = settings?.relativeDates == true
 
-                    BackHandler(enabled = vm.canGoBack) { vm.back() }
+                    // Android'in tahmini geri hareketi: kenardan kaydırırken sayfa küçülür, köşeleri yuvarlanır
+                    var backProg by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
+                    var backFromLeft by remember { mutableStateOf(true) }
+                    androidx.activity.compose.PredictiveBackHandler(enabled = vm.canGoBack) { events ->
+                        try {
+                            events.collect { e -> backProg = e.progress; backFromLeft = e.swipeEdge == androidx.activity.BackEventCompat.EDGE_LEFT }
+                            vm.back()
+                        } finally { backProg = 0f }
+                    }
 
                     if (demoRequested.value) LaunchedEffect(Unit) { vm.useDemo(); demoRequested.value = false }
 
@@ -160,23 +171,53 @@ class MainActivity : ComponentActivity() {
                     val showNav = !ime && sc !is Screen.NewThread && sc !is Screen.PmCompose && sc !is Screen.EditPost && sc !is Screen.Login
                     val bubble = s.bubble
                     val backdrop = com.yerel.forum.ui.rememberBackdrop()
+                    val chrome = remember { com.yerel.forum.ui.screens.Chrome() }
+                    LaunchedEffect(vm.screen) { chrome.reset() }
+                    val density = androidx.compose.ui.platform.LocalDensity.current
+                    val scrollLink = remember(density) { chrome.connection(with(density) { com.yerel.forum.ui.screens.LargeTitleHeight.toPx() }) }
+                    val topOverlay = if (bubble) com.yerel.forum.ui.screens.topOverlayHeight() else 0.dp
+                    val scrimBlur by androidx.compose.animation.core.animateDpAsState(if (bubble && chrome.scrims > 0) 18.dp else 0.dp, label = "bulanık")
                     // Balon stilinde alt çubuk içeriğin ÜSTÜNDE yüzer; içerik altından kayar ve camda bulanık görünür
                     val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
                     val overlay = if (bubble && showNav) 92.dp + navInset else 0.dp
                     androidx.compose.runtime.CompositionLocalProvider(
                         com.yerel.forum.ui.LocalBackdrop provides (if (bubble) backdrop else null),
                         com.yerel.forum.ui.screens.LocalNavOverlay provides overlay,
+                        com.yerel.forum.ui.screens.LocalTopOverlay provides topOverlay,
+                        com.yerel.forum.ui.screens.LocalChrome provides (if (bubble) chrome else null),
+                        com.yerel.forum.ui.LocalHaptics provides s.haptics,
                     ) {
                     Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxWidth().then(
                         if (showNav) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)
+                        .then(if (bubble) Modifier.nestedScroll(scrollLink) else Modifier)
+                        .then(if (scrimBlur > 0.dp) Modifier.blur(scrimBlur) else Modifier)
                         .then(if (bubble) com.yerel.forum.ui.backdropSourceModifier(backdrop) else Modifier)) {
-                    if (bubble) com.yerel.forum.ui.GlassBackdrop()
+                    if (bubble) com.yerel.forum.ui.GlassBackdrop(s.background, s.backgroundVer)
                     AnimatedContent(
                         targetState = vm.screen,
-                        transitionSpec = { (slideInHorizontally { it / 6 } + fadeIn()) togetherWith fadeOut() },
+                        transitionSpec = {
+                            val sp = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.78f, stiffness = 320f)
+                            when {
+                                !bubble -> (slideInHorizontally { it / 6 } + fadeIn()) togetherWith fadeOut()
+                                // geri: önceki sayfa arkadan büyüyerek gelir, çıkan sayfa küçülerek kaybolur
+                                vm.navBack -> (androidx.compose.animation.scaleIn(sp, initialScale = 1.05f) + fadeIn(androidx.compose.animation.core.tween(200))) togetherWith
+                                    (androidx.compose.animation.scaleOut(sp, targetScale = 0.9f) + fadeOut(androidx.compose.animation.core.tween(160)))
+                                // ileri: dokunulan kart büyüyüp sayfaya dönüşür gibi (yaylı) + Android'deki gibi hafif yandan kayma
+                                else -> (androidx.compose.animation.scaleIn(sp, initialScale = 0.88f) + slideInHorizontally { it / 12 } + fadeIn(androidx.compose.animation.core.tween(220))) togetherWith
+                                    (androidx.compose.animation.scaleOut(sp, targetScale = 1.04f) + fadeOut(androidx.compose.animation.core.tween(160)))
+                            }
+                        },
                         label = "ekran",
+                        modifier = Modifier.graphicsLayer {
+                            val p = backProg
+                            if (p > 0f) {
+                                scaleX = 1f - 0.1f * p; scaleY = 1f - 0.1f * p
+                                translationX = (if (backFromLeft) 1f else -1f) * 24.dp.toPx() * p
+                                shape = androidx.compose.foundation.shape.RoundedCornerShape(32.dp * p); clip = true
+                            }
+                        },
                     ) { screen ->
                         when (screen) {
                             Screen.Index -> IndexScreen(vm)
@@ -214,6 +255,7 @@ class MainActivity : ComponentActivity() {
                     }
                     if (showNav && !bubble) com.yerel.forum.ui.screens.BottomNav(vm)
                     }
+                    if (bubble) Box(Modifier.align(Alignment.TopCenter)) { com.yerel.forum.ui.screens.GlassTopBar(vm, chrome) }
                     if (showNav && bubble) Box(Modifier.align(Alignment.BottomCenter)) { com.yerel.forum.ui.screens.BottomNav(vm) }
                     }
                     }
