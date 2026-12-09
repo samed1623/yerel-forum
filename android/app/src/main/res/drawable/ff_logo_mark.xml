@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- forumfena.com ForumFena M3 Zero logosu (logo.svg'deki F işareti) -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="36dp" android:height="40dp" android:viewportWidth="145" android:viewportHeight="162">
+    <group android:translateX="-12" android:translateY="-12">
+        <path android:pathData="M85,15 L85,35 A50,50 0 0,0 35,85 L15,85 L15,100 L37,100 A50,50 0 0,0 52,130 L38,144 L49,155 L63,141 A50,50 0 0,0 85,150 L85,170 L100,170 L100,135 A35,35 0 0,1 65,100 L65,85 A35,35 0 0,1 100,50 L100,15 Z">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="15" android:startY="15" android:endX="100" android:endY="170">
+                    <item android:offset="0" android:color="#FF38BDF8" /><item android:offset="1" android:color="#FF2563EB" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FFF8FAFC" android:pathData="M75,45 L135,45 L135,68 L98,68 L98,88 L128,88 L128,110 L98,110 L98,155 L75,155 Z" />
+        <path android:pathData="M145,56 m-9,0 a9,9 0 1,0 18,0 a9,9 0 1,0 -18,0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="linear" android:startX="136" android:startY="47" android:endX="154" android:endY="65">
+                    <item android:offset="0" android:color="#FFFB923C" /><item android:offset="1" android:color="#FFEA580C" />
+                </gradient>
+            </aapt:attr>
+        </path>
+        <path android:fillColor="#FF38BDF8" android:pathData="M138,99 m-7,0 a7,7 0 1,0 14,0 a7,7 0 1,0 -14,0" />
+        <path android:strokeWidth="6" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:strokeColor="#FFF97316"
+            android:pathData="M112,125 L142,125 L142,145" />
+        <path android:fillColor="#FFF97316" android:pathData="M142,148 m-6,0 a6,6 0 1,0 12,0 a6,6 0 1,0 -12,0" />
+    </group>
+</vector>

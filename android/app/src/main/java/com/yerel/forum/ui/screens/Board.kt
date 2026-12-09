@@ -36,6 +36,7 @@ import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.luminance
 import com.yerel.forum.ui.IcText
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
@@ -411,8 +412,7 @@ fun BottomNav(vm: ForumViewModel) {
                 Box(Modifier.offset(x = left).width(rightEdge - left).fillMaxHeight()
                     .graphicsLayer { alpha = shown; scaleY = 0.85f + 0.15f * shown }
                     .clip(CircleShape)
-                    .background(Brush.verticalGradient(listOf(
-                        MaterialTheme.colorScheme.primary.copy(alpha = 0.34f), MaterialTheme.colorScheme.primary.copy(alpha = 0.18f))))
+                    .background(Brush.linearGradient(com.yerel.forum.ui.theme.LocalBrand.current.grad.map { it.copy(alpha = 0.36f) }))
                     .border(1.dp, Color.White.copy(alpha = 0.16f), CircleShape))
                 Row(Modifier.fillMaxSize()) {
                     val tap: (() -> Unit) -> () -> Unit = { f -> { haptic(false); f() } }
@@ -534,10 +534,13 @@ fun GuestWelcome(vm: ForumViewModel) {
     if (vm.me != null) return
     val cs = MaterialTheme.colorScheme
     androidx.compose.material3.Surface(color = cs.primaryContainer, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
+        // sitedeki gibi hero görseli + gradyan kaplama
+        Box {
+        androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.yerel.forum.R.drawable.ff_hero_bg), null,
+            contentScale = ContentScale.Crop, modifier = Modifier.matchParentSize())
+        Box(Modifier.matchParentSize().background(Brush.horizontalGradient(listOf(cs.background.copy(alpha = 0.92f), cs.background.copy(alpha = 0.45f)))))
         Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary), contentAlignment = Alignment.Center) {
-                Icon(Ic.Sparkle, null, tint = cs.onPrimary, modifier = Modifier.size(26.dp))
-            }
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(logoRes()), "Forum FENA", Modifier.size(52.dp))
             Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin", color = cs.onPrimaryContainer, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
             Text(boardTagline(vm), color = cs.onSurfaceVariant, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -545,5 +548,10 @@ fun GuestWelcome(vm: ForumViewModel) {
                 OutlinedButton(onClick = { vm.go(Screen.Login()) }) { Text("Giriş Yap") }
             }
         }
+        }
     }
 }
+
+/** Temaya göre sitenin F logosu (koyu zeminde beyaz F, açıkta koyu F) */
+@Composable
+fun logoRes(): Int = if (MaterialTheme.colorScheme.background.luminance() < 0.5f) com.yerel.forum.R.drawable.ff_logo_mark else com.yerel.forum.R.drawable.ff_logo_mark_light

@@ -225,6 +225,57 @@ private fun onAccent(c: Color) = if (c.red * 0.299f + c.green * 0.587f + c.blue 
 /** Vurgu rengini zemine karıştırarak tonal kap rengi üretir (M3 "container") */
 private fun tone(accent: Color, over: Color, amount: Float) = accent.copy(alpha = amount).compositeOver(over)
 
+// ================= ForumFena M3 Zero: sitenin gerçek renkleri (ffm3.css'ten birebir) =================
+private class SiteSurface(
+    bg: Long, lowest: Long, low: Long, surface: Long, high: Long, highest: Long,
+    onSurface: Long, onSurfaceVar: Long, outline: Long, error: Long, errorContainer: Long, success: Long, warning: Long,
+) {
+    val bg = Color(bg); val lowest = Color(lowest); val low = Color(low); val surface = Color(surface); val high = Color(high); val highest = Color(highest)
+    val onSurface = Color(onSurface); val onSurfaceVar = Color(onSurfaceVar); val outline = Color(outline)
+    val error = Color(error); val errorContainer = Color(errorContainer); val success = Color(success); val warning = Color(warning)
+}
+private class SiteAccent(
+    primary: Long, vivid: Long, accent2: Long, onPrimary: Long, primaryContainer: Long, onPrimaryContainer: Long,
+    secondary: Long, secondaryContainer: Long, onSecondaryContainer: Long,
+    tertiary: Long, onTertiary: Long, tertiaryContainer: Long, onTertiaryContainer: Long,
+    mesh1: Long, mesh2: Long, mesh3: Long, grad1: Long, grad2: Long,
+) {
+    val primary = Color(primary); val vivid = Color(vivid); val accent2 = Color(accent2); val onPrimary = Color(onPrimary)
+    val primaryContainer = Color(primaryContainer); val onPrimaryContainer = Color(onPrimaryContainer)
+    val secondary = Color(secondary); val secondaryContainer = Color(secondaryContainer); val onSecondaryContainer = Color(onSecondaryContainer)
+    val tertiary = Color(tertiary); val onTertiary = Color(onTertiary); val tertiaryContainer = Color(tertiaryContainer); val onTertiaryContainer = Color(onTertiaryContainer)
+    val mesh = listOf(Color(mesh1), Color(mesh2), Color(mesh3)); val grad = listOf(Color(grad1), Color(grad2))
+}
+
+private val SiteDarkSurface = SiteSurface(0xFF0B0E17, 0xFF070910, 0xFF111625, 0xFF171D30, 0xFF1F2740, 0xFF293352, 0xFFF2F5FF, 0xFFB6C0DB, 0xFF7C89AB, 0xFFFF7B8A, 0xFF5C1422, 0xFF34D399, 0xFFFBBF24)
+private val SiteDarkCobalt = SiteAccent(0xFF60A5FA, 0xFF3B82F6, 0xFF22D3EE, 0xFF041937, 0xFF1B3668, 0xFFDBEAFE, 0xFF93C5FD, 0xFF223052, 0xFFE0EDFF, 0xFFC084FC, 0xFF290E47, 0xFF42206B, 0xFFF3E8FF, 0x383B82F6, 0x2906B6D4, 0x248B5CF6, 0xFF3B82F6, 0xFF06B6D4)
+private val SiteDarkViolet = SiteAccent(0xFFC4B5FD, 0xFF8B5CF6, 0xFFEC4899, 0xFF1F0A4D, 0xFF3D2478, 0xFFF1EAFF, 0xFFD8B4FE, 0xFF332559, 0xFFF3E8FF, 0xFFF472B6, 0xFF4A0D2E, 0xFF631942, 0xFFFCE7F3, 0x3D8B5CF6, 0x2BEC4899, 0x243B82F6, 0xFF8B5CF6, 0xFFEC4899)
+private val SiteDarkEmerald = SiteAccent(0xFF5EEAD4, 0xFF14B8A6, 0xFF10B981, 0xFF022C22, 0xFF0F4C46, 0xFFCCFBF1, 0xFF6EE7B7, 0xFF153C38, 0xFFD1FAE5, 0xFF38BDF8, 0xFF082F49, 0xFF0C4A6E, 0xFFE0F2FE, 0x3810B981, 0x2B06B6D4, 0x213B82F6, 0xFF10B981, 0xFF06B6D4)
+private val SiteDarkCoral = SiteAccent(0xFFFDA4AF, 0xFFF43F5E, 0xFFFB923C, 0xFF4C0519, 0xFF6E152C, 0xFFFFE4E6, 0xFFFECDD3, 0xFF4F1D2A, 0xFFFFE4E6, 0xFFFDBA74, 0xFF431407, 0xFF692711, 0xFFFFEDD5, 0x38F43F5E, 0x29F97316, 0x24A855F7, 0xFFF43F5E, 0xFFF97316)
+private val SiteDarkGold = SiteAccent(0xFFFCD34D, 0xFFF59E0B, 0xFFF97316, 0xFF3B1C00, 0xFF5C3703, 0xFFFEF3C7, 0xFFFDE68A, 0xFF4A3210, 0xFFFEF3C7, 0xFFFB7185, 0xFF4C0519, 0xFF631626, 0xFFFFE4E6, 0x38F59E0B, 0x29F97316, 0x1FEC4899, 0xFFF59E0B, 0xFFEF4444)
+private val SiteLightSurface = SiteSurface(0xFFF3F6FF, 0xFFFFFFFF, 0xFFFFFFFF, 0xFFF7F9FF, 0xFFEBF0FC, 0xFFDFE7FA, 0xFF0F172A, 0xFF475569, 0xFF64748B, 0xFFE11D48, 0xFFFFE4E6, 0xFF059669, 0xFFB45309)
+private val SiteLightCobalt = SiteAccent(0xFF2563EB, 0xFF2563EB, 0xFF0891B2, 0xFFFFFFFF, 0xFFDBEAFE, 0xFF1E3A8A, 0xFF3B82F6, 0xFFE0ECFF, 0xFF172554, 0xFF7C3AED, 0xFFFFFFFF, 0xFFEDE9FE, 0xFF3B0764, 0x243B82F6, 0x1C06B6D4, 0x178B5CF6, 0xFF2563EB, 0xFF0891B2)
+private val SiteLightViolet = SiteAccent(0xFF7C3AED, 0xFF7C3AED, 0xFFDB2777, 0xFFFFFFFF, 0xFFEDE9FE, 0xFF3B0764, 0xFF6D28D9, 0xFFF3E8FF, 0xFF2E1065, 0xFFDB2777, 0xFFFFFFFF, 0xFFFCE7F3, 0xFF500724, 0x268B5CF6, 0x1CEC4899, 0x173B82F6, 0xFF7C3AED, 0xFFDB2777)
+private val SiteLightEmerald = SiteAccent(0xFF0D9488, 0xFF0D9488, 0xFF059669, 0xFFFFFFFF, 0xFFCCFBF1, 0xFF134E4A, 0xFF059669, 0xFFD1FAE5, 0xFF064E3B, 0xFF0284C7, 0xFFFFFFFF, 0xFFE0F2FE, 0xFF0C4A6E, 0x2410B981, 0x1C06B6D4, 0x142563EB, 0xFF059669, 0xFF0891B2)
+private val SiteLightCoral = SiteAccent(0xFFE11D48, 0xFFE11D48, 0xFFEA580C, 0xFFFFFFFF, 0xFFFFE4E6, 0xFF881337, 0xFFBE123C, 0xFFFFE4E6, 0xFF4C0519, 0xFFEA580C, 0xFFFFFFFF, 0xFFFFEDD5, 0xFF7C2D12, 0x24F43F5E, 0x1AF97316, 0x148B5CF6, 0xFFE11D48, 0xFFEA580C)
+private val SiteLightGold = SiteAccent(0xFFD97706, 0xFFD97706, 0xFFDC2626, 0xFFFFFFFF, 0xFFFEF3C7, 0xFF78350F, 0xFFB45309, 0xFFFEF3C7, 0xFF451A03, 0xFFE11D48, 0xFFFFFFFF, 0xFFFFE4E6, 0xFF881337, 0x26F59E0B, 0x1AF97316, 0x14EC4899, 0xFFD97706, 0xFFE11D48)
+
+private fun siteAccent(a: com.yerel.forum.data.Accent, dark: Boolean): SiteAccent = when (a) {
+    com.yerel.forum.data.Accent.COBALT -> if (dark) SiteDarkCobalt else SiteLightCobalt
+    com.yerel.forum.data.Accent.VIOLET -> if (dark) SiteDarkViolet else SiteLightViolet
+    com.yerel.forum.data.Accent.EMERALD -> if (dark) SiteDarkEmerald else SiteLightEmerald
+    com.yerel.forum.data.Accent.CORAL -> if (dark) SiteDarkCoral else SiteLightCoral
+    com.yerel.forum.data.Accent.GOLD -> if (dark) SiteDarkGold else SiteLightGold
+}
+
+/** Markaya özgü ek renkler: sitenin gradyanı (--ff-grad), arka plan ışıkları (--ff-mesh-*), başarı/uyarı */
+@Immutable
+data class Brand(val grad: List<Color>, val mesh: List<Color>, val success: Color, val warning: Color)
+
+val LocalBrand = staticCompositionLocalOf {
+    Brand(listOf(Color(0xFF3B82F6), Color(0xFF06B6D4)), listOf(Color(0x383B82F6), Color(0x2906B6D4), Color(0x248B5CF6)), Color(0xFF34D399), Color(0xFFFBBF24))
+}
+
 /** Balon stili açık mı (iOS × Android 17 görünümü) */
 val LocalBubble = staticCompositionLocalOf { true }
 
@@ -240,8 +291,9 @@ private val BubbleShapes = Shapes(
 @Composable
 fun ForumTheme(
     accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent.COBALT, dark: Boolean = true,
-    bubble: Boolean = true, content: @Composable () -> Unit,
+    bubble: Boolean = true, site: Boolean = true, content: @Composable () -> Unit,
 ) {
+    if (site) { SiteTheme(accent, dark, bubble, content); return }
     val p = if (dark) FenaDark else FenaLight
     val a = Color(accent.argb)
     val onA = onAccent(a)
@@ -291,3 +343,45 @@ fun ForumTheme(
 
 /** Ekranlarda kısa erişim */
 val board: BoardColors @Composable get() = LocalBoard.current
+
+/** Sitenin ForumFena M3 Zero teması: ffm3.css'teki yüzeyler, 5 vurgu paleti (koyu/açık), gradyan ve ışıklar */
+@Composable
+private fun SiteTheme(accent: com.yerel.forum.data.Accent, dark: Boolean, bubble: Boolean, content: @Composable () -> Unit) {
+    val sf = if (dark) SiteDarkSurface else SiteLightSurface
+    val ac = siteAccent(accent, dark)
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    val scheme = base.copy(
+        primary = ac.primary, onPrimary = ac.onPrimary,
+        primaryContainer = ac.primaryContainer, onPrimaryContainer = ac.onPrimaryContainer, inversePrimary = ac.vivid,
+        secondary = ac.secondary, onSecondary = ac.onPrimary,
+        secondaryContainer = ac.secondaryContainer, onSecondaryContainer = ac.onSecondaryContainer,
+        tertiary = ac.tertiary, onTertiary = ac.onTertiary, tertiaryContainer = ac.tertiaryContainer, onTertiaryContainer = ac.onTertiaryContainer,
+        background = sf.bg, onBackground = sf.onSurface,
+        surface = sf.bg, onSurface = sf.onSurface,
+        surfaceVariant = sf.high, onSurfaceVariant = sf.onSurfaceVar,
+        surfaceTint = ac.primary, surfaceDim = sf.bg, surfaceBright = sf.highest,
+        surfaceContainerLowest = sf.lowest, surfaceContainerLow = sf.low, surfaceContainer = sf.surface,
+        surfaceContainerHigh = sf.high, surfaceContainerHighest = sf.highest,
+        outline = sf.outline, outlineVariant = sf.outline.copy(alpha = 0.3f).compositeOver(sf.bg),
+        error = sf.error, onError = Color.White, errorContainer = sf.errorContainer, onErrorContainer = sf.onSurface,
+        inverseSurface = if (dark) Color(0xFFEDF2FF) else Color(0xFF0F172A), inverseOnSurface = if (dark) Color(0xFF0E1320) else Color(0xFFF8FAFC),
+    )
+    val board = BoardColors(
+        header = Brush.verticalGradient(listOf(sf.bg, sf.bg)),
+        onHeader = sf.onSurface,
+        thead = Brush.verticalGradient(listOf(sf.surface, sf.surface)),
+        onThead = sf.onSurface,
+        tcat = if (bubble) sf.high.copy(alpha = 0.45f) else sf.high, onTcat = sf.onSurfaceVar,
+        trow1 = if (bubble) Color.Transparent else sf.surface, trow2 = if (bubble) Color.Transparent else sf.surface,
+        border = sf.outline.copy(alpha = 0.22f).compositeOver(sf.surface),
+        link = ac.primary,
+        sticky = ac.primaryContainer.copy(alpha = 0.5f).compositeOver(sf.surface),
+        star = if (dark) Color(0xFFFCD34D) else Color(0xFFD97706),
+        quoteBg = sf.high,
+        codeBg = sf.lowest,
+    )
+    val brand = Brand(ac.grad, ac.mesh, sf.success, sf.warning)
+    CompositionLocalProvider(LocalBoard provides board, LocalBubble provides bubble, LocalBrand provides brand) {
+        MaterialTheme(colorScheme = scheme, typography = FenaType, shapes = if (bubble) BubbleShapes else FenaShapes, content = content)
+    }
+}

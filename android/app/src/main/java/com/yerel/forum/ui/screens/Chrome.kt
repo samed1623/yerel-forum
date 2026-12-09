@@ -178,15 +178,21 @@ fun GlassTopBar(vm: ForumViewModel, chrome: Chrome) {
         }
         // Büyük başlık: kaydırınca yukarı kayıp sönerek kapanır
         Box(Modifier.fillMaxWidth().height(LargeTitleHeight * (1f - c) + 8.dp)) {
-            Column(Modifier.padding(horizontal = 20.dp).graphicsLayer {
+            Row(Modifier.padding(horizontal = 20.dp).graphicsLayer {
                 alpha = 1f - c; translationY = -24.dp.toPx() * c
                 scaleX = 1f - 0.12f * c; scaleY = 1f - 0.12f * c; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
             }) {
+                // ana sayfada sitenin F logosu
+                if (vm.screen == Screen.Index) {
+                    androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(logoRes()), null, Modifier.padding(end = 10.dp).size(34.dp, 38.dp))
+                }
+                Column {
                 androidx.compose.animation.Crossfade(title, animationSpec = androidx.compose.animation.core.tween(280), label = "büyük başlık") { t ->
                     Text(t, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, maxLines = 1,
                         overflow = TextOverflow.Ellipsis, color = cs.onSurface)
                 }
                 if (vm.isDemo && vm.screen == Screen.Index) Text("demo modu · sahte veriler", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                }
             }
         }
     }

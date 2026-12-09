@@ -108,7 +108,9 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         item { Breadcrumb(vm, d.breadcrumb, d.thread.subject) }
                         item {
                             TableBox(d.thread.subject,
-                                subtitle = "${d.thread.replies} yanıt · ${d.thread.views} gösterim" + if (d.thread.closed) " · Kilitli" else "") {
+                                subtitle = "${d.thread.replies} yanıt · ${d.thread.views} gösterim" +
+                                    (if (d.page == 1) d.posts.firstOrNull()?.let { " · ~${readMinutes(it.message)} dk okuma" } ?: "" else "") +
+                                    if (d.thread.closed) " · Kilitli" else "") {
                                 ThreadHeaderExtras(vm, d.thread)
                                 if (vm.me != null) Row(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp),
                                     horizontalArrangement = Arrangement.End) {
@@ -123,7 +125,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         if (vm.splitSel != null) item { SplitBar(vm, d.thread) }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         itemsIndexed(d.posts, key = { _, p -> p.pid }) { i, p ->
-                            PostBit(vm, p, number = (d.page - 1) * 20 + i + 1)
+                            PostBit(vm, p, number = (d.page - 1) * 20 + i + 1, opUid = d.thread.uid)
                         }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         item { QuickReply(vm, canReply = d.thread.canReply, closed = d.thread.closed) }
@@ -137,7 +139,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
 /** MyBB "postbit": yazar bilgisi + mesaj + düğmeler */
 @Composable
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
-private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
+private fun PostBit(vm: ForumViewModel, p: Post, number: Int, opUid: Int = 0) {
     val b = board
     val a = p.author
     // Engellenen üyenin mesajı: MyBB'deki gibi gizli, istenirse açılır
@@ -163,7 +165,7 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
                 Text(if (p.pid in sel) "Yeni konuya taşınacak" else "Bölmek için seç", fontSize = 13.sp)
             }
         }
-        if (bubble) BubbleAuthor(vm, p, number) else {
+        if (bubble) BubbleAuthor(vm, p, number, isOp = opUid > 0 && p.uid == opUid && number > 1) else {
         // tcat: tarih ve mesaj numarası
         Row(Modifier.fillMaxWidth().background(b.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
             if (p.icon > 0) { PostIconView(vm.icons.find { it.id == p.icon }, 14); Spacer(Modifier.width(6.dp)) }
@@ -175,7 +177,10 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
             Avatar(p.username, a?.groupColor, size = 46, url = a?.avatar ?: "")
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
-                UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
+                    if (opUid > 0 && p.uid == opUid && number > 1) { Spacer(Modifier.width(6.dp)); OpBadge() }
+                }
                 if (a != null) {
                     Text(a.usertitle, fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     Stars(a.stars)
@@ -519,7 +524,7 @@ else androidx.compose.foundation.shape.RoundedCornerShape(topStart = 6.dp, topEn
 
 /** Balon stilinde yazar satırı: avatar, ad, unvan · tarih ve mesaj numarası baloncuğu */
 @Composable
-private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int) {
+private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int, isOp: Boolean = false) {
     val a = p.author
     val cs = MaterialTheme.colorScheme
     val mine = p.uid > 0 && vm.me?.first == p.uid
@@ -530,6 +535,7 @@ private fun BubbleAuthor(vm: ForumViewModel, p: Post, number: Int) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 UserName(p.username, a?.groupColor, size = 15) { if (p.uid > 0) vm.go(Screen.Profile(p.uid)) }
                 if (a != null && a.stars > 0) { Spacer(Modifier.width(6.dp)); Stars(a.stars.coerceAtMost(5)) }
+                if (isOp) { Spacer(Modifier.width(6.dp)); OpBadge() }
             }
             Text((a?.usertitle ?: "Misafir") + " · " + mybbDate(p.dateline), fontSize = 11.sp, color = cs.onSurfaceVariant, maxLines = 1)
         }
@@ -562,4 +568,20 @@ private fun PostGlassMenu(onDismiss: () -> Unit, items: List<Triple<androidx.com
             )
         }
     }
+}
+
+/** Sitedeki "Konu Sahibi" rozeti (ffm3: ffm3_post_op_badge): konuyu açan üyenin yanıtlarında */
+@Composable
+private fun OpBadge() {
+    val cs = MaterialTheme.colorScheme
+    Text("Konu Sahibi", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = cs.onPrimary, maxLines = 1,
+        modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+            .background(androidx.compose.ui.graphics.Brush.linearGradient(com.yerel.forum.ui.theme.LocalBrand.current.grad))
+            .padding(horizontal = 8.dp, vertical = 2.dp))
+}
+
+/** Sitedeki "tahmini okuma süresi" (ffm3_post_read_time): dakikada ~200 kelime, BBCode etiketleri hariç */
+private fun readMinutes(message: String): Int {
+    val words = message.replace(Regex("\\[[^\\]]*\\]"), " ").split(Regex("\\s+")).count { it.isNotBlank() }
+    return (words / 200).coerceAtLeast(1)
 }

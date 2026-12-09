@@ -162,7 +162,16 @@ fun GlassBackdrop(mode: String = "lights", imageVer: Long = 0, modifier: Modifie
             androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(cs.background.copy(alpha = if (dark) 0.55f else 0.45f)))
             return@Box
         }
+        if (mode == "site") {
+            // forumfena.com temasının hero görseli (ffm3/images/hero-bg.jpg)
+            androidx.compose.foundation.Image(androidx.compose.ui.res.painterResource(com.yerel.forum.R.drawable.ff_hero_bg), null,
+                contentScale = androidx.compose.ui.layout.ContentScale.Crop, modifier = Modifier.fillMaxSize())
+            androidx.compose.foundation.layout.Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(
+                cs.background.copy(alpha = if (dark) 0.35f else 0.55f), cs.background.copy(alpha = if (dark) 0.7f else 0.8f)))))
+            return@Box
+        }
         if (mode == "plain") return@Box
+        val mesh = com.yerel.forum.ui.theme.LocalBrand.current.mesh
         val animated = mode != "still"
         val t = rememberInfiniteTransition(label = "lekeler")
         val aa by t.animateFloat(0f, 1f, infiniteRepeatable(tween(22000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
@@ -176,10 +185,12 @@ fun GlassBackdrop(mode: String = "lights", imageVer: Long = 0, modifier: Modifie
                 Brush.radialGradient(listOf(color.copy(alpha = strength), color.copy(alpha = 0f)), center = Offset(x, y), radius = r),
                 radius = r, center = Offset(x, y),
             )
-            blob(cs.primary, w * (0.15f + 0.5f * a), h * (0.12f + 0.15f * c), w * 0.75f)
-            blob(cs.secondary, w * (0.95f - 0.4f * c), h * (0.45f + 0.2f * a), w * 0.7f)
+            // sitenin --ff-mesh-1/2/3 ışıkları (sitede tam sayfa gradyan; burada daha görünür olsun diye güçlendirildi)
+            fun m(i: Int) = mesh[i].copy(alpha = (mesh[i].alpha * 3.2f).coerceAtMost(1f))
+            blob(m(0), w * (0.15f + 0.5f * a), h * (0.12f + 0.15f * c), w * 0.75f)
+            blob(m(1), w * (0.95f - 0.4f * c), h * (0.45f + 0.2f * a), w * 0.7f)
             // üçüncü leke: altın yerine ikincil rengin açığı (çamurlu kahverengi görünmesin)
-            blob(androidx.compose.ui.graphics.lerp(cs.secondary, cs.primary, 0.5f), w * (0.2f + 0.3f * c), h * (0.88f - 0.15f * a), w * 0.6f)
+            blob(m(2), w * (0.2f + 0.3f * c), h * (0.88f - 0.15f * a), w * 0.6f)
         }
     }
 }

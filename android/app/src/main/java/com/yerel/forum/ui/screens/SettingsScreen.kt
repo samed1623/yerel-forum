@@ -127,6 +127,7 @@ fun SettingsScreen(vm: ForumViewModel) {
             TableBox("Görünüm") {
                 Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     ToggleRow("Balon stili", "iOS × Android 17: yüzen cam alt çubuk, baloncuk kartlar ve mesajlar", saved.bubble) { vm.setBubble(it) }
+                    ToggleRow("Site renkleri", "forumfena.com ForumFena M3 Zero temasının gerçek renkleri ve ışıkları", saved.sitePalette) { vm.setSitePalette(it) }
                     ToggleRow("Titreşim", "Dokunuşlarda ve uzun basınca hafif titreşim", saved.haptics) { vm.setHaptics(it) }
                     if (saved.bubble) {
                         val ctx = androidx.compose.ui.platform.LocalContext.current
@@ -145,7 +146,7 @@ fun SettingsScreen(vm: ForumViewModel) {
                         }
                         Text("Cam arka planı", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                         androidx.compose.foundation.layout.FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            listOf("lights" to "Süzülen ışıklar", "still" to "Sabit ışıklar", "plain" to "Düz renk").forEach { (k, l) ->
+                            listOf("lights" to "Süzülen ışıklar", "still" to "Sabit ışıklar", "site" to "Site görseli", "plain" to "Düz renk").forEach { (k, l) ->
                                 androidx.compose.material3.FilterChip(selected = saved.background == k, onClick = { vm.setBackground(k) }, label = { Text(l) },
                                     leadingIcon = if (saved.background == k) ({ Icon(Ic.Check, null, Modifier.size(18.dp)) }) else null)
                             }

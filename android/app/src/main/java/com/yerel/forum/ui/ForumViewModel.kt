@@ -1066,6 +1066,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun setLook(theme: AppTheme, dynamic: Boolean) { viewModelScope.launch { store.saveLook(theme, dynamic) } }
     fun setBubble(on: Boolean) { viewModelScope.launch { store.saveBubble(on) } }
     fun setHaptics(on: Boolean) { viewModelScope.launch { store.saveHaptics(on) } }
+    fun setSitePalette(on: Boolean) { viewModelScope.launch { store.saveSitePalette(on) } }
     fun setBackground(mode: String, bump: Boolean = false) { viewModelScope.launch { store.saveBackground(mode, bump) } }
     fun setFena(accent: com.yerel.forum.data.Accent, dark: Boolean) { viewModelScope.launch { store.saveFena(accent, dark) } }
 

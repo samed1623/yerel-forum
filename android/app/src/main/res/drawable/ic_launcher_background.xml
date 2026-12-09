@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!-- forumfena.com arka planı (#0B0E17) + hafif mavi ışık -->
 <shape xmlns:android="http://schemas.android.com/apk/res/android" android:shape="rectangle">
-    <gradient android:type="linear" android:angle="315" android:startColor="#0B0E17" android:endColor="#1A2340" />
+    <gradient android:type="radial" android:gradientRadius="80dp" android:centerX="0.3" android:centerY="0.25" android:startColor="#FF1B2A52" android:endColor="#FF0B0E17" />
 </shape>

@@ -16,8 +16,9 @@ enum class AppTheme(val label: String) { MYBB("Klasik MyBB"), ACID("Gece Asidi")
 
 /** forumfena.com "ForumFena M3 Zero" temasındaki vurgu renkleri */
 enum class Accent(val label: String, val argb: Long) {
-    COBALT("Electric Cobalt", 0xFF3D7BFF), VIOLET("Neon Violet", 0xFF9B6BFF), EMERALD("Emerald Cyber", 0xFF19D3A2),
-    CORAL("Coral Sunset", 0xFFFF6F61), GOLD("Solar Gold", 0xFFFFC145),
+    // Renkler forumfena.com "ForumFena M3 Zero" temasının ffm3.css dosyasından (--ff-primary-vivid)
+    COBALT("Electric Cobalt", 0xFF3B82F6), VIOLET("Neon Violet", 0xFF8B5CF6), EMERALD("Emerald Cyber", 0xFF14B8A6),
+    CORAL("Coral Sunset", 0xFFF43F5E), GOLD("Solar Gold", 0xFFF59E0B),
 }
 
 /** Uygulamanın bağlandığı forum: forumfena.com (MyBB). Gelişmiş ayarlardan değiştirilebilir. */
@@ -36,6 +37,8 @@ data class AppSettings(
     val bubble: Boolean = true,
     /** Dokunuşlarda hafif titreşim */
     val haptics: Boolean = true,
+    /** Sitenin gerçek tema renkleri (ForumFena M3 Zero, ffm3.css) */
+    val sitePalette: Boolean = true,
     /** Cam arka planı: lights (süzülen ışıklar), still (sabit ışıklar), plain (düz renk), image (galeriden görsel) */
     val background: String = "lights",
     /** Arka plan görseli her değiştiğinde artar (önbelleği tazelemek için) */
@@ -77,6 +80,7 @@ class SettingsStore(private val context: Context) {
         val dark = booleanPreferencesKey("dark")
         val bubble = booleanPreferencesKey("bubble_style")
         val haptics = booleanPreferencesKey("haptics")
+        val sitePal = booleanPreferencesKey("site_palette")
         val bg = stringPreferencesKey("glass_background")
         val bgVer = longPreferencesKey("glass_background_ver")
         val token = stringPreferencesKey("token")
@@ -100,6 +104,7 @@ class SettingsStore(private val context: Context) {
             dark = p[K.dark] ?: true,
             bubble = p[K.bubble] ?: true,
             haptics = p[K.haptics] ?: true,
+            sitePalette = p[K.sitePal] ?: true,
             background = p[K.bg] ?: "lights",
             backgroundVer = p[K.bgVer] ?: 0L,
             token = p[K.token],
@@ -126,6 +131,7 @@ class SettingsStore(private val context: Context) {
 
     suspend fun saveBubble(on: Boolean) = context.dataStore.edit { it[K.bubble] = on }
     suspend fun saveHaptics(on: Boolean) = context.dataStore.edit { it[K.haptics] = on }
+    suspend fun saveSitePalette(on: Boolean) = context.dataStore.edit { it[K.sitePal] = on }
     suspend fun saveBackground(mode: String, bump: Boolean = false) = context.dataStore.edit {
         it[K.bg] = mode; if (bump) it[K.bgVer] = System.currentTimeMillis()
     }

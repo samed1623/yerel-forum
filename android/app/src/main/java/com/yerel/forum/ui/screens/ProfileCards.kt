@@ -57,7 +57,7 @@ import com.yerel.forum.ui.theme.LocalBubble
  *  - MemberCard: üye listesindeki kompakt profil kartı
  */
 
-private val Online = Color(0xFF2ECC71)
+private val Online @Composable get() = com.yerel.forum.ui.theme.LocalBrand.current.success
 
 /** Kartın zemini: balon stilinde cam, değilse düz tonal yüzey */
 @Composable

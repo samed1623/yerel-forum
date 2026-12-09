@@ -113,6 +113,7 @@ class MainActivity : ComponentActivity() {
                 accent = settings?.accent ?: com.yerel.forum.data.Accent.COBALT,
                 dark = settings?.dark ?: true,
                 bubble = settings?.bubble ?: true,
+                site = settings?.sitePalette ?: true,
             ) {
                 val darkUi = settings?.dark ?: true
                 val view = androidx.compose.ui.platform.LocalView.current
