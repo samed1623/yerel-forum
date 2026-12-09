@@ -212,7 +212,7 @@ fun BoardHeader(vm: ForumViewModel) {
             Column(Modifier.weight(1f).padding(start = 8.dp).clickable { vm.resetTo(Screen.Index) }) {
                 Text(vm.info?.name ?: if (vm.isDemo) "Demo Forum" else "Forum FENA", color = b.onHeader,
                     style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                if (vm.isDemo) Text("demo modu · sahte veriler", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                if (vm.isDemo) Text("demo modu · sahte veriler", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }) {
                 BadgedBox(badge = { if (vm.unreadNotices > 0) Badge { Text("${vm.unreadNotices.coerceAtMost(99)}") } }) {
@@ -223,6 +223,8 @@ fun BoardHeader(vm: ForumViewModel) {
             if (me != null) {
                 val av = vm.myProfile?.avatar.orEmpty()
                 Box(Modifier.padding(start = 2.dp, end = 10.dp).clip(CircleShape).clickable { vm.go(Screen.UserCP) }) { Avatar(me.second, null, size = 34, url = av) }
+            } else if (vm.canGoBack) androidx.compose.material3.FilledTonalIconButton(onClick = { vm.go(Screen.Login()) }, modifier = Modifier.padding(end = 6.dp)) {
+                Icon(Ic.Login, "Giriş")
             } else androidx.compose.material3.FilledTonalButton(onClick = { vm.go(Screen.Login()) }, modifier = Modifier.padding(end = 8.dp),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) {
                 Icon(Ic.Login, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Giriş")
@@ -383,7 +385,7 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, i
     NavigationBarItem(
         selected = selected, onClick = onClick,
         icon = { BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) { Icon(if (selected) icon else iconOff, label) } },
-        label = { Text(label, fontSize = 12.sp, maxLines = 1, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
+        label = { Text(label, fontSize = 11.sp, maxLines = 1, softWrap = false, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium) },
         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
             selectedIconColor = cs.onPrimary, selectedTextColor = cs.onSurface,
             unselectedIconColor = cs.onSurfaceVariant, unselectedTextColor = cs.onSurfaceVariant,
