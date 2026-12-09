@@ -206,10 +206,59 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     /** Forumda ön eke göre süzme (0 = hepsi) */
     var forumPrefix by mutableStateOf(0); private set
+    /** MyBB forumdisplay sıralama seçenekleri (forum değişince sıfırlanır) */
+    var forumSort by mutableStateOf("lastpost"); private set
+    var forumOrder by mutableStateOf("desc"); private set
+    var forumDatecut by mutableStateOf(0); private set
+    private var sortFid = 0
+
     fun loadForum(fid: Int, page: Int = 1, prefix: Int = if (forum.data?.fid == fid) forumPrefix else 0) {
         forumPrefix = prefix
-        load({ forum = it }, if (forum.data?.fid == fid) forum else Load()) { it.forum(fid, page, prefix) }
+        if (sortFid != fid) { sortFid = fid; forumSort = "lastpost"; forumOrder = "desc"; forumDatecut = 0 }
+        val (so, or, dc) = Triple(forumSort, forumOrder, forumDatecut)
+        load({ forum = it }, if (forum.data?.fid == fid) forum else Load()) { it.forum(fid, page, prefix, so, or, dc) }
     }
+
+    fun setForumSort(fid: Int, sort: String = forumSort, order: String = forumOrder, datecut: Int = forumDatecut) {
+        forumSort = sort; forumOrder = order; forumDatecut = datecut
+        loadForum(fid, 1)
+    }
+
+    // ---------------- MyBB: forum aboneliği, önceki/sonraki konu, kimler yazdı, not defteri ----------------
+    fun toggleForumSubscribe(fid: Int, on: Boolean) = accAction(if (on) "Foruma abone oldun" else "Forum aboneliği bırakıldı") { api ->
+        val now = api.subscribeForum(fid, on)
+        forum.data?.let { d -> if (d.fid == fid) forum = forum.copy(data = d.copy(subscribed = now)) }
+        forumSubs = forumSubs.copy(data = forumSubs.data?.filter { now || it.fid != fid })
+    }
+    var forumSubs by mutableStateOf(Load<List<com.yerel.forum.data.Forum>>()); private set
+    fun loadForumSubs() = load({ forumSubs = it }, Load(forumSubs.data)) { it.forumSubscriptions() }
+
+    /** Önceki / sonraki konuya git (MyBB nextoldest / nextnewest) */
+    fun openNearThread(tid: Int, next: Boolean) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try {
+                val t = api.nearThread(tid, next)
+                if (t > 0) replace(Screen.Thread(t)) else notice = if (next) "Bu forumda daha yeni konu yok" else "Bu forumda daha eski konu yok"
+            } catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notice = e.niceMessage() }
+        }
+    }
+
+    var whoPosted by mutableStateOf<com.yerel.forum.data.WhoPosted?>(null); private set
+    fun loadWhoPosted(tid: Int) {
+        val api = api() ?: return
+        viewModelScope.launch {
+            try { whoPosted = api.whoPosted(tid) }
+            catch (e: CancellationException) { throw e }
+            catch (e: Exception) { notice = e.niceMessage() }
+        }
+    }
+    fun closeWhoPosted() { whoPosted = null }
+
+    var notepad by mutableStateOf(Load<String>()); private set
+    fun loadNotepad() = load({ notepad = it }, Load(notepad.data)) { it.notepad() }
+    fun saveNotepad(text: String) = accAction("Not defteri kaydedildi") { api -> notepad = Load(api.saveNotepad(text)) }
 
     /** Konu yüklenince en alta kaydırılsın mı (son sayfaya gidince / yanıt gönderince) */
     var jumpToEnd by mutableStateOf(false); private set

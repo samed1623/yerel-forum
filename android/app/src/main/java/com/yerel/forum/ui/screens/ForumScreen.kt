@@ -1,4 +1,7 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 
 import com.yerel.forum.ui.Ic
@@ -68,6 +71,10 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                     else -> {
                         item { Breadcrumb(vm, d.breadcrumb.dropLast(1), d.name) }
                         if (d.announcements.isNotEmpty()) item { AnnouncementsBox(vm, d.announcements) }
+                        // MyBB forum kuralları
+                        d.rules?.let { (title, text) -> item {
+                            TableBox(title, icon = Ic.Info) { Text(text, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), fontSize = 13.sp) }
+                        } }
                         if (d.subforums.isNotEmpty()) item {
                             TableBox("Alt Forumlar") {
                                 Tcat("Forum", "Son Mesaj")
@@ -94,6 +101,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                                 if (vm.me != null) TextButton(onClick = { vm.markRead(fid) }) { IcText(Ic.Check, "Okundu say", fontSize = 13.sp) }
                             }
                         }
+                        item { ForumTools(vm, fid, d.subscribed, showMarkRead = d.prefixes.isEmpty()) }
                         if (vm.isMod) item { BulkBar(vm, fid) }
                         item {
                             TableBox(d.name, subtitle = d.description) {
@@ -211,4 +219,48 @@ private fun BulkBar(vm: ForumViewModel, fid: Int) {
         onYes = { askDelete = false; vm.bulk("delete") }, onNo = { askDelete = false })
     if (askMove) ForumPickerDialog(vm, "${sel.size} konu hangi foruma?", exclude = fid,
         onPick = { to, _ -> askMove = false; vm.bulk("move", to) }, onClose = { askMove = false })
+}
+
+/** MyBB forumdisplay alt seçenekleri: sıralama, yön, "son X gün", foruma abone ol, okundu say */
+@Composable
+private fun ForumTools(vm: ForumViewModel, fid: Int, subscribed: Boolean, showMarkRead: Boolean) {
+    val sorts = listOf("lastpost" to "Son mesaj", "subject" to "Başlık", "replies" to "Yanıt sayısı", "views" to "Gösterim",
+        "started" to "Açılış tarihi", "starter" to "Başlatan", "rating" to "Puan")
+    val cuts = listOf(0 to "Tüm zamanlar", 1 to "Bugün", 5 to "Son 5 gün", 10 to "Son 10 gün", 20 to "Son 20 gün",
+        50 to "Son 50 gün", 75 to "Son 75 gün", 100 to "Son 100 gün", 365 to "Son 1 yıl")
+    var sortOpen by remember { mutableStateOf(false) }
+    var cutOpen by remember { mutableStateOf(false) }
+    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        Box {
+            androidx.compose.material3.AssistChip(onClick = { sortOpen = true },
+                label = { Text("Sırala: " + (sorts.find { it.first == vm.forumSort }?.second ?: "Son mesaj")) },
+                leadingIcon = { Icon(Ic.Tune, null, Modifier.size(18.dp)) })
+            androidx.compose.material3.DropdownMenu(sortOpen, { sortOpen = false }) {
+                sorts.forEach { (k, l) ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(l) }, onClick = { sortOpen = false; vm.setForumSort(fid, sort = k) },
+                        trailingIcon = if (vm.forumSort == k) ({ Icon(Ic.Check, null) }) else null)
+                }
+            }
+        }
+        androidx.compose.material3.AssistChip(onClick = { vm.setForumSort(fid, order = if (vm.forumOrder == "asc") "desc" else "asc") },
+            label = { Text(if (vm.forumOrder == "asc") "Artan" else "Azalan") },
+            leadingIcon = { Icon(if (vm.forumOrder == "asc") Ic.ArrowUp else Ic.ArrowDown, null, Modifier.size(18.dp)) })
+        Box {
+            androidx.compose.material3.AssistChip(onClick = { cutOpen = true },
+                label = { Text(cuts.find { it.first == vm.forumDatecut }?.second ?: "Tüm zamanlar") },
+                leadingIcon = { Icon(Ic.Calendar, null, Modifier.size(18.dp)) })
+            androidx.compose.material3.DropdownMenu(cutOpen, { cutOpen = false }) {
+                cuts.forEach { (k, l) ->
+                    androidx.compose.material3.DropdownMenuItem(text = { Text(l) }, onClick = { cutOpen = false; vm.setForumSort(fid, datecut = k) },
+                        trailingIcon = if (vm.forumDatecut == k) ({ Icon(Ic.Check, null) }) else null)
+                }
+            }
+        }
+        if (vm.me != null) {
+            FilterChip(selected = subscribed, onClick = { vm.toggleForumSubscribe(fid, !subscribed) },
+                label = { Text(if (subscribed) "Abonesin" else "Foruma abone ol") },
+                leadingIcon = { Icon(if (subscribed) Ic.BellOn else Ic.Bell, null, Modifier.size(18.dp)) })
+            if (showMarkRead) TextButton(onClick = { vm.markRead(fid) }) { IcText(Ic.Check, "Okundu say", fontSize = 13.sp) }
+        }
+    }
 }

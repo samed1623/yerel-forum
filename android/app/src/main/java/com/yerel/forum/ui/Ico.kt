@@ -86,6 +86,11 @@ import androidx.compose.material.icons.rounded.BookmarkBorder
 import androidx.compose.material.icons.rounded.BookmarkRemove
 import androidx.compose.material.icons.rounded.Verified
 import androidx.compose.material.icons.rounded.Bolt
+import androidx.compose.material.icons.rounded.EmojiEmotions
+import androidx.compose.material.icons.rounded.ArrowUpward
+import androidx.compose.material.icons.rounded.ArrowDownward
+import androidx.compose.material.icons.automirrored.rounded.NavigateBefore
+import androidx.compose.material.icons.automirrored.rounded.NavigateNext
 import androidx.compose.material.icons.rounded.Lightbulb
 import androidx.compose.material.icons.rounded.Info
 import androidx.compose.material.icons.rounded.Language
@@ -220,6 +225,11 @@ object Ic {
     val BookmarkRemove = Icons.Rounded.BookmarkRemove
     val Solved = Icons.Rounded.Verified
     val Bolt = Icons.Rounded.Bolt
+    val Smile = Icons.Rounded.EmojiEmotions
+    val ArrowUp = Icons.Rounded.ArrowUpward
+    val ArrowDown = Icons.Rounded.ArrowDownward
+    val Prev = Icons.AutoMirrored.Rounded.NavigateBefore
+    val Next = Icons.AutoMirrored.Rounded.NavigateNext
     val Idea = Icons.Rounded.Lightbulb
     val Info = Icons.Rounded.Info
     val Web = Icons.Rounded.Language

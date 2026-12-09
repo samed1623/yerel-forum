@@ -243,20 +243,64 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         )
     }
 
-    override suspend fun forum(fid: Int, page: Int, prefix: Int): ForumPage {
+    override suspend fun forum(fid: Int, page: Int, prefix: Int, sort: String, order: String, datecut: Int): ForumPage {
         lag()
         checkOpen()
         val f = forums.find { it.fid == fid && !it.cat } ?: throw IOException("Forum bulunamadı")
         here("Forumu görüntülüyor: ${f.name}", "forum", fid)
         if (!canSee(me, fid)) throw if (me == null) AuthRequiredException("Bu forumu görmek için giriş yapmalısın") else IOException("Bu forumu görme iznin yok")
+        // MyBB forumdisplay sıralaması: önce sabitler, sonra seçilen ölçüte göre
+        val key: (ForumThread) -> Comparable<*> = when (sort) {
+            "subject" -> { t -> t.subject.lowercase(java.util.Locale("tr")) }
+            "replies" -> { t -> t.replies }; "views" -> { t -> t.views }
+            "starter" -> { t -> t.username.lowercase(java.util.Locale("tr")) }; "started" -> { t -> t.dateline }
+            "rating" -> { t -> t.rating }; else -> { t -> t.lastpost.dateline }
+        }
+        val cmp = compareBy<ForumThread>(key)
+        val cutAt = if (datecut > 0) System.currentTimeMillis() - datecut * 86_400_000L else 0L
         val list = threads.filter { it.fid == fid && (prefix == 0 || it.prefix == prefix) }.map { it.out() }
-            .sortedWith(compareByDescending<ForumThread> { it.sticky }.thenByDescending { it.lastpost.dateline })
+            .filter { it.lastpost.dateline >= cutAt }
+            .sortedWith(compareByDescending<ForumThread> { it.sticky }.then(if (order == "asc") cmp else cmp.reversed()))
         val size = me?.tpp ?: perPage
         val pages = maxOf(1, (list.size + size - 1) / size)
         val p = page.coerceIn(1, pages)
         return ForumPage(fid, f.name, f.desc, crumb(fid), kids(fid).map { it.out() },
-            list.drop((p - 1) * size).take(size), p, pages, prefixesFor(fid), annsFor(fid), me == null || canDo(me, "canPostThreads", fid))
+            list.drop((p - 1) * size).take(size), p, pages, prefixesFor(fid), annsFor(fid), me == null || canDo(me, "canPostThreads", fid),
+            rules = if (fid == forums.firstOrNull { !it.cat }?.fid) "Forum Kuralları" to
+                "1. Konu açmadan önce arama yap.\n2. Başlıklar konuyu anlatsın.\n3. Saygılı ol, kişisel saldırı yok.\n4. Reklam ve spam yasaktır." else null,
+            subscribed = me?.let { (it.uid to fid) in forumSubs } ?: false)
     }
+
+    // ---------- MyBB: forum aboneliği, önceki/sonraki konu, kimler yazdı, not defteri ----------
+    private val forumSubs = mutableSetOf<Pair<Int, Int>>()
+    private val notepads = mutableMapOf<Int, String>()
+
+    override suspend fun subscribeForum(fid: Int, on: Boolean): Boolean {
+        lag(); val u = requireMe()
+        if (on) forumSubs.add(u.uid to fid) else forumSubs.remove(u.uid to fid)
+        return on
+    }
+    override suspend fun forumSubscriptions(): List<Forum> {
+        lag(); val u = requireMe()
+        return forums.filter { (u.uid to it.fid) in forumSubs }.map { it.out() }
+    }
+    override suspend fun nearThread(tid: Int, next: Boolean): Int {
+        lag()
+        val t = threads.find { it.tid == tid } ?: throw IOException("Konu bulunamadı")
+        val lp = { x: T -> posts.filter { it.tid == x.tid }.maxOfOrNull { it.date } ?: 0L }
+        val cur = lp(t)
+        val same = threads.filter { it.fid == t.fid && it.tid != t.tid }
+        val r = if (next) same.filter { lp(it) > cur }.minByOrNull { lp(it) } else same.filter { lp(it) < cur }.maxByOrNull { lp(it) }
+        return r?.tid ?: 0
+    }
+    override suspend fun whoPosted(tid: Int): WhoPosted {
+        lag()
+        val ps = posts.filter { it.tid == tid }
+        val users = ps.groupingBy { it.uid }.eachCount().entries.sortedByDescending { it.value }.map { userOut(userBy(it.key)) to it.value }
+        return WhoPosted(users, ps.size)
+    }
+    override suspend fun notepad(): String { lag(); return notepads[requireMe().uid].orEmpty() }
+    override suspend fun saveNotepad(text: String): String { lag(); val u = requireMe(); notepads[u.uid] = text.take(10000); return notepads[u.uid]!! }
 
     override suspend fun thread(tid: Int, page: Int, goto: String?): ThreadPage {
         lag()
@@ -295,7 +339,20 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
                 prefixes = prefixesFor(t.fid), solvedPid = solutions[tid] ?: 0, canSolve = me != null && (me?.uid == t.uid || mod),
                 bookmarked = me?.let { (it.uid to tid) in bookmarks } ?: false),
             crumb(t.fid), out, p, pages, pollOut(t), focus,
+            viewers = listOfNotNull(me?.let { userOut(it) }) + users.filter { it.uid != me?.uid && it.uid % 3 == tid % 3 }.take(2).map { userOut(it) },
+            guestViewers = (tid % 3),
+            similar = if (p == 1) similarTo(t) else emptyList(),
         )
+    }
+
+    /** MyBB "Benzer Konular": başlıktaki 4+ harfli kelimeler */
+    private fun similarTo(t: T): List<LatestThread> {
+        val tr = java.util.Locale("tr")
+        val words = t.subject.lowercase(tr).split(Regex("[^\\p{L}\\p{N}]+")).filter { it.length >= 4 }
+        if (words.isEmpty()) return emptyList()
+        return threads.filter { it.tid != t.tid && canSee(me, it.fid) }
+            .map { x -> x to words.count { x.subject.lowercase(tr).contains(it) } }.filter { it.second > 0 }
+            .sortedByDescending { it.second }.take(5).map { (x, _) -> LatestThread(x.out(), forums.first { it.fid == x.fid }.name) }
     }
 
     override suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft?, posthash: String,

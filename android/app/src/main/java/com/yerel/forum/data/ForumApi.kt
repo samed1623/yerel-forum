@@ -15,7 +15,8 @@ class AuthRequiredException(msg: String) : IOException(msg)
 interface ForumBackend {
     suspend fun info(): ServerInfo
     suspend fun index(): BoardIndex
-    suspend fun forum(fid: Int, page: Int, prefix: Int = 0): ForumPage
+    /** sort: lastpost/subject/replies/views/starter/started/rating, order: asc/desc, datecut: son X gün (0 = hepsi) */
+    suspend fun forum(fid: Int, page: Int, prefix: Int = 0, sort: String = "lastpost", order: String = "desc", datecut: Int = 0): ForumPage
     /** goto: null | "unread" | "last" */
     suspend fun thread(tid: Int, page: Int, goto: String? = null): ThreadPage
     suspend fun newThread(fid: Int, subject: String, message: String, poll: PollDraft? = null, posthash: String = "",
@@ -50,6 +51,14 @@ interface ForumBackend {
     suspend fun solve(tid: Int, pid: Int): Int
     suspend fun bookmark(tid: Int, on: Boolean): Boolean
     suspend fun bookmarks(): List<LatestThread>
+    // MyBB: forum aboneliği, önceki/sonraki konu, kimler yazdı, not defteri
+    suspend fun subscribeForum(fid: Int, on: Boolean): Boolean
+    suspend fun forumSubscriptions(): List<Forum>
+    /** next=true: daha yeni konu, false: daha eski. 0 = yok */
+    suspend fun nearThread(tid: Int, next: Boolean): Int
+    suspend fun whoPosted(tid: Int): WhoPosted
+    suspend fun notepad(): String
+    suspend fun saveNotepad(text: String): String
     suspend fun notifications(since: Long): NoticePage
     suspend fun upload(bytes: ByteArray, mime: String, filename: String, posthash: String): UploadResult
 
@@ -139,7 +148,8 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
 
     override suspend fun info() = obj("/api/info").toInfo()
     override suspend fun index() = obj("/api/index").toIndex()
-    override suspend fun forum(fid: Int, page: Int, prefix: Int) = obj("/api/forum/$fid?page=$page" + if (prefix > 0) "&prefix=$prefix" else "").toForumPage()
+    override suspend fun forum(fid: Int, page: Int, prefix: Int, sort: String, order: String, datecut: Int) =
+        obj("/api/forum/$fid?page=$page&sort=$sort&order=$order" + (if (prefix > 0) "&prefix=$prefix" else "") + (if (datecut > 0) "&datecut=$datecut" else "")).toForumPage()
     override suspend fun thread(tid: Int, page: Int, goto: String?) =
         obj("/api/thread/$tid?page=$page" + (goto?.let { "&goto=$it" } ?: "")).toThreadPage()
     override suspend fun user(uid: Int) = obj("/api/user/$uid").toUser()
@@ -172,6 +182,14 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
         }
     override suspend fun solve(tid: Int, pid: Int) = obj("/api/thread/$tid/solve", JSONObject().put("pid", pid)).optInt("solvedPid")
     override suspend fun bookmark(tid: Int, on: Boolean) = obj("/api/thread/$tid/bookmark", JSONObject().put("on", on)).optBoolean("bookmarked")
+    override suspend fun subscribeForum(fid: Int, on: Boolean) = obj("/api/forum/$fid/subscribe", JSONObject().put("on", on)).optBoolean("subscribed")
+    override suspend fun forumSubscriptions() = obj("/api/forumsubscriptions").optJSONArray("forums").list { it.toForum() }
+    override suspend fun nearThread(tid: Int, next: Boolean) = obj("/api/thread/$tid/near?dir=" + if (next) "next" else "prev").optInt("tid")
+    override suspend fun whoPosted(tid: Int) = obj("/api/thread/$tid/whoposted").let { o ->
+        WhoPosted(o.optJSONArray("users").list { (it.getJSONObject("user").toUser()) to it.optInt("count") }, o.optInt("total"))
+    }
+    override suspend fun notepad() = obj("/api/ucp/notepad").optString("text")
+    override suspend fun saveNotepad(text: String) = obj("/api/ucp/notepad", JSONObject().put("text", text)).optString("text")
     override suspend fun bookmarks() = obj("/api/bookmarks").optJSONArray("threads").list { LatestThread(it.toThread(), it.optString("forumName")) }
 
     /** multipart/form-data ile resim gönderir (Node sunucusu ve MyBB köprüsü aynı biçimi bekler) */

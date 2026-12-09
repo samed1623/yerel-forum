@@ -1,4 +1,6 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.runtime.remember
+import androidx.compose.foundation.layout.Box
 
 import androidx.compose.foundation.background
 import androidx.compose.material.icons.Icons
@@ -86,6 +88,22 @@ fun BBEditor(
             Tool("Link", icon = Ic.Link) { onChange(value.wrap("[url=https://]", "[/url]")) }
             if (onImage != null) Tool(if (uploading) "Yükleniyor…" else "Resim yükle", icon = if (uploading) Ic.Hourglass else Ic.Camera) { if (!uploading) onImage() }
             else Tool("Resim", icon = Ic.Image) { onChange(value.wrap("[img]", "[/img]")) }
+            // MyBB ifade (smiley) seçici: kodu imlecin olduğu yere ekler
+            Box {
+                var smOpen by remember { mutableStateOf(false) }
+                Tool("İfade", icon = Ic.Smile) { smOpen = true }
+                androidx.compose.material3.DropdownMenu(smOpen, { smOpen = false }) {
+                    // aynı emojiye giden kodlardan ilki (MyBB'nin kendi kodu) yeter
+                    smilies.distinctBy { it.second }.chunked(6).forEach { row ->
+                        Row(Modifier.padding(horizontal = 8.dp)) {
+                            row.forEach { (code, emo) ->
+                                Text(emo, fontSize = 24.sp, modifier = Modifier.clip(androidx.compose.foundation.shape.CircleShape)
+                                    .clickable { smOpen = false; onChange(value.wrap(" $code ", "")) }.padding(6.dp))
+                            }
+                        }
+                    }
+                }
+            }
             Tool("Alıntı", icon = Ic.Quote) { onChange(value.wrap("[quote]", "[/quote]")) }
             Tool("Kod", icon = Icons.Rounded.Code) { onChange(value.wrap("[code]", "[/code]")) }
             Tool("Liste", icon = Icons.AutoMirrored.Rounded.FormatListBulleted) { onChange(value.wrap("[list]\n[*]", "\n[/list]")) }

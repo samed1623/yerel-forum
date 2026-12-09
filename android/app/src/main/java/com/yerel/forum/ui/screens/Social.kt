@@ -354,7 +354,7 @@ fun UserCPScreen(vm: ForumViewModel) {
                     }
                 }
                 ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
-                    listOf("Profil", "Hesap", "Listeler", "Tercihler").forEachIndexed { i, t ->
+                    listOf("Profil", "Hesap", "Listeler", "Tercihler", "Abonelikler", "Not Defteri").forEachIndexed { i, t ->
                         Tab(selected = tab == i, onClick = { tab = i; vm.clearAccError() }, text = { Text(t) })
                     }
                 }
@@ -362,7 +362,9 @@ fun UserCPScreen(vm: ForumViewModel) {
                     0 -> UcpProfile(vm, p)
                     1 -> UcpAccount(vm, p)
                     2 -> UcpLists(vm)
-                    else -> UcpPrefs(vm)
+                    3 -> UcpPrefs(vm)
+                    4 -> UcpForumSubs(vm)
+                    else -> UcpNotepad(vm)
                 }
                 vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp, modifier = Modifier.padding(12.dp)) }
             }
@@ -802,5 +804,44 @@ private fun ChatBubble(vm: ForumViewModel, name: String, color: String?, avatar:
                 .padding(horizontal = 14.dp, vertical = 11.dp)) { content() }
             Text(time, fontSize = 10.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp))
         }
+    }
+}
+
+/** MyBB usercp.php?action=forumsubscriptions — abone olunan forumlar */
+@Composable
+private fun UcpForumSubs(vm: ForumViewModel) {
+    LaunchedEffect(Unit) { vm.loadForumSubs() }
+    val s = vm.forumSubs
+    val d = s.data
+    Tcat("Abone olduğun forumlar", icon = Ic.Bell)
+    when {
+        d == null && s.error != null -> ErrorBox(s.error) { vm.loadForumSubs() }
+        d == null -> LoadingBox()
+        d.isEmpty() -> Text("Abone olduğun forum yok. Bir forumun üstündeki \"Foruma abone ol\" ile ekleyebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
+        else -> d.forEach { f ->
+            Row(Modifier.fillMaxWidth().clickable { vm.go(Screen.Forum(f.fid)) }.padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(f.name, color = board.link, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                    Text("Konular: ${f.threads} · Mesajlar: ${f.posts}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                TextButton(onClick = { vm.toggleForumSubscribe(f.fid, false) }) { IcText(Ic.BellOff, "Bırak", fontSize = 13.sp) }
+            }
+        }
+    }
+}
+
+/** MyBB usercp.php?action=notepad — kişisel not defteri (sadece sen görürsün) */
+@Composable
+private fun UcpNotepad(vm: ForumViewModel) {
+    LaunchedEffect(Unit) { vm.loadNotepad() }
+    val loaded = vm.notepad.data
+    var text by rememberSaveable(loaded != null) { mutableStateOf(loaded.orEmpty()) }
+    Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text("Buraya yazdıkların sadece sana görünür; sitede de aynı not defterini görürsün.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (loaded == null && vm.notepad.error == null) LoadingBox()
+        else OutlinedTextField(text, { text = it }, minLines = 8, maxLines = 20, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
+            placeholder = { Text("Notların…") })
+        Button(onClick = { vm.saveNotepad(text) }, enabled = !vm.accBusy && loaded != null) { IcText(Ic.Save, "Kaydet") }
     }
 }

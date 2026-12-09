@@ -265,7 +265,14 @@ data class ForumPage(
     val announcements: List<Announcement> = emptyList(),
     /** Giriş yapan üye bu foruma konu açabilir mi (misafirde: giriş istenir) */
     val canPostThreads: Boolean = true,
+    /** MyBB forum kuralları (başlık, metin) */
+    val rules: Pair<String, String>? = null,
+    /** Foruma abone (MyBB forumsubscriptions) */
+    val subscribed: Boolean = false,
 )
+
+/** MyBB misc.php?action=whoposted */
+data class WhoPosted(val users: List<Pair<User, Int>>, val total: Int)
 
 data class Post(
     val pid: Int,
@@ -325,6 +332,11 @@ data class ThreadPage(
     val poll: Poll? = null,
     /** "İlk okunmamış mesaja git" ile gelinen mesaj */
     val focusPid: Int = 0,
+    /** MyBB "Bu konuyu görüntüleyenler" */
+    val viewers: List<User> = emptyList(),
+    val guestViewers: Int = 0,
+    /** MyBB "Benzer Konular" */
+    val similar: List<LatestThread> = emptyList(),
 )
 
 data class Session(val token: String, val user: User)
@@ -545,6 +557,8 @@ internal fun JSONObject.toForumPage(): ForumPage {
         prefixes = optJSONArray("prefixes").list { it.toPrefix() },
         announcements = optJSONArray("announcements").list { it.toAnnouncement() },
         canPostThreads = f.optBoolean("canPostThreads", true),
+        rules = f.optJSONObject("rules")?.let { it.str("title", "Forum Kuralları") to it.str("text") },
+        subscribed = f.optBoolean("subscribed"),
     )
 }
 
@@ -600,6 +614,9 @@ internal fun JSONObject.toThreadPage(): ThreadPage {
         page = optInt("page", 1), pages = optInt("pages", 1),
         poll = optJSONObject("poll")?.toPoll(),
         focusPid = optInt("focusPid"),
+        viewers = optJSONArray("viewers").list { it.toUser() },
+        guestViewers = optInt("guestViewers"),
+        similar = optJSONArray("similar").list { LatestThread(it.toThread(), it.str("forumName")) },
     )
 }
 

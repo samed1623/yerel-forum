@@ -147,6 +147,10 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
                         }
                         if (d.pages > 1) item { Pager(d.page, d.pages) { vm.loadThread(tid, it) } }
                         item { QuickReply(vm, canReply = d.thread.canReply, closed = d.thread.closed) }
+                        // MyBB showthread altı: önceki/sonraki konu, kimler yazdı, benzer konular, görüntüleyenler
+                        item { ThreadNav(vm, tid) }
+                        if (d.similar.isNotEmpty()) item { SimilarThreads(vm, d.similar) }
+                        item { ThreadViewers(vm, d.viewers, d.guestViewers) }
                     }
                 }
             }
@@ -625,5 +629,74 @@ private fun ToneAvatar(name: String, a: com.yerel.forum.data.User?, size: Int) {
     Box(Modifier.clip(androidx.compose.foundation.shape.CircleShape)
         .border(2.dp, androidx.compose.ui.graphics.Brush.linearGradient(toneOf(a)), androidx.compose.foundation.shape.CircleShape).padding(2.dp)) {
         Avatar(name, a?.groupColor, size = size - 4, url = a?.avatar ?: "")
+    }
+}
+
+/** « Önceki Konu · Kimler yazdı? · Sonraki Konu » */
+@Composable
+private fun ThreadNav(vm: ForumViewModel, tid: Int) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        androidx.compose.material3.AssistChip(onClick = { vm.openNearThread(tid, next = false) }, label = { Text("Önceki Konu") },
+            leadingIcon = { Icon(Ic.Prev, null, Modifier.size(18.dp)) })
+        androidx.compose.material3.AssistChip(onClick = { vm.loadWhoPosted(tid) }, label = { Text("Kimler yazdı?") },
+            leadingIcon = { Icon(Ic.Group, null, Modifier.size(18.dp)) })
+        androidx.compose.material3.AssistChip(onClick = { vm.openNearThread(tid, next = true) }, label = { Text("Sonraki Konu") },
+            trailingIcon = { Icon(Ic.Next, null, Modifier.size(18.dp)) })
+    }
+    vm.whoPosted?.let { w ->
+        AlertDialog(
+            onDismissRequest = vm::closeWhoPosted,
+            title = { Text("Kimler yazdı? (${w.total} mesaj)") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    w.users.forEach { (u, n) ->
+                        Row(Modifier.fillMaxWidth().clickable { vm.closeWhoPosted(); if (u.uid > 0) vm.go(Screen.Profile(u.uid)) },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(u.username, u.groupColor, size = 32, url = u.avatar)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) { UserName(u.username, u.groupColor, size = 14); Text(u.usertitle, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant) }
+                            Text("$n", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = vm::closeWhoPosted) { Text("Kapat") } },
+        )
+    }
+}
+
+/** MyBB "Benzer Konular" */
+@Composable
+private fun SimilarThreads(vm: ForumViewModel, list: List<com.yerel.forum.data.LatestThread>) {
+    TableBox("Benzer Konular", icon = Ic.Article) {
+        Tcat("Konu", "Yanıt")
+        list.forEachIndexed { i, lt ->
+            if (i > 0) RowDivider()
+            val t = lt.thread
+            Row(Modifier.fillMaxWidth().clickable { vm.go(Screen.Thread(t.tid)) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (t.solved) { SolvedChip(); Spacer(Modifier.width(6.dp)) }
+                        Text(t.subject, color = board.link, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, maxLines = 2)
+                    }
+                    Text("${lt.forumName} · ${t.username} · ${mybbDate(t.lastpost.dateline)}", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                Text("${t.replies}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+            }
+        }
+    }
+}
+
+/** MyBB "Bu konuyu görüntüleyen kullanıcılar: X üye ve Y misafir" */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ThreadViewers(vm: ForumViewModel, users: List<com.yerel.forum.data.User>, guests: Int) {
+    if (users.isEmpty() && guests == 0) return
+    TableBox("Bu konuyu görüntüleyenler", icon = Ic.Eye, subtitle = "${users.size} üye ve $guests misafir") {
+        if (users.isNotEmpty()) FlowRow(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            users.forEach { u -> UserName(u.username, u.groupColor, size = 13) { vm.go(Screen.Profile(u.uid)) } }
+        }
     }
 }

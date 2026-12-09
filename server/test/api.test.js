@@ -794,3 +794,35 @@ test('ForumFena M3 Zero: tepkiler, çözüldü ve kaydedilen konular', async () 
   await ok('POST', `/api/thread/${tid}/bookmark`, { token: veli, body: { on: false } });
   assert.equal((await ok('GET', '/api/bookmarks', { token: veli })).threads.length, 0);
 });
+
+test('MyBB: sıralama, forum aboneliği, önceki/sonraki, kimler yazdı, görüntüleyenler, benzer konular, not defteri', async () => {
+  const a = await ok('POST', '/api/forum/3/newthread', { token: ali, body: { subject: 'Zeytinyağı tarifleri', message: 'ilk tarif' } });
+  const b = await ok('POST', '/api/forum/3/newthread', { token: veli, body: { subject: 'Zeytinyağı ile salata', message: 'ikinci' } });
+  const ta = a.tid, tb = b.tid;
+  await ok('POST', `/api/thread/${ta}/reply`, { token: veli, body: { message: 'güzel' } });
+  await ok('POST', `/api/thread/${ta}/reply`, { token: veli, body: { message: 'çok güzel' } });
+  // sıralama: başlığa göre artan
+  const f = await ok('GET', '/api/forum/3?sort=subject&order=asc');
+  const subs = f.threads.filter((t) => !t.sticky).map((t) => t.subject.toLocaleLowerCase('tr'));
+  assert.deepEqual(subs, [...subs].sort((x, y) => x.localeCompare(y, 'tr')));
+  assert.ok((await ok('GET', '/api/forum/3?datecut=1')).threads.length >= 2);
+  // forum aboneliği
+  await ok('POST', '/api/forum/3/subscribe', { token: ali, body: { on: true } });
+  assert.equal((await ok('GET', '/api/forum/3', { token: ali })).forum.subscribed, true);
+  assert.ok((await ok('GET', '/api/forumsubscriptions', { token: ali })).forums.some((x) => x.fid === 3));
+  await ok('POST', '/api/forum/3/subscribe', { token: ali, body: { on: false } });
+  assert.equal((await ok('GET', '/api/forumsubscriptions', { token: ali })).forums.length, 0);
+  // önceki / sonraki: ta'nın son mesajı tb'den yeni → tb'den "daha yeni" = ta
+  assert.equal((await ok('GET', `/api/thread/${tb}/near?dir=next`)).tid, ta);
+  assert.equal((await ok('GET', `/api/thread/${ta}/near?dir=prev`)).tid, tb);
+  // kimler yazdı
+  const w = await ok('GET', `/api/thread/${ta}/whoposted`);
+  assert.equal(w.total, 3); assert.equal(w.users[0].user.username, 'veli'); assert.equal(w.users[0].count, 2);
+  // görüntüleyenler + benzer konular
+  const d = await ok('GET', `/api/thread/${ta}`, { token: veli });
+  assert.ok(d.viewers.some((x) => x.username === 'veli'), 'okuyan kendini görür');
+  assert.ok(d.similar.some((x) => x.tid === tb), 'benzer konu bulundu');
+  // not defteri
+  await ok('POST', '/api/ucp/notepad', { token: ali, body: { text: 'yarın yedek al' } });
+  assert.equal((await ok('GET', '/api/ucp/notepad', { token: ali })).text, 'yarın yedek al');
+});

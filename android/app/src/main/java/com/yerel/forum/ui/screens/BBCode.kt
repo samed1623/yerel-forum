@@ -208,7 +208,7 @@ private fun sizeOf(s: String?) = when (s?.lowercase()) {
 }
 
 /** MyBB varsayılan ifadeleri → emoji */
-private val smilies = listOf(
+internal val smilies = listOf(
     ":-)" to "🙂", ":)" to "🙂", ":-(" to "🙁", ":(" to "🙁", ":D" to "😄", ";)" to "😉", ":P" to "😛", ":p" to "😛",
     ":o" to "😮", ":O" to "😮", ":angel:" to "😇", ":angry:" to "😠", ":blush:" to "😊", ":confused:" to "😕",
     ":cool:" to "😎", ":cry:" to "😢", ":dodgy:" to "😒", ":exclamation:" to "❗", ":heart:" to "❤️", ":huh:" to "🤨",

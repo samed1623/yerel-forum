@@ -112,6 +112,7 @@ function reactionsOf(pid, u) {
   return { reactions: counts, myReaction: mine };
 }
 function solutionOf(tid) { return (db.solutions.find((x) => x.tid === tid) || {}).pid || 0; }
+db.forumSubs = db.forumSubs || [];  // MyBB forumsubscriptions: { uid, fid }
 db.edits = db.edits || [];            // düzenleme geçmişi { pid, message, dateline, uid, reason }
 db.reads = db.reads || {};            // { uid: { tid: okunma zamanı } }
 db.reports = db.reports || [];        // { rid, pid, tid, uid, reason, dateline, status }
@@ -241,6 +242,23 @@ function threadOut(t) {
     prefix: prefixOut(t.prefix), icon: (ps[0] && ps[0].icon) || 0, ...ratingOf(t.tid), solved: solutionOf(t.tid) > 0 };
 }
 
+
+// ---------- MyBB showthread ekleri ----------
+function viewersOf(tid, me) {
+  const path = `/api/thread/${tid}`;
+  if (me) { me.lastWhere = path; me.lastactive = now(); }   // okuyan kişi şu an burada
+  const vis = db.users.filter((x) => x.lastWhere === path && now() - (x.lastactive || 0) < ONLINE_MS && (!x.invisible || (me && (me.uid === x.uid || isMod(me)))));
+  let g = 0; for (const v of guests.values()) if (v.path === path && now() - v.at < ONLINE_MS) g++;
+  return { viewers: vis.map((x) => publicUser(x)), guestViewers: g };
+}
+function similarTo(t, u) {
+  const words = t.subject.toLocaleLowerCase('tr').split(/[^\p{L}\p{N}]+/u).filter((w) => w.length >= 4);
+  if (!words.length) return [];
+  return db.threads.filter((x) => x.tid !== t.tid && canSee(u, x.fid))
+    .map((x) => ({ x, score: words.filter((w) => x.subject.toLocaleLowerCase('tr').includes(w)).length }))
+    .filter((o) => o.score > 0).sort((a, b) => b.score - a.score || b.x.tid - a.x.tid).slice(0, 5)
+    .map((o) => ({ ...threadOut(o.x), forumName: forumName(o.x.fid) }));
+}
 
 // ---------- Parti 5: kimler çevrimiçi (konum takibi), doğum günleri ----------
 const guests = new Map();   // ip → { path, at } (bellekte; kişisel bilgi saklanmaz)
@@ -697,11 +715,19 @@ async function api(req, url) {
     const fu = currentUser(req);
     if (!canSee(fu, f.fid)) fail(fu ? 403 : 401, fu ? 'Bu forumu görme iznin yok' : 'Bu forumu görmek için giriş yapmalısın');
     const pf = Number(url.searchParams.get('prefix')) || 0;
+    // MyBB forumdisplay.php: sortby (lastpost/subject/replies/views/starter/started/rating), order (asc/desc), datecut (gün)
+    const sortBy = url.searchParams.get('sort') || 'lastpost', asc = url.searchParams.get('order') === 'asc';
+    const cut = Number(url.searchParams.get('datecut')) || 0;
+    const key = { lastpost: (t) => t.lastpost.dateline || 0, subject: (t) => t.subject.toLocaleLowerCase('tr'), replies: (t) => t.replies,
+      views: (t) => t.views, starter: (t) => (t.username || '').toLocaleLowerCase('tr'), started: (t) => t.dateline, rating: (t) => t.rating || 0 }[sortBy] || ((t) => t.lastpost.dateline || 0);
     const list = db.threads.filter((t) => t.fid === f.fid && (!pf || t.prefix === pf)).map((t) => threadOutFor(t, fu))
-      .sort((a, b) => (b.sticky - a.sticky) || (b.lastpost.dateline - a.lastpost.dateline));
+      .filter((t) => !cut || (t.lastpost.dateline || 0) >= now() - cut * 864e5)
+      .sort((a, b) => { if (b.sticky !== a.sticky) return b.sticky - a.sticky; const x = key(a), y = key(b); const c = x < y ? -1 : x > y ? 1 : 0; return asc ? c : -c; });
     const pg = pageOf(list, page, (fu && fu.prefs.tpp) || PER_PAGE);
     return { forum: { fid: f.fid, name: f.name, description: f.description, breadcrumb: breadcrumb(f.fid),
-        canPostThreads: !!fu && can(fu, 'canPostThreads', f.fid) },
+        canPostThreads: !!fu && can(fu, 'canPostThreads', f.fid),
+        rules: f.rules ? { title: f.rulesTitle || 'Forum Kuralları', text: f.rules } : null,
+        subscribed: !!fu && db.forumSubs.some((x) => x.uid === fu.uid && x.fid === f.fid) },
       announcements: activeAnnouncements(f.fid, fu).map(annOut),
       prefixes: prefixesFor(f.fid).map((x) => prefixOut(x.id)),
       subforums: childForums(f.fid).filter((x) => canSee(fu, x.fid)).map((x) => forumOut(x, fu)), threads: pg.items, page: pg.page, pages: pg.pages };
@@ -734,6 +760,8 @@ async function api(req, url) {
       subscribed: !!u && isSubscribed(u.uid, t.tid), myRating: mine, canEditPrefix: !!u && (u.uid === t.uid || mod),
       prefixes: prefixesFor(t.fid).map((x) => prefixOut(x.id)),
       solvedPid: solutionOf(t.tid), canSolve: !!u && (u.uid === t.uid || mod), bookmarked: !!u && db.bookmarks.some((x) => x.uid === u.uid && x.tid === t.tid) },
+      // MyBB showthread: "Bu konuyu görüntüleyenler" ve "Benzer Konular"
+      ...viewersOf(t.tid, u), similar: pg.page === 1 ? similarTo(t, u) : [],
       poll: pollOut(t, u),
       posts: pg.items.map((x) => ({ ...x, message: filterText(x.message), author: publicUser(userById(x.uid)), canEdit: !!u && (u.uid === x.uid || mod),
         ignored: !!u && u.ignored.includes(x.uid), hasHistory: db.edits.some((e) => e.pid === x.pid) && !!u && (u.uid === x.uid || mod),
@@ -1573,6 +1601,48 @@ async function api(req, url) {
     for (const o of opts) pl.votes.push({ uid: u.uid, option: o, dateline: now() });
     save();
     return pollOut(t, u);
+  }
+
+  // ---------- MyBB: forum aboneliği, önceki/sonraki konu, kimler yazdı, not defteri ----------
+  if (M === 'POST' && (m = p.match(/^\/api\/forum\/(\d+)\/subscribe$/))) {
+    const u = requireUser(req), b = await readBody(req);
+    const f = db.forums.find((x) => x.fid === Number(m[1]) && x.type === 'f') || fail(404, 'Forum bulunamadı');
+    if (!canSee(u, f.fid)) fail(403, 'Bu forumu görme iznin yok');
+    db.forumSubs = db.forumSubs.filter((x) => !(x.uid === u.uid && x.fid === f.fid));
+    if (b.on !== false) db.forumSubs.push({ uid: u.uid, fid: f.fid });
+    save();
+    return { subscribed: b.on !== false };
+  }
+  if (M === 'GET' && p === '/api/forumsubscriptions') {
+    const u = requireUser(req);
+    return { forums: db.forumSubs.filter((x) => x.uid === u.uid).map((x) => db.forums.find((f) => f.fid === x.fid))
+      .filter((f) => f && canSee(u, f.fid)).map((f) => forumOut(f, u)) };
+  }
+  if (M === 'GET' && (m = p.match(/^\/api\/thread\/(\d+)\/near$/))) {
+    const u = currentUser(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    if (!canSee(u, t.fid)) fail(404, 'Konu bulunamadı');
+    const lp = (x) => threadOut(x).lastpost.dateline || 0, cur = lp(t);
+    const same = db.threads.filter((x) => x.fid === t.fid && x.tid !== t.tid);
+    // MyBB: nextnewest = daha yeni son mesajlı ilk konu, nextoldest = daha eski son mesajlı ilk konu
+    const next = url.searchParams.get('dir') === 'next'
+      ? same.filter((x) => lp(x) > cur).sort((a, b) => lp(a) - lp(b))[0]
+      : same.filter((x) => lp(x) < cur).sort((a, b) => lp(b) - lp(a))[0];
+    return { tid: next ? next.tid : 0 };
+  }
+  if (M === 'GET' && (m = p.match(/^\/api\/thread\/(\d+)\/whoposted$/))) {
+    const u = currentUser(req);
+    const t = db.threads.find((x) => x.tid === Number(m[1])) || fail(404, 'Konu bulunamadı');
+    if (!canSee(u, t.fid)) fail(404, 'Konu bulunamadı');
+    const counts = new Map();
+    for (const x of postsOf(t.tid)) counts.set(x.uid, (counts.get(x.uid) || 0) + 1);
+    const users = [...counts].map(([uid, n]) => ({ user: publicUser(userById(uid)), count: n })).sort((a, b) => b.count - a.count);
+    return { users, total: postsOf(t.tid).length };
+  }
+  if (p === '/api/ucp/notepad') {
+    const u = requireUser(req);
+    if (M === 'POST') { const b = await readBody(req); u.notepad = String(b.text || '').slice(0, 10000); save(); }
+    return { text: u.notepad || '' };
   }
 
   // ---------- ForumFena M3 Zero: tepkiler, çözüldü, kaydedilen konular ----------
