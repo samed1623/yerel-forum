@@ -97,9 +97,9 @@ fun Modifier.liquidGlass(
     )
     val rim = Brush.linearGradient(
         listOf(
-            Color.White.copy(alpha = if (dark) 0.38f else 0.95f),
-            Color.White.copy(alpha = if (dark) 0.04f else 0.25f),
-            Color.White.copy(alpha = if (dark) 0.22f else 0.7f),
+            Color.White.copy(alpha = if (dark) 0.24f else 0.9f),
+            Color.White.copy(alpha = if (dark) 0.03f else 0.2f),
+            Color.White.copy(alpha = if (dark) 0.1f else 0.5f),
         ),
     )
     this
@@ -167,7 +167,7 @@ fun GlassBackdrop(mode: String = "lights", imageVer: Long = 0, modifier: Modifie
         val t = rememberInfiniteTransition(label = "lekeler")
         val aa by t.animateFloat(0f, 1f, infiniteRepeatable(tween(22000, easing = LinearEasing), RepeatMode.Reverse), label = "a")
         val cc by t.animateFloat(0f, 1f, infiniteRepeatable(tween(31000, easing = LinearEasing), RepeatMode.Reverse), label = "c")
-        val strength = if (dark) 0.55f else 0.4f
+        val strength = if (dark) 0.36f else 0.3f
         Canvas(Modifier.fillMaxSize()) {
             val a = if (animated) aa else 0.35f
             val c = if (animated) cc else 0.6f
@@ -178,7 +178,8 @@ fun GlassBackdrop(mode: String = "lights", imageVer: Long = 0, modifier: Modifie
             )
             blob(cs.primary, w * (0.15f + 0.5f * a), h * (0.12f + 0.15f * c), w * 0.75f)
             blob(cs.secondary, w * (0.95f - 0.4f * c), h * (0.45f + 0.2f * a), w * 0.7f)
-            blob(cs.tertiary, w * (0.2f + 0.3f * c), h * (0.88f - 0.15f * a), w * 0.6f)
+            // üçüncü leke: altın yerine ikincil rengin açığı (çamurlu kahverengi görünmesin)
+            blob(androidx.compose.ui.graphics.lerp(cs.secondary, cs.primary, 0.5f), w * (0.2f + 0.3f * c), h * (0.88f - 0.15f * a), w * 0.6f)
         }
     }
 }

@@ -382,7 +382,7 @@ fun BottomNav(vm: ForumViewModel) {
         val chrome = LocalChrome.current
         val hide by androidx.compose.animation.core.animateFloatAsState(
             if (chrome?.navHidden == true && !menu) 1f else 0f,
-            androidx.compose.animation.core.spring(dampingRatio = 0.72f, stiffness = 380f), label = "çubuk")
+            androidx.compose.animation.core.spring(dampingRatio = 1f, stiffness = 260f), label = "çubuk")
         val sel = when {
             menu -> 4
             s == Screen.Index -> 0
@@ -400,8 +400,8 @@ fun BottomNav(vm: ForumViewModel) {
                 val step = maxWidth / 5
                 var prev by androidx.compose.runtime.remember { androidx.compose.runtime.mutableIntStateOf(sel) }
                 val right = sel >= prev
-                val fast = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.62f, stiffness = 900f)
-                val slow = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.7f, stiffness = 260f)
+                val fast = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.9f, stiffness = 520f)
+                val slow = androidx.compose.animation.core.spring<androidx.compose.ui.unit.Dp>(dampingRatio = 0.92f, stiffness = 230f)
                 val target = if (sel >= 0) sel else prev.coerceAtLeast(0)
                 val left by androidx.compose.animation.core.animateDpAsState(step * target, if (right) slow else fast, label = "sol")
                 val rightEdge by androidx.compose.animation.core.animateDpAsState(step * (target + 1), if (right) fast else slow, label = "sağ")

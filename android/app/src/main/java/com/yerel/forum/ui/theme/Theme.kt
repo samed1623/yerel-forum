@@ -264,7 +264,8 @@ fun ForumTheme(
         surfaceDim = p.bg, surfaceBright = p.highest,
         surfaceContainerLowest = p.bg, surfaceContainerLow = p.low, surfaceContainer = p.surface,
         surfaceContainerHigh = p.high, surfaceContainerHighest = p.highest,
-        outline = p.line, outlineVariant = p.line.copy(alpha = 0.6f).compositeOver(p.bg),
+        // Balon stilinde kenar çizgileri cam üstünde kaybolmasın diye biraz daha açık
+        outline = if (bubble && dark) Color(0xFF46507A) else p.line, outlineVariant = p.line.copy(alpha = 0.6f).compositeOver(p.bg),
         error = Color(0xFFFF5C6C), onError = Color.White,
         errorContainer = tone(Color(0xFFFF5C6C), p.surface, 0.2f), onErrorContainer = p.text,
     )

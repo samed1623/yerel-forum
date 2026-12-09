@@ -198,16 +198,16 @@ class MainActivity : ComponentActivity() {
                     AnimatedContent(
                         targetState = vm.screen,
                         transitionSpec = {
-                            val sp = androidx.compose.animation.core.spring<Float>(dampingRatio = 0.78f, stiffness = 320f)
+                            // Material "fade through": eski sayfa önce hızla söner, yeni sayfa ardından hafifçe
+                            // büyüyerek belirir; iki sayfa üst üste binmez, sert sıçrama olmaz
+                            val outT = androidx.compose.animation.core.tween<Float>(110, easing = androidx.compose.animation.core.FastOutLinearInEasing)
+                            val inT = androidx.compose.animation.core.tween<Float>(300, delayMillis = 90, easing = androidx.compose.animation.core.LinearOutSlowInEasing)
                             when {
                                 !bubble -> (slideInHorizontally { it / 6 } + fadeIn()) togetherWith fadeOut()
-                                // geri: önceki sayfa arkadan büyüyerek gelir, çıkan sayfa küçülerek kaybolur
-                                vm.navBack -> (androidx.compose.animation.scaleIn(sp, initialScale = 1.05f) + fadeIn(androidx.compose.animation.core.tween(200))) togetherWith
-                                    (androidx.compose.animation.scaleOut(sp, targetScale = 0.9f) + fadeOut(androidx.compose.animation.core.tween(160)))
-                                // ileri: dokunulan kart büyüyüp sayfaya dönüşür gibi (yaylı) + Android'deki gibi hafif yandan kayma
-                                else -> (androidx.compose.animation.scaleIn(sp, initialScale = 0.88f) + slideInHorizontally { it / 12 } + fadeIn(androidx.compose.animation.core.tween(220))) togetherWith
-                                    (androidx.compose.animation.scaleOut(sp, targetScale = 1.04f) + fadeOut(androidx.compose.animation.core.tween(160)))
-                            }
+                                vm.navBack -> (fadeIn(inT) + androidx.compose.animation.scaleIn(inT, initialScale = 1.025f)) togetherWith
+                                    (fadeOut(outT) + androidx.compose.animation.scaleOut(outT, targetScale = 0.98f))
+                                else -> (fadeIn(inT) + androidx.compose.animation.scaleIn(inT, initialScale = 0.965f)) togetherWith fadeOut(outT)
+                            }.using(androidx.compose.animation.SizeTransform(clip = false))
                         },
                         label = "ekran",
                         modifier = Modifier.graphicsLayer {

@@ -146,7 +146,7 @@ fun GlassTopBar(vm: ForumViewModel, chrome: Chrome) {
     val cs = MaterialTheme.colorScheme
     val me = vm.me
     val title = screenTitle(vm)
-    val c by animateFloatAsState(chrome.collapse, spring(stiffness = Spring.StiffnessMediumLow), label = "başlık")
+    val c by animateFloatAsState(chrome.collapse, spring(dampingRatio = 1f, stiffness = Spring.StiffnessLow), label = "başlık")
     val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val shape = RoundedCornerShape(bottomStart = 30.dp, bottomEnd = 30.dp)
     Column(
@@ -155,12 +155,14 @@ fun GlassTopBar(vm: ForumViewModel, chrome: Chrome) {
             .padding(top = status),
     ) {
         Row(Modifier.fillMaxWidth().height(TopRowHeight).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            val pill = Modifier.padding(horizontal = 2.dp).size(42.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.08f))
+            val pill = Modifier.padding(horizontal = 5.dp).size(42.dp).clip(CircleShape).background(cs.onSurface.copy(alpha = 0.08f))
             if (vm.canGoBack) IconButton(onClick = vm::back, modifier = pill) { Icon(Ic.Back, "Geri", tint = cs.onSurface) }
             else Spacer(Modifier.width(8.dp))
             // Küçük başlık: büyük başlık kaybolurken belirir
             Column(Modifier.weight(1f).padding(horizontal = 10.dp).alpha(c).clickable(enabled = c > 0.5f) { vm.resetTo(Screen.Index) }) {
-                Text(title, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = cs.onSurface)
+                androidx.compose.animation.Crossfade(title, animationSpec = androidx.compose.animation.core.tween(250), label = "küçük başlık") { t ->
+                    Text(t, fontWeight = FontWeight.Bold, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, color = cs.onSurface)
+                }
             }
             if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }, modifier = pill) {
                 BadgedBox(badge = { if (vm.unreadNotices > 0) Badge { Text("${vm.unreadNotices.coerceAtMost(99)}") } }) {
@@ -168,7 +170,7 @@ fun GlassTopBar(vm: ForumViewModel, chrome: Chrome) {
                 }
             }
             IconButton(onClick = { vm.go(Screen.Settings) }, modifier = pill) { Icon(Ic.SettingsOutlined, "Ayarlar", tint = cs.onSurface) }
-            if (me != null) Box(Modifier.padding(start = 4.dp, end = 4.dp).clip(CircleShape).clickable { vm.go(Screen.UserCP) }) {
+            if (me != null) Box(Modifier.padding(start = 6.dp, end = 6.dp).clip(CircleShape).clickable { vm.go(Screen.UserCP) }) {
                 Avatar(me.second, null, size = 38, url = vm.myProfile?.avatar.orEmpty())
             } else IconButton(onClick = { vm.go(Screen.Login()) }, modifier = pill.background(cs.primary, CircleShape)) {
                 Icon(Ic.Login, "Giriş", tint = cs.onPrimary)
@@ -180,8 +182,10 @@ fun GlassTopBar(vm: ForumViewModel, chrome: Chrome) {
                 alpha = 1f - c; translationY = -24.dp.toPx() * c
                 scaleX = 1f - 0.12f * c; scaleY = 1f - 0.12f * c; transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
             }) {
-                Text(title, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, maxLines = 1,
-                    overflow = TextOverflow.Ellipsis, color = cs.onSurface)
+                androidx.compose.animation.Crossfade(title, animationSpec = androidx.compose.animation.core.tween(280), label = "büyük başlık") { t ->
+                    Text(t, style = MaterialTheme.typography.headlineMedium, fontWeight = FontWeight.Black, maxLines = 1,
+                        overflow = TextOverflow.Ellipsis, color = cs.onSurface)
+                }
                 if (vm.isDemo && vm.screen == Screen.Index) Text("demo modu · sahte veriler", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
         }

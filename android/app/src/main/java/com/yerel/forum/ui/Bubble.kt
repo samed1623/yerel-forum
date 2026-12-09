@@ -50,14 +50,14 @@ fun rememberHaptic(): (long: Boolean) -> Unit {
 }
 
 /** Yaylı dokunma: basılıyken %95'e küçülür, bırakınca zıplayarak geri gelir */
-fun Modifier.bubbleClick(enabled: Boolean = true, pressedScale: Float = 0.95f, onClick: () -> Unit): Modifier = composed {
+fun Modifier.bubbleClick(enabled: Boolean = true, pressedScale: Float = 0.97f, onClick: () -> Unit): Modifier = composed {
     val source = remember { MutableInteractionSource() }
     val pressed by source.collectIsPressedAsState()
     val bubble = LocalBubble.current
     val haptic = rememberHaptic()
     val scale by animateFloatAsState(
         targetValue = if (pressed && bubble) pressedScale else 1f,
-        animationSpec = spring(dampingRatio = Spring.DampingRatioMediumBouncy, stiffness = Spring.StiffnessMedium),
+        animationSpec = spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow),
         label = "baloncuk",
     )
     this
