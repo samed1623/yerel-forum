@@ -198,6 +198,22 @@ function yf_forums() {
     $all = [];
     $q = $db->simple_select('forums', '*', '', ['order_by' => 'pid, disporder']);
     while ($f = $db->fetch_array($q)) $all[(int)$f['fid']] = $f;
+    // Sayaçlar MyBB'de bazen hiç güncellenmez (konular doğrudan eklendiyse, "Yeniden say" yapılmadıysa):
+    // konu/mesaj sayısı ve son mesaj her seferinde konulardan hesaplanır.
+    foreach ($all as &$f) { $f['threads'] = 0; $f['posts'] = 0; $f['lastpost'] = 0; }
+    unset($f);
+    $q = $db->query('SELECT fid, COUNT(*) AS t, SUM(replies) + COUNT(*) AS p FROM ' . TABLE_PREFIX . "threads
+                     WHERE visible=1 AND closed NOT LIKE 'moved|%' GROUP BY fid");
+    while ($r = $db->fetch_array($q)) if (isset($all[(int)$r['fid']])) { $all[(int)$r['fid']]['threads'] = (int)$r['t']; $all[(int)$r['fid']]['posts'] = (int)$r['p']; }
+    $q = $db->query('SELECT t.fid, t.tid, t.subject, t.lastpost, t.lastposter, t.lastposteruid FROM ' . TABLE_PREFIX . 'threads t
+                     JOIN (SELECT fid, MAX(lastpost) AS lp FROM ' . TABLE_PREFIX . "threads WHERE visible=1 AND closed NOT LIKE 'moved|%' GROUP BY fid) m
+                       ON m.fid = t.fid AND m.lp = t.lastpost WHERE t.visible=1");
+    while ($r = $db->fetch_array($q)) {
+        $fid = (int)$r['fid'];
+        if (!isset($all[$fid]) || (int)$all[$fid]['lastpost'] >= (int)$r['lastpost']) continue;
+        $all[$fid] = ['lastpost' => (int)$r['lastpost'], 'lastposttid' => (int)$r['tid'], 'lastpostsubject' => $r['subject'],
+                      'lastposter' => $r['lastposter'], 'lastposteruid' => (int)$r['lastposteruid']] + $all[$fid];
+    }
     uasort($all, function ($a, $b) { return (int)$a['disporder'] - (int)$b['disporder']; });
     return $all;
 }
