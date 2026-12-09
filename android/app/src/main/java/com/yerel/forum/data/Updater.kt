@@ -11,6 +11,13 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 
+/** Sürüm notundan markdown işaretlerini ve kurulum talimatlarını çıkar; sadece "ne değişti" kalsın */
+internal fun plainNotes(md: String): String = md.lines()
+    .map { it.replace(Regex("[*_`#>]"), "").trim() }
+    .filter { it.isNotBlank() && !it.contains("Play Protect") && !it.startsWith("Uygulama içinden") && !it.startsWith("Elle güncellerken")
+        && !it.startsWith("Güncellerken") && !it.startsWith("Otomatik derlendi") }
+    .joinToString("\n")
+
 data class UpdateInfo(val version: String, val notes: String, val apkUrl: String, val sizeBytes: Long)
 
 /**
@@ -39,7 +46,7 @@ object Updater {
             val apk = (0 until assets.length()).map { assets.getJSONObject(it) }
                 .firstOrNull { it.getString("name").endsWith(".apk") } ?: return@withContext null
             if (!isNewer(tag, currentVersion)) return@withContext null
-            UpdateInfo(tag, o.optString("body"), apk.getString("browser_download_url"), apk.optLong("size"))
+            UpdateInfo(tag, plainNotes(o.optString("body")), apk.getString("browser_download_url"), apk.optLong("size"))
         } finally {
             conn.disconnect()
         }
