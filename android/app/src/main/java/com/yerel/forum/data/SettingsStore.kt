@@ -14,6 +14,12 @@ private val Context.dataStore by preferencesDataStore(name = "ayarlar")
 
 enum class AppTheme(val label: String) { MYBB("Klasik MyBB"), ACID("Gece Asidi") }
 
+/** forumfena.com "ForumFena M3 Zero" temasındaki vurgu renkleri */
+enum class Accent(val label: String, val argb: Long) {
+    COBALT("Electric Cobalt", 0xFF3D7BFF), VIOLET("Neon Violet", 0xFF9B6BFF), EMERALD("Emerald Cyber", 0xFF19D3A2),
+    CORAL("Coral Sunset", 0xFFFF6F61), GOLD("Solar Gold", 0xFFFFC145),
+}
+
 /** Uygulamanın bağlandığı forum: forumfena.com (MyBB). Gelişmiş ayarlardan değiştirilebilir. */
 const val DEFAULT_ADDRESS = "forumfena.com"
 
@@ -23,6 +29,9 @@ data class AppSettings(
     val https: Boolean = true,
     val theme: AppTheme = AppTheme.MYBB,
     val dynamicColor: Boolean = false,
+    val accent: Accent = Accent.COBALT,
+    /** Site gibi koyu tema (varsayılan) */
+    val dark: Boolean = true,
     /** Giriş oturumu — hangi sunucuya ait olduğu da saklanır, adres değişince geçersiz sayılır */
     val token: String? = null,
     val tokenFor: String = "",
@@ -56,6 +65,8 @@ class SettingsStore(private val context: Context) {
         val https = booleanPreferencesKey("https")
         val theme = stringPreferencesKey("theme")
         val dynamic = booleanPreferencesKey("dynamic_color")
+        val accent = stringPreferencesKey("accent")
+        val dark = booleanPreferencesKey("dark")
         val token = stringPreferencesKey("token")
         val tokenFor = stringPreferencesKey("token_for")
         val myUid = intPreferencesKey("my_uid")
@@ -73,6 +84,8 @@ class SettingsStore(private val context: Context) {
             // Forum FENA: tek görünüm, sitedeki MyBB teması
             theme = AppTheme.MYBB,
             dynamicColor = false,
+            accent = runCatching { Accent.valueOf(p[K.accent] ?: "COBALT") }.getOrDefault(Accent.COBALT),
+            dark = p[K.dark] ?: true,
             token = p[K.token],
             tokenFor = p[K.tokenFor] ?: "",
             myUid = p[K.myUid] ?: 0,
@@ -94,6 +107,8 @@ class SettingsStore(private val context: Context) {
     suspend fun saveServer(address: String, https: Boolean) = context.dataStore.edit {
         it[K.address] = address.trim(); it[K.https] = https
     }
+
+    suspend fun saveFena(accent: Accent, dark: Boolean) = context.dataStore.edit { it[K.accent] = accent.name; it[K.dark] = dark }
 
     suspend fun saveLook(theme: AppTheme, dynamic: Boolean) = context.dataStore.edit {
         it[K.theme] = theme.name; it[K.dynamic] = dynamic

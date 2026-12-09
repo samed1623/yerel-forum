@@ -2,6 +2,10 @@ package com.yerel.forum.ui.screens
 
 import android.os.Build
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.clip
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -108,6 +112,23 @@ fun SettingsScreen(vm: ForumViewModel) {
                     } else {
                         Text("${me.second} olarak giriş yapıldı.", fontSize = 13.sp)
                         OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
+                    }
+                }
+            }
+
+            // ---- Görünüm (sitedeki ForumFena M3 Zero tema seçenekleri) ----
+            TableBox("Görünüm") {
+                Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ToggleRow("Koyu tema", "Sitedeki gibi koyu zemin", saved.dark) { vm.setFena(saved.accent, it) }
+                    Text("Vurgu rengi", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                    com.yerel.forum.data.Accent.entries.forEach { ac ->
+                        Row(Modifier.fillMaxWidth().clickable { vm.setFena(ac, saved.dark) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(22.dp).clip(androidx.compose.foundation.shape.CircleShape).background(androidx.compose.ui.graphics.Color(ac.argb)))
+                            Spacer(Modifier.width(10.dp))
+                            Text(ac.label, fontSize = 15.sp, modifier = Modifier.weight(1f),
+                                fontWeight = if (ac == saved.accent) FontWeight.Bold else FontWeight.Normal)
+                            if (ac == saved.accent) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

@@ -15,6 +15,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
@@ -175,32 +176,72 @@ private val AcidType = Typography().run {
     )
 }
 
+// ================= ForumFena M3 Zero (forumfena.com teması) =================
+// Koyu zemin (#0B0E17, sitenin theme-color'ı), düz kartlar, tek vurgu rengi, yuvarlak köşeler.
+private data class FenaPalette(val bg: Color, val surface: Color, val high: Color, val line: Color, val text: Color, val muted: Color)
+private val FenaDark = FenaPalette(Color(0xFF0B0E17), Color(0xFF121726), Color(0xFF1A2033), Color(0xFF252C42), Color(0xFFE8EAF2), Color(0xFF8C93AB))
+private val FenaLight = FenaPalette(Color(0xFFF4F6FB), Color(0xFFFFFFFF), Color(0xFFEEF1F7), Color(0xFFE1E5EE), Color(0xFF151A2B), Color(0xFF5D6478))
+
+private val FenaShapes = Shapes(
+    extraSmall = RoundedCornerShape(6.dp),
+    small = RoundedCornerShape(10.dp),
+    medium = RoundedCornerShape(16.dp),
+    large = RoundedCornerShape(20.dp),
+    extraLarge = RoundedCornerShape(28.dp),
+)
+
+private val FenaType = Typography().run {
+    copy(
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp),
+        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+        titleSmall = titleSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
+        bodyLarge = bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
+        bodyMedium = bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
+        labelMedium = labelMedium.copy(fontSize = 12.sp),
+        labelSmall = labelSmall.copy(fontSize = 11.sp),
+    )
+}
+
+/** Vurgu rengi üstündeki yazı: açık vurgularda koyu, koyularda beyaz */
+private fun onAccent(c: Color) = if (c.red * 0.299f + c.green * 0.587f + c.blue * 0.114f > 0.6f) Color(0xFF0B0E17) else Color.White
+
 @Composable
-fun ForumTheme(theme: AppTheme = AppTheme.MYBB, dynamicColor: Boolean = false, content: @Composable () -> Unit) {
-    val dynamicOk = dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-    val ctx = LocalContext.current
-    val scheme = when (theme) {
-        AppTheme.MYBB -> if (dynamicOk) dynamicLightColorScheme(ctx) else MybbScheme
-        AppTheme.ACID -> if (dynamicOk) dynamicDarkColorScheme(ctx) else AcidScheme
-    }
-    var board = if (theme == AppTheme.MYBB) mybbBoard else acidBoard
-    if (dynamicOk) {
-        board = board.copy(
-            header = Brush.verticalGradient(listOf(scheme.primary, scheme.primary)),
-            onHeader = scheme.onPrimary,
-            thead = Brush.verticalGradient(listOf(scheme.primaryContainer, scheme.primaryContainer)),
-            onThead = scheme.onPrimaryContainer,
-            link = scheme.primary,
-            star = scheme.tertiary,
-        )
-    }
+fun ForumTheme(accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent.COBALT, dark: Boolean = true, content: @Composable () -> Unit) {
+    val p = if (dark) FenaDark else FenaLight
+    val a = Color(accent.argb)
+    val onA = onAccent(a)
+    val soft = a.copy(alpha = if (dark) 0.16f else 0.12f)
+    val base = if (dark) darkColorScheme() else lightColorScheme()
+    val scheme = base.copy(
+        primary = a, onPrimary = onA,
+        primaryContainer = soft.compositeOver(p.surface), onPrimaryContainer = if (dark) a else p.text,
+        secondary = a, onSecondary = onA,
+        secondaryContainer = soft.compositeOver(p.surface), onSecondaryContainer = p.text,
+        tertiary = Color(0xFFFFC145), onTertiary = Color(0xFF0B0E17),
+        background = p.bg, onBackground = p.text,
+        surface = p.surface, onSurface = p.text,
+        surfaceVariant = p.high, onSurfaceVariant = p.muted,
+        surfaceContainerLowest = p.bg, surfaceContainerLow = p.surface, surfaceContainer = p.surface,
+        surfaceContainerHigh = p.high, surfaceContainerHighest = p.high,
+        outline = p.line, outlineVariant = p.line,
+        error = Color(0xFFFF5C6C), onError = Color.White,
+    )
+    val board = BoardColors(
+        header = Brush.verticalGradient(listOf(p.bg, p.bg)),
+        onHeader = p.text,
+        thead = Brush.verticalGradient(listOf(p.surface, p.surface)),
+        onThead = p.text,
+        tcat = p.high, onTcat = p.muted,
+        trow1 = p.surface, trow2 = p.surface,
+        border = p.line,
+        link = a,
+        sticky = soft.compositeOver(p.surface),
+        star = Color(0xFFFFC145),
+        quoteBg = p.high,
+        codeBg = if (dark) Color(0xFF080A11) else Color(0xFFF0F2F7),
+    )
     CompositionLocalProvider(LocalBoard provides board) {
-        MaterialTheme(
-            colorScheme = scheme,
-            typography = if (theme == AppTheme.MYBB) MybbType else AcidType,
-            shapes = if (theme == AppTheme.MYBB) MybbShapes else AcidShapes,
-            content = content,
-        )
+        MaterialTheme(colorScheme = scheme, typography = FenaType, shapes = FenaShapes, content = content)
     }
 }
 

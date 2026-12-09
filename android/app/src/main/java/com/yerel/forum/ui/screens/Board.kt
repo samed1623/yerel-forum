@@ -159,9 +159,9 @@ fun TableBox(title: String?, modifier: Modifier = Modifier, subtitle: String? = 
             .border(1.dp, b.border, MaterialTheme.shapes.medium)
             .background(MaterialTheme.colorScheme.surface),
     ) {
-        if (title != null) Column(Modifier.fillMaxWidth().background(b.thead).padding(horizontal = 12.dp, vertical = 9.dp)) {
-            Text(title, color = b.onThead, fontWeight = FontWeight.Bold, fontSize = 15.sp)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = b.onThead.copy(alpha = 0.8f), fontSize = 12.sp)
+        if (title != null) Column(Modifier.fillMaxWidth().background(b.thead).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp)) {
+            Text(title, color = b.onThead, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+            if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
         }
         content()
     }
@@ -171,9 +171,9 @@ fun TableBox(title: String?, modifier: Modifier = Modifier, subtitle: String? = 
 @Composable
 fun Tcat(text: String, right: String? = null) {
     val b = board
-    Row(Modifier.fillMaxWidth().background(b.tcat).padding(horizontal = 12.dp, vertical = 5.dp)) {
-        Text(text, color = b.onTcat, fontWeight = FontWeight.Bold, fontSize = 12.sp, modifier = Modifier.weight(1f))
-        if (right != null) Text(right, color = b.onTcat, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
+        Text(text.uppercase(java.util.Locale("tr")), color = b.onTcat, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp, modifier = Modifier.weight(1f))
+        if (right != null) Text(right.uppercase(java.util.Locale("tr")), color = b.onTcat, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp)
     }
 }
 
@@ -189,16 +189,12 @@ fun BoardHeader(vm: ForumViewModel) {
     val b = board
     val me = vm.me
     Column(Modifier.fillMaxWidth().background(b.header).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (vm.canGoBack) IconButton(onClick = vm::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = b.onHeader) }
             else Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f).clickable { vm.resetTo(Screen.Index) }) {
                 Text(vm.info?.name ?: if (vm.isDemo) "Demo Forum" else "Forum FENA", color = b.onHeader,
-                    fontWeight = FontWeight.Bold, fontSize = 20.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    if (vm.isDemo) "demo modu · sahte veriler" else boardTagline(vm),
-                    color = b.onHeader.copy(alpha = 0.75f), fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                )
+                    fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }) {
                 BadgedBox(badge = { if (vm.unreadNotices > 0) Badge { Text("${vm.unreadNotices.coerceAtMost(99)}") } }) {
@@ -206,48 +202,14 @@ fun BoardHeader(vm: ForumViewModel) {
                 }
             }
             IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Ayarlar", tint = b.onHeader) }
+            if (me != null) {
+                val av = vm.myProfile?.avatar.orEmpty()
+                Box(Modifier.padding(end = 8.dp).clickable { vm.go(Screen.UserCP) }) { Avatar(me.second, null, size = 30, url = av) }
+            } else Text("Giriş", color = board.link, fontWeight = FontWeight.Bold, fontSize = 14.sp,
+                modifier = Modifier.clickable { vm.go(Screen.Login()) }.padding(horizontal = 12.dp, vertical = 8.dp))
         }
-        // MyBB üst menüsü
-        Row(
-            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(18.dp),
-        ) {
-            // Sitedeki (forumfena.com) üst menüyle aynı sıra
-            MenuLink("🏠 Ana Sayfa") { vm.resetTo(Screen.Index) }
-            MenuLink("📰 Portal") { vm.go(Screen.Portal) }
-            MenuLink("🆕 Yeni Mesajlar") { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
-            MenuLink("👥 Üyeler") { vm.go(Screen.Members) }
-            MenuLink("🏆 Lider Tablosu") { vm.go(Screen.Leaderboard) }
-            MenuLink("👮 Forum Ekibi") { vm.go(Screen.Team) }
-            MenuLink("📆 Takvim") { vm.go(Screen.Calendar()) }
-            MenuLink("🟢 Kimler Çevrimiçi") { vm.go(Screen.Online) }
-            MenuLink("🔍 Ara") { vm.go(Screen.Search) }
-            MenuLink("📅 Bugünün Mesajları") { vm.go(Screen.Latest("today")) }
-            if (me != null) MenuLink("✉ Özel Mesajlar") { vm.go(Screen.PmList()) }
-            if (me != null) MenuLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { vm.go(Screen.Notices) }
-            if (vm.isMod) MenuLink("🛡 Mod Paneli") { vm.go(Screen.ModCP) }
-            if (vm.isAdmin) MenuLink("⚙ Yönetim") { vm.go(Screen.Admin) }
-        }
-        // kullanıcı paneli (MyBB "panel")
-        Row(
-            Modifier.fillMaxWidth().background(Color.Black.copy(alpha = 0.15f)).padding(horizontal = 12.dp, vertical = 7.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-        ) {
-            if (me == null) {
-                Text("Hoş geldin, Misafir", color = b.onHeader.copy(alpha = 0.85f), fontSize = 13.sp, modifier = Modifier.weight(1f))
-                HeaderLink("Giriş Yap") { vm.go(Screen.Login()) }
-                HeaderLink("Kayıt Ol") { vm.go(Screen.Login(register = true)) }
-            } else {
-                Text("Hoş geldin, ", color = b.onHeader.copy(alpha = 0.85f), fontSize = 13.sp)
-                Text(me.second, color = b.onHeader, fontWeight = FontWeight.Bold, fontSize = 13.sp,
-                    modifier = Modifier.weight(1f).clickable { vm.go(Screen.Profile(me.first)) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                val unread = vm.unreadPms
-                HeaderLink("KP") { vm.go(Screen.UserCP) }
-                HeaderLink(if (unread > 0) "ÖM ($unread)" else "ÖM") { vm.go(Screen.PmList()) }
-                HeaderLink("Çıkış") { vm.logout() }
-            }
-        }
+        if (vm.isDemo) Text("demo modu · sahte veriler", color = board.link, fontSize = 11.sp, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
+        HorizontalDivider(color = b.border)
     }
 }
 
@@ -354,7 +316,8 @@ fun BottomNav(vm: ForumViewModel) {
     val me = vm.me
     var menu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val s = vm.screen
-    androidx.compose.material3.NavigationBar(containerColor = Color(0xFF0B4A72), contentColor = board.onHeader) {
+    androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface,
+        tonalElevation = 0.dp) {
         NavItem("Ana Sayfa", "🏠", s == Screen.Index) { vm.resetTo(Screen.Index) }
         NavItem("Yeni", "🆕", s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
         NavItem("Mesajlar", "✉", s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
@@ -399,8 +362,8 @@ private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, i
         icon = { BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) { Text(icon, fontSize = 20.sp) } },
         label = { Text(label, fontSize = 11.sp, maxLines = 1) },
         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-            selectedTextColor = board.onHeader, unselectedTextColor = board.onHeader.copy(alpha = 0.75f),
-            indicatorColor = Color.White.copy(alpha = 0.18f)),
+            selectedTextColor = board.link, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            indicatorColor = board.link.copy(alpha = 0.18f)),
     )
 }
 
@@ -413,15 +376,13 @@ private fun SheetLink(text: String, onClick: () -> Unit) {
 @Composable
 fun GuestWelcome(vm: ForumViewModel) {
     if (vm.me != null) return
-    androidx.compose.material3.Surface(color = Color.Transparent, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.background(board.header).padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin 👋", color = board.onHeader, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text(boardTagline(vm), color = board.onHeader.copy(alpha = 0.85f), fontSize = 13.sp)
+    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin 👋", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
+            Text(boardTagline(vm), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.Button(onClick = { vm.go(Screen.Login(register = true)) }, shape = MaterialTheme.shapes.small,
-                    colors = androidx.compose.material3.ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF0B4A72))) { Text("Ücretsiz Katıl") }
-                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.small) {
-                    Text("Giriş Yap", color = board.onHeader) }
+                androidx.compose.material3.Button(onClick = { vm.go(Screen.Login(register = true)) }, shape = MaterialTheme.shapes.extraLarge) { Text("Ücretsiz Katıl") }
+                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.extraLarge) { Text("Giriş Yap") }
             }
         }
     }

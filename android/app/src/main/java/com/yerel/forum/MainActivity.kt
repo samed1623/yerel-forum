@@ -104,9 +104,16 @@ class MainActivity : ComponentActivity() {
             val settings by vm.settings.collectAsStateWithLifecycle()
 
             ForumTheme(
-                theme = settings?.theme ?: com.yerel.forum.data.AppTheme.MYBB,
-                dynamicColor = settings?.dynamicColor == true,
+                accent = settings?.accent ?: com.yerel.forum.data.Accent.COBALT,
+                dark = settings?.dark ?: true,
             ) {
+                val darkUi = settings?.dark ?: true
+                val view = androidx.compose.ui.platform.LocalView.current
+                androidx.compose.runtime.SideEffect {
+                    androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
+                        isAppearanceLightStatusBars = !darkUi; isAppearanceLightNavigationBars = !darkUi
+                    }
+                }
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (settings == null) return@Surface // ayarlar okunuyor (birkaç ms)
                     com.yerel.forum.ui.screens.DateStyle.relative = settings?.relativeDates == true
