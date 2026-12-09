@@ -58,7 +58,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
             modifier = Modifier.weight(1f),
         ) {
             LazyColumn(
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + LocalNavOverlay.current),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             ) {

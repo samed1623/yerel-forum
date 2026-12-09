@@ -60,7 +60,7 @@ fun SettingsScreen(vm: ForumViewModel) {
     Column(Modifier.fillMaxSize()) {
         BoardHeader(vm)
         Column(
-            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp),
+            Modifier.weight(1f).verticalScroll(rememberScrollState()).navigationBarsPadding().imePadding().padding(12.dp).padding(bottom = LocalNavOverlay.current),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             // ---- Sunucu (gelişmiş: sürüm satırına 7 kez dokun) ----

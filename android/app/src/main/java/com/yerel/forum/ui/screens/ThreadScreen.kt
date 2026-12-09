@@ -3,6 +3,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 
 import com.yerel.forum.ui.Ic
+import androidx.compose.foundation.border
 import com.yerel.forum.ui.IcText
 
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -96,7 +97,7 @@ fun ThreadScreen(vm: ForumViewModel, tid: Int) {
         ) {
             LazyColumn(
                 state = listState,
-                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, bottom = 24.dp + LocalNavOverlay.current),
                 verticalArrangement = Arrangement.spacedBy(10.dp),
                 modifier = Modifier.fillMaxSize().navigationBarsPadding().imePadding(),
             ) {
@@ -192,7 +193,8 @@ private fun PostBit(vm: ForumViewModel, p: Post, number: Int) {
         val msgMod = if (bubble) Modifier
             .padding(start = if (mine) 48.dp else 20.dp, end = if (mine) 0.dp else 28.dp).fillMaxWidth()
             .clip(bubbleShape(mine))
-            .background(if (mine) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerHigh)
+            .background(if (mine) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.62f))
+            .border(1.dp, androidx.compose.ui.graphics.Brush.verticalGradient(listOf(androidx.compose.ui.graphics.Color.White.copy(alpha = 0.18f), androidx.compose.ui.graphics.Color.White.copy(alpha = 0.02f))), bubbleShape(mine))
             .padding(horizontal = 16.dp, vertical = 14.dp)
         else Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp)
         Column(msgMod) {

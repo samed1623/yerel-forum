@@ -273,8 +273,9 @@ fun ForumTheme(
         onHeader = p.text,
         thead = Brush.verticalGradient(listOf(p.surface, p.surface)),
         onThead = p.text,
-        tcat = p.high, onTcat = p.muted,
-        trow1 = p.surface, trow2 = p.surface,
+        tcat = if (bubble) p.high.copy(alpha = 0.45f) else p.high, onTcat = p.muted,
+        // Balon stilinde satırlar saydam: kartın camı ve arkadaki renkler görünsün
+        trow1 = if (bubble) Color.Transparent else p.surface, trow2 = if (bubble) Color.Transparent else p.surface,
         border = p.line.copy(alpha = 0.55f).compositeOver(p.surface),
         link = a,
         sticky = tone(a, p.surface, 0.12f),

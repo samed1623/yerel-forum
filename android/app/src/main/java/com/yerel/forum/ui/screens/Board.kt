@@ -25,6 +25,9 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.yerel.forum.ui.Ic
 import com.yerel.forum.ui.bubbleClick
 import com.yerel.forum.ui.glass
+import com.yerel.forum.ui.glassCard
+import com.yerel.forum.ui.liquidGlass
+import com.yerel.forum.ui.LocalBackdrop
 import com.yerel.forum.ui.animatedBubbleColor
 import com.yerel.forum.ui.theme.LocalBubble
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -67,6 +70,9 @@ import java.util.Locale
 // ---------------- MyBB tarzı ortak parçalar ----------------
 
 private val tr = Locale("tr", "TR")
+
+/** Balon stilinde yüzen alt çubuğun kapladığı yükseklik: kaydırılan içeriğin sonuna bu kadar boşluk eklenir */
+val LocalNavOverlay = androidx.compose.runtime.staticCompositionLocalOf { 0.dp }
 
 /** Tarih görünümü tercihi (KP → Tercihler). MainActivity ayarlardan günceller. */
 object DateStyle { @Volatile var relative = false }
@@ -165,13 +171,10 @@ fun TableBox(
 ) {
     val cs = MaterialTheme.colorScheme
     val shape = MaterialTheme.shapes.large
-    val edge = if (LocalBubble.current) Modifier.border(1.dp,
-        Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.09f), Color.Transparent)), shape) else Modifier
     Column(
-        modifier.fillMaxWidth()
-            .clip(shape)
-            .background(cs.surfaceContainer)
-            .then(edge),
+        modifier.fillMaxWidth().then(
+            if (LocalBubble.current) Modifier.glassCard(shape) // cam baloncuk kart
+            else Modifier.clip(shape).background(cs.surfaceContainer)),
     ) {
         if (title != null) Row(
             Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
@@ -218,7 +221,7 @@ fun BoardHeader(vm: ForumViewModel) {
     val bubble = LocalBubble.current
     // Balon stilinde üst düğmeler cam baloncuk içinde (iOS gibi)
     val pill = if (bubble) Modifier.padding(horizontal = 3.dp).size(42.dp).glass(elevation = 4.dp) else Modifier
-    Column(Modifier.fillMaxWidth().background(cs.background).statusBarsPadding()) {
+    Column(Modifier.fillMaxWidth().background(if (bubble) Color.Transparent else cs.background).statusBarsPadding()) {
         Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (vm.canGoBack && bubble) IconButton(onClick = vm::back, modifier = Modifier.padding(start = 6.dp).then(pill)) {
                 Icon(Ic.Back, "Geri", tint = b.onHeader)
@@ -355,7 +358,7 @@ fun BottomNav(vm: ForumViewModel) {
     if (LocalBubble.current) {
         // iOS × Android 17: ekranın altında yüzen cam kapsül; seçili sekme yaylı baloncukla vurgulanır
         Box(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 14.dp, end = 14.dp, top = 6.dp, bottom = 10.dp)) {
-            Row(Modifier.fillMaxWidth().height(66.dp).glass(CircleShape, elevation = 14.dp).padding(5.dp),
+            Row(Modifier.fillMaxWidth().height(66.dp).liquidGlass(LocalBackdrop.current, CircleShape).padding(5.dp),
                 horizontalArrangement = Arrangement.spacedBy(2.dp)) {
                 BubbleNavItem("Ana Sayfa", Ic.Home, Ic.HomeOutlined, s == Screen.Index) { vm.resetTo(Screen.Index) }
                 BubbleNavItem("Yeni", Ic.New, Ic.NewOutlined, s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }

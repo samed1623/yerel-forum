@@ -45,7 +45,7 @@ fun IndexScreen(vm: ForumViewModel) {
         BoardHeader(vm)
         PullToRefreshBox(isRefreshing = s.loading && s.data != null, onRefresh = vm::loadIndex, modifier = Modifier.weight(1f)) {
             LazyColumn(
-                contentPadding = PaddingValues(12.dp),
+                contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 12.dp, bottom = 12.dp + LocalNavOverlay.current),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
                 modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             ) {

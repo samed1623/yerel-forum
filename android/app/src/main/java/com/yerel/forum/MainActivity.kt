@@ -23,6 +23,9 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.padding
+import androidx.compose.ui.unit.dp
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.isImeVisible
@@ -155,9 +158,21 @@ class MainActivity : ComponentActivity() {
                     val ime = WindowInsets.isImeVisible
                     val sc = vm.screen
                     val showNav = !ime && sc !is Screen.NewThread && sc !is Screen.PmCompose && sc !is Screen.EditPost && sc !is Screen.Login
+                    val bubble = s.bubble
+                    val backdrop = com.yerel.forum.ui.rememberBackdrop()
+                    // Balon stilinde alt çubuk içeriğin ÜSTÜNDE yüzer; içerik altından kayar ve camda bulanık görünür
+                    val navInset = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+                    val overlay = if (bubble && showNav) 92.dp + navInset else 0.dp
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        com.yerel.forum.ui.LocalBackdrop provides (if (bubble) backdrop else null),
+                        com.yerel.forum.ui.screens.LocalNavOverlay provides overlay,
+                    ) {
+                    Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxWidth().then(
-                        if (showNav) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)) {
+                        if (showNav) Modifier.consumeWindowInsets(WindowInsets.navigationBars) else Modifier)
+                        .then(if (bubble) com.yerel.forum.ui.backdropSourceModifier(backdrop) else Modifier)) {
+                    if (bubble) com.yerel.forum.ui.GlassBackdrop()
                     AnimatedContent(
                         targetState = vm.screen,
                         transitionSpec = { (slideInHorizontally { it / 6 } + fadeIn()) togetherWith fadeOut() },
@@ -195,9 +210,12 @@ class MainActivity : ComponentActivity() {
                             Screen.Settings -> SettingsScreen(vm)
                         }
                     }
-                    SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding())
+                    SnackbarHost(snack, Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = overlay))
                     }
-                    if (showNav) com.yerel.forum.ui.screens.BottomNav(vm)
+                    if (showNav && !bubble) com.yerel.forum.ui.screens.BottomNav(vm)
+                    }
+                    if (showNav && bubble) Box(Modifier.align(Alignment.BottomCenter)) { com.yerel.forum.ui.screens.BottomNav(vm) }
+                    }
                     }
                 }
             }
