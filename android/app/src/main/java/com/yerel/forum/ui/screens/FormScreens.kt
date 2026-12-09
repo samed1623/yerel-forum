@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -106,7 +109,7 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
                     label = { Text("Konu başlığı") }, singleLine = true,
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth(),
                 )
-                if (draftId > 0) Text("💾 Taslaktan devam ediyorsun", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (draftId > 0) IcText(Ic.Save, "Taslaktan devam ediyorsun", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 BBEditor(message, { message = it }, "Mesajın…", minLines = 8,
                     onImage = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                     uploading = vm.uploading,
@@ -117,7 +120,7 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
             Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { withPoll = !withPoll }) {
                     Checkbox(checked = withPoll, onCheckedChange = { withPoll = it })
-                    Text("📊 Bu konuya anket ekle", fontSize = 14.sp)
+                    IcText(Ic.Poll, "Bu konuya anket ekle", fontSize = 14.sp)
                 }
                 if (withPoll) {
                     OutlinedTextField(question, { question = it.take(200) }, label = { Text("Anket sorusu") }, singleLine = true,
@@ -127,7 +130,7 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
                             OutlinedTextField(o, { v -> options = options.toMutableList().also { it[i] = v.take(100) } },
                                 label = { Text("Seçenek ${i + 1}") }, singleLine = true,
                                 shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
-                            if (options.size > 2) TextButton(onClick = { options = options.filterIndexed { j, _ -> j != i } }) { Text("✕") }
+                            if (options.size > 2) TextButton(onClick = { options = options.filterIndexed { j, _ -> j != i } }) { IcText(Ic.Close, "") }
                         }
                     }
                     if (options.size < 10) TextButton(onClick = { options = options + "" }) { Text("+ Seçenek ekle") }
@@ -152,7 +155,7 @@ fun NewThreadScreen(vm: ForumViewModel, fid: Int) {
                     onClick = { vm.saveThreadDraft(com.yerel.forum.data.Draft(draftId, "thread", fid, 0, subject, message.text, icon, prefix, 0, "", "")) { draftId = it } },
                     enabled = !vm.accBusy && (subject.isNotBlank() || message.text.isNotBlank()),
                     shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth(),
-                ) { Text("💾 Taslak olarak kaydet") }
+                ) { IcText(Ic.Save, "Taslak olarak kaydet") }
             }
         }
     }
@@ -187,7 +190,7 @@ fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
                 if (tab == 1 && info != null && !info.canRegister) {
                     Text("Bu forumda üyelik sitenin kendi kayıt sayfasından yapılır (doğrulama ve onay için).", fontSize = 14.sp)
                     info.registerUrl?.let { url ->
-                        Button(onClick = { uri.openUri(url) }, shape = MaterialTheme.shapes.small) { Text("Kayıt sayfasını aç") }
+                        Button(onClick = { uri.openUri(url) }) { Text("Kayıt sayfasını aç") }
                     }
                     Text("Kaydolduktan sonra buradan giriş yapabilirsin.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 } else {
@@ -211,7 +214,7 @@ fun LoginScreen(vm: ForumViewModel, registerFirst: Boolean) {
                     val c = vm.captcha
                     if (info?.captcha == true || vm.isDemo) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text("🤖 Güvenlik sorusu: ${c?.question ?: "yükleniyor…"}", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                            IcText(Ic.Robot, "Güvenlik sorusu: ${c?.question ?: "yükleniyor…"}", fontSize = 14.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                             TextButton(onClick = { answer = ""; vm.loadCaptcha() }) { Text("Yenile") }
                         }
                         OutlinedTextField(answer, { answer = it.filter(Char::isDigit).take(3) }, label = { Text("Cevap") }, singleLine = true,
@@ -270,19 +273,19 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                         val isBuddy = acc?.buddies?.any { it.uid == uid } == true
                         val isIgnored = acc?.ignored?.any { it.uid == uid } == true
                         FlowRow(Modifier.padding(horizontal = 14.dp, vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.go(Screen.PmCompose(to = u.username)) }, shape = MaterialTheme.shapes.small) { Text("✉ Özel Mesaj") }
-                            OutlinedButton(onClick = { vm.setBuddy(uid, !isBuddy) }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) {
-                                Text(if (isBuddy) "👥 Arkadaşlıktan çıkar" else "👥 Arkadaş ekle")
+                            Button(onClick = { vm.go(Screen.PmCompose(to = u.username)) }) { IcText(Ic.Mail, "Özel Mesaj") }
+                            OutlinedButton(onClick = { vm.setBuddy(uid, !isBuddy) }, enabled = !vm.accBusy) {
+                                IcText(Ic.Group, if (isBuddy) "Arkadaşlıktan çıkar" else "Arkadaş ekle")
                             }
-                            OutlinedButton(onClick = { vm.setIgnore(uid, !isIgnored) }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) {
-                                Text(if (isIgnored) "🚫 Engeli kaldır" else "🚫 Engelle", color = if (isIgnored) Color.Unspecified else MaterialTheme.colorScheme.error)
+                            OutlinedButton(onClick = { vm.setIgnore(uid, !isIgnored) }, enabled = !vm.accBusy) {
+                                IcText(Ic.Block, if (isIgnored) "Engeli kaldır" else "Engelle", color = if (isIgnored) Color.Unspecified else MaterialTheme.colorScheme.error)
                             }
                         }
                     }
                     if (vm.isAdmin && me?.first != uid) {
                         var groupOpen by remember { mutableStateOf(false) }
                         OutlinedButton(onClick = { vm.clearAccError(); groupOpen = true }, shape = MaterialTheme.shapes.small,
-                            modifier = Modifier.padding(horizontal = 14.dp)) { Text("👑 Grubu değiştir (${u.groupName})") }
+                            modifier = Modifier.padding(horizontal = 14.dp)) { IcText(Ic.Crown, "Grubu değiştir (${u.groupName})") }
                         if (groupOpen) UserGroupDialog(vm, uid, u.username, u.gid) { groupOpen = false }
                     }
                     Row(Modifier.padding(horizontal = 6.dp)) {
@@ -317,7 +320,7 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                         BBText(u.signature, Modifier.padding(14.dp))
                     }
                 }
-                if (u.banned) InfoBar("⛔ Bu üye yasaklı" + if (u.bannedUntil > 0) " (bitiş: ${mybbDate(u.bannedUntil)})" else " (süresiz)")
+                if (u.banned) InfoBar("Bu üye yasaklı" + if (u.bannedUntil > 0) " (bitiş: ${mybbDate(u.bannedUntil)})" else " (süresiz)", icon = Ic.Ban)
                 WarningsBox(vm, uid, u.username)
                 // İtibar (reputation.php)
                 TableBox("İtibar", subtitle = "Toplam: ${vm.rep.data?.reputation ?: u.reputation}") {
@@ -327,9 +330,9 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                             shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Button(onClick = { vm.giveRep(uid, 1, repComment); repComment = "" }, enabled = !vm.repBusy,
-                                shape = MaterialTheme.shapes.small) { Text(if (mine > 0) "👍 Olumlu (verildi)" else "👍 Olumlu") }
+                                shape = MaterialTheme.shapes.small) { IcText(Ic.ThumbUp, if (mine > 0) "Olumlu (verildi)" else "Olumlu") }
                             OutlinedButton(onClick = { vm.giveRep(uid, -1, repComment); repComment = "" }, enabled = !vm.repBusy,
-                                shape = MaterialTheme.shapes.small) { Text(if (mine < 0) "👎 Olumsuz (verildi)" else "👎 Olumsuz") }
+                                shape = MaterialTheme.shapes.small) { IcText(Ic.ThumbDown, if (mine < 0) "Olumsuz (verildi)" else "Olumsuz") }
                         }
                         if (mine != 0) Text("Geri al", fontSize = 13.sp, color = board.link,
                             modifier = Modifier.clickable { vm.giveRep(uid, 0, "") })
@@ -349,8 +352,8 @@ fun ProfileScreen(vm: ForumViewModel, uid: Int) {
                     }
                 }
                 if (me?.first == uid) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Button(onClick = { vm.go(Screen.UserCP) }, shape = MaterialTheme.shapes.small) { Text("Kontrol Paneli") }
-                    OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
+                    Button(onClick = { vm.go(Screen.UserCP) }) { Text("Kontrol Paneli") }
+                    OutlinedButton(onClick = vm::logout) { Text("Çıkış Yap") }
                 }
             }
         }
@@ -464,7 +467,7 @@ fun EditPostScreen(vm: ForumViewModel) {
                     shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
                 vm.editError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedButton(onClick = vm::back, shape = MaterialTheme.shapes.small) { Text("Vazgeç") }
+                    OutlinedButton(onClick = vm::back) { Text("Vazgeç") }
                     Button(onClick = { vm.saveEdit(message.text, reason) }, enabled = !vm.editBusy && message.text.isNotBlank(),
                         shape = MaterialTheme.shapes.small, modifier = Modifier.weight(1f)) {
                         if (vm.editBusy) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)

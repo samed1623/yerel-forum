@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +67,7 @@ fun AdminScreen(vm: ForumViewModel) {
     val d = s.data
     var tab by rememberSaveable { mutableStateOf(0) }
     FormPage(vm) {
-        TableBox("⚙ Yönetim Paneli", subtitle = "Forumlar, gruplar, izinler, duyurular ve genel ayarlar") {
+        TableBox("Yönetim Paneli", subtitle = "Forumlar, gruplar, izinler, duyurular ve genel ayarlar", icon = Ic.Settings) {
             ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
                 listOf("Genel", "Forumlar", "Gruplar", "Duyurular", "Kelime Filtresi").forEachIndexed { i, t ->
                     Tab(selected = tab == i, onClick = { tab = i; vm.clearAccError() }, text = { Text(t) })
@@ -114,7 +117,7 @@ private fun AdminGeneral(vm: ForumViewModel, d: AdminData) {
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         OutlinedTextField(name, { name = it.take(60) }, label = { Text("Forum adı") }, singleLine = true, modifier = Modifier.fillMaxWidth())
         SwitchRow("Yeni üye kaydı açık", reg) { reg = it }
-        SwitchRow("🔧 Forumu kapat (bakım modu)", closed) { closed = it }
+        SwitchRow("Forumu kapat (bakım modu)", closed) { closed = it }
         if (closed) OutlinedTextField(closedMsg, { closedMsg = it.take(300) }, label = { Text("Ziyaretçilere gösterilecek mesaj") }, minLines = 2, modifier = Modifier.fillMaxWidth())
         if (closed) Text("Forum kapalıyken sadece yöneticiler girebilir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.error)
         val numKb = KeyboardOptions(keyboardType = KeyboardType.Number)
@@ -140,27 +143,27 @@ private fun AdminForums(vm: ForumViewModel, d: AdminData) {
     var perms by remember { mutableStateOf<AdminForum?>(null) }
     var del by remember { mutableStateOf<AdminForum?>(null) }
     Row(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        OutlinedButton(onClick = { add = "c" }, shape = MaterialTheme.shapes.small) { Text("+ Kategori") }
-        OutlinedButton(onClick = { add = "f" }, shape = MaterialTheme.shapes.small) { Text("+ Forum") }
+        OutlinedButton(onClick = { add = "c" }) { Text("+ Kategori") }
+        OutlinedButton(onClick = { add = "f" }) { Text("+ Forum") }
     }
     Tcat("Forum", "Konu")
     d.forums.forEachIndexed { i, f ->
         if (i > 0) RowDivider()
         Column(Modifier.fillMaxWidth().background(if (f.type == "c") board.tcat else rowColor(i)).padding(start = (12 + f.depth * 16).dp, end = 8.dp, top = 6.dp, bottom = 2.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text((if (f.type == "c") "📂 " else "💬 ") + f.name, fontWeight = if (f.type == "c") FontWeight.Bold else FontWeight.Normal,
+                IcText(if (f.type == "c") Ic.FolderOpen else Ic.Chat, f.name, fontWeight = if (f.type == "c") FontWeight.Bold else FontWeight.Normal,
                     fontSize = 14.sp, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 if (f.type == "f") Text("${f.threads}", fontSize = 12.sp)
             }
             val tags = buildList {
-                if (f.modthreads) add("konular onaylı"); if (f.modposts) add("mesajlar onaylı"); if (f.perms.isNotEmpty()) add("🔐 özel izin")
+                if (f.modthreads) add("konular onaylı"); if (f.modposts) add("mesajlar onaylı"); if (f.perms.isNotEmpty()) add("özel izin")
             }
             if (tags.isNotEmpty()) Text(tags.joinToString(" · "), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             FlowRow {
                 TextButton(onClick = { vm.forumAction(f.fid, "up") }, enabled = !vm.accBusy) { Text("↑", fontSize = 14.sp) }
                 TextButton(onClick = { vm.forumAction(f.fid, "down") }, enabled = !vm.accBusy) { Text("↓", fontSize = 14.sp) }
-                TextButton(onClick = { vm.clearAccError(); edit = f }) { Text("✎ Düzenle", fontSize = 12.sp) }
-                TextButton(onClick = { vm.clearAccError(); perms = f }) { Text("🔐 İzinler", fontSize = 12.sp) }
+                TextButton(onClick = { vm.clearAccError(); edit = f }) { IcText(Ic.Edit, "Düzenle", fontSize = 12.sp) }
+                TextButton(onClick = { vm.clearAccError(); perms = f }) { IcText(Ic.Key, "İzinler", fontSize = 12.sp) }
                 TextButton(onClick = { del = f }) { Text("Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
             }
         }
@@ -193,7 +196,7 @@ private fun ForumEditDialog(vm: ForumViewModel, d: AdminData, f: AdminForum?, ty
                         modifier = Modifier.clickable { pick = !pick }.padding(vertical = 4.dp))
                     if (pick) Column(Modifier.heightIn(max = 220.dp).verticalScroll(rememberScrollState())) {
                         parents.forEach { p ->
-                            Text("  ".repeat(p.depth) + (if (p.type == "c") "📂 " else "💬 ") + p.name, fontSize = 13.sp,
+                            IcText(if (p.type == "c") Ic.FolderOpen else Ic.Chat, "  ".repeat(p.depth) + p.name, fontSize = 13.sp,
                                 fontWeight = if (p.fid == pid) FontWeight.Bold else FontWeight.Normal,
                                 modifier = Modifier.fillMaxWidth().clickable { pid = p.fid; pick = false }.padding(vertical = 6.dp))
                         }
@@ -223,7 +226,7 @@ private fun ForumPermsDialog(vm: ForumViewModel, d: AdminData, f: AdminForum, on
     val live = d.forums.find { it.fid == f.fid } ?: f
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("🔐 İzinler: ${f.name}") },
+        title = { IcText(Ic.Key, "İzinler: ${f.name}") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text("Özel izin verilmeyen gruplar kendi grup izinlerini kullanır. Üst forumun özel izni alt forumlara da geçer.",
@@ -264,7 +267,7 @@ private fun AdminGroups(vm: ForumViewModel, d: AdminData) {
     var add by remember { mutableStateOf(false) }
     var del by remember { mutableStateOf<AdminGroup?>(null) }
     OutlinedButton(onClick = { vm.clearAccError(); add = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("+ Yeni grup") }
-    Text("Bir üyeyi moderatör/yönetici yapmak için profilini aç → \"👑 Grubu değiştir\".", fontSize = 12.sp,
+    Text("Bir üyeyi moderatör/yönetici yapmak için profilini aç → \"Grubu değiştir\".", fontSize = 12.sp,
         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 12.dp))
     Tcat("Grup", "Üye")
     d.groups.forEachIndexed { i, g ->
@@ -315,7 +318,7 @@ private fun GroupEditDialog(vm: ForumViewModel, d: AdminData, g: AdminGroup?, on
                     }
                 } else {
                     if (locked) Text("Yönetici grubunun izinleri kısıtlanamaz.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    if (g.gid != 1 && !locked) SwitchRow("🛡 Moderatör yetkisi (ModCP, uyarı, yasak)", isMod) { isMod = it }
+                    if (g.gid != 1 && !locked) SwitchRow("Moderatör yetkisi (ModCP, uyarı, yasak)", isMod) { isMod = it }
                     d.permKeys.forEach { k ->
                         SwitchRow(PERM_LABELS[k] ?: k, perms[k] == true, enabled = !locked && (g.gid != 1 || k in listOf("canView", "canSearch"))) { perms[k] = it }
                     }
@@ -343,7 +346,7 @@ fun UserGroupDialog(vm: ForumViewModel, uid: Int, username: String, current: Int
     val groups = vm.admin.data?.groups.orEmpty().filter { it.gid != 1 }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("👑 $username — grup") },
+        title = { IcText(Ic.Crown, "$username — grup") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
                 if (groups.isEmpty()) LoadingBox()
@@ -367,7 +370,7 @@ private fun AdminAnnouncements(vm: ForumViewModel, d: AdminData) {
     var edit by remember { mutableStateOf<Announcement?>(null) }
     var add by remember { mutableStateOf(false) }
     var del by remember { mutableStateOf<Announcement?>(null) }
-    OutlinedButton(onClick = { vm.clearAccError(); add = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("📢 Yeni duyuru") }
+    OutlinedButton(onClick = { vm.clearAccError(); add = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { IcText(Ic.Megaphone, "Yeni duyuru") }
     if (d.announcements.isEmpty()) Text("Henüz duyuru yok.", Modifier.padding(12.dp), fontSize = 13.sp)
     d.announcements.forEachIndexed { i, a ->
         if (i > 0) RowDivider()
@@ -378,7 +381,7 @@ private fun AdminAnnouncements(vm: ForumViewModel, d: AdminData) {
                 when { expired -> "süresi doldu"; a.end > 0 -> "bitiş ${mybbDate(a.end)}"; else -> "süresiz" },
                 fontSize = 11.sp, color = if (expired) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
             Row {
-                TextButton(onClick = { vm.clearAccError(); edit = a }) { Text("✎ Düzenle", fontSize = 12.sp) }
+                TextButton(onClick = { vm.clearAccError(); edit = a }) { IcText(Ic.Edit, "Düzenle", fontSize = 12.sp) }
                 TextButton(onClick = { del = a }) { Text("Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
             }
         }
@@ -456,7 +459,7 @@ fun AnnouncementScreen(vm: ForumViewModel, aid: Int) {
         when {
             a == null && s.error != null -> ErrorBox(s.error) { vm.loadAnnouncement(aid) }
             a == null -> LoadingBox()
-            else -> TableBox("📢 ${a.subject}", subtitle = (if (a.fid == 0) "Tüm forumlar" else a.forumName) + " · " + mybbDate(a.dateline)) {
+            else -> TableBox("${a.subject}", subtitle = (if (a.fid == 0) "Tüm forumlar" else a.forumName) + " · " + mybbDate(a.dateline), icon = Ic.Megaphone) {
                 a.author?.let { u ->
                     Row(Modifier.fillMaxWidth().background(board.trow2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                         Avatar(u.username, u.groupColor, size = 40, url = u.avatar)
@@ -464,7 +467,7 @@ fun AnnouncementScreen(vm: ForumViewModel, aid: Int) {
                         UserName(u.username, u.groupColor, size = 15) { vm.go(Screen.Profile(u.uid)) }
                     }
                 }
-                BBText(a.message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp))
+                BBText(a.message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp))
             }
         }
     }
@@ -474,7 +477,7 @@ fun AnnouncementScreen(vm: ForumViewModel, aid: Int) {
 @Composable
 fun AnnouncementsBox(vm: ForumViewModel, list: List<Announcement>) {
     if (list.isEmpty()) return
-    TableBox("📢 Duyurular") {
+    TableBox("Duyurular", icon = Ic.Megaphone) {
         list.forEachIndexed { i, a ->
             if (i > 0) RowDivider()
             Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Announcement(a.aid)) }.padding(horizontal = 12.dp, vertical = 9.dp),

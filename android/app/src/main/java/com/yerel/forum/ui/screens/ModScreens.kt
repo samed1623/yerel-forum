@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -50,7 +53,7 @@ fun ModCPScreen(vm: ForumViewModel) {
     var tab by rememberSaveable { mutableStateOf(0) }
     var askPurge by remember { mutableStateOf<ModEntry?>(null) }
     FormPage(vm) {
-        TableBox("🛡 Moderatör Paneli", subtitle = "Raporlar, onay kuyruğu, silinenler, yasaklılar ve işlem kayıtları") {
+        TableBox("Moderatör Paneli", subtitle = "Raporlar, onay kuyruğu, silinenler, yasaklılar ve işlem kayıtları", icon = Ic.Shield) {
             val c = d?.counts
             ScrollableTabRow(selectedTabIndex = tab, edgePadding = 8.dp) {
                 listOf("Raporlar" to c?.reports, "Onay Kuyruğu" to c?.queue, "Silinenler" to c?.trash, "Yasaklılar" to c?.banned, "Kayıtlar" to null)
@@ -61,20 +64,20 @@ fun ModCPScreen(vm: ForumViewModel) {
                 d == null && s.error != null -> ErrorBox(s.error) { vm.loadModCp() }
                 d == null -> LoadingBox()
                 tab == 0 -> {
-                    if (d.reports.isEmpty()) Empty("Açık rapor yok. 👍")
+                    if (d.reports.isEmpty()) Empty("Açık rapor yok.")
                     d.reports.forEachIndexed { i, r ->
                         if (i > 0) RowDivider()
                         Column(Modifier.fillMaxWidth().background(rowColor(i)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(r.subject, color = board.link, fontWeight = FontWeight.Bold, fontSize = 14.sp,
                                 modifier = Modifier.clickable(enabled = r.exists) { vm.go(Screen.Thread(r.tid)) })
-                            Text("⚑ ${r.reason}", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
+                            IcText(Ic.Flag, "${r.reason}", fontSize = 13.sp, color = MaterialTheme.colorScheme.error)
                             Text("Bildiren: ${r.reporter?.username ?: "?"} · Yazan: ${r.author?.username ?: "?"} · ${mybbDate(r.dateline)}",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(r.snippet, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                 if (r.exists) TextButton(onClick = { vm.go(Screen.Thread(r.tid)) }) { Text("Mesaja git") }
-                                r.author?.let { a -> TextButton(onClick = { vm.go(Screen.Profile(a.uid)) }) { Text("⚠ Yazarı uyar") } }
-                                OutlinedButton(onClick = { vm.closeReport(r.rid) }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) { Text("✓ Kapat") }
+                                r.author?.let { a -> TextButton(onClick = { vm.go(Screen.Profile(a.uid)) }) { IcText(Ic.Warning, "Yazarı uyar") } }
+                                OutlinedButton(onClick = { vm.closeReport(r.rid) }, enabled = !vm.accBusy) { IcText(Ic.Check, "Kapat") }
                             }
                         }
                     }
@@ -84,8 +87,8 @@ fun ModCPScreen(vm: ForumViewModel) {
                     d.queue.forEachIndexed { i, e ->
                         if (i > 0) RowDivider()
                         EntryRow(e, i) {
-                            OutlinedButton(onClick = { vm.modEntry("queue", e.id, "approve") }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) { Text("✓ Onayla") }
-                            TextButton(onClick = { vm.modEntry("queue", e.id, "delete") }, enabled = !vm.accBusy) { Text("✗ Reddet", color = MaterialTheme.colorScheme.error) }
+                            OutlinedButton(onClick = { vm.modEntry("queue", e.id, "approve") }, enabled = !vm.accBusy) { IcText(Ic.Check, "Onayla") }
+                            TextButton(onClick = { vm.modEntry("queue", e.id, "delete") }, enabled = !vm.accBusy) { IcText(Ic.Close, "Reddet", color = MaterialTheme.colorScheme.error) }
                         }
                     }
                 }
@@ -94,7 +97,7 @@ fun ModCPScreen(vm: ForumViewModel) {
                     d.trash.forEachIndexed { i, e ->
                         if (i > 0) RowDivider()
                         EntryRow(e, i) {
-                            OutlinedButton(onClick = { vm.modEntry("trash", e.id, "restore") }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) { Text("↺ Geri al") }
+                            OutlinedButton(onClick = { vm.modEntry("trash", e.id, "restore") }, enabled = !vm.accBusy) { IcText(Ic.Undo, "Geri al") }
                             TextButton(onClick = { askPurge = e }, enabled = !vm.accBusy) { Text("Kalıcı sil", color = MaterialTheme.colorScheme.error) }
                         }
                     }
@@ -144,7 +147,7 @@ private fun Empty(text: String) = Text(text, Modifier.padding(16.dp), fontSize =
 @Composable
 private fun EntryRow(e: ModEntry, i: Int, actions: @Composable () -> Unit) {
     Column(Modifier.fillMaxWidth().background(rowColor(i)).padding(12.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
-        Text((if (e.kind == "thread") "📄 Konu: " else "💬 Mesaj · ") + e.subject, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = board.link)
+        IcText(if (e.kind == "thread") Ic.Doc else Ic.Chat, (if (e.kind == "thread") "Konu: " else "Mesaj · ") + e.subject, fontWeight = FontWeight.Bold, fontSize = 14.sp, color = board.link)
         Text("${e.author?.username ?: "?"} · ${e.forumName}" + (if (e.kind == "thread") " · ${e.posts} mesaj" else "") + " · ${mybbDate(e.dateline)}",
             fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         if (e.by.isNotBlank() || e.reason.isNotBlank()) Text("Silen: ${e.by.ifBlank { "?" }}" + if (e.reason.isNotBlank()) " · Neden: ${e.reason}" else "",
@@ -203,7 +206,7 @@ fun WarnDialog(vm: ForumViewModel, uid: Int, username: String, pid: Int = 0, onC
     val presets = listOf("Spam / reklam" to 2, "Hakaret" to 3, "Kural ihlali" to 1, "Uygunsuz içerik" to 4)
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("⚠ $username adlı üyeyi uyar") },
+        title = { IcText(Ic.Warning, "$username adlı üyeyi uyar") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 presets.forEach { (r, p) ->
@@ -235,7 +238,7 @@ fun BanDialog(vm: ForumViewModel, uid: Int, username: String, onClose: () -> Uni
     var days by remember { mutableStateOf(7) }
     AlertDialog(
         onDismissRequest = onClose,
-        title = { Text("⛔ $username yasaklansın") },
+        title = { IcText(Ic.Ban, "$username yasaklansın") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(reason, { reason = it.take(200) }, label = { Text("Neden") }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -267,14 +270,14 @@ fun WarningsBox(vm: ForumViewModel, uid: Int, username: String) {
                 color = when { pct >= 1f -> MaterialTheme.colorScheme.error; pct >= 0.5f -> Color(0xFFE6A100); else -> Color(0xFF2E9E4A) }, trackColor = board.trow2)
             if (pct >= 0.5f && pct < 1f) Text("Bu üyenin mesajları moderatör onayına düşer.", fontSize = 12.sp, color = Color(0xFFB07A00))
             w.banned?.let { b ->
-                Text("⛔ Yasaklı · ${b.reason} · " + if (b.until > 0) "bitiş ${mybbDate(b.until)}" else "süresiz", fontSize = 13.sp,
+                IcText(Ic.Ban, "Yasaklı · ${b.reason} · " + if (b.until > 0) "bitiş ${mybbDate(b.until)}" else "süresiz", fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.Bold)
             }
             if (w.canWarn) FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = { vm.clearAccError(); warnOpen = true }, shape = MaterialTheme.shapes.small) { Text("⚠ Uyar") }
-                if (w.banned == null) OutlinedButton(onClick = { vm.clearAccError(); banOpen = true }, shape = MaterialTheme.shapes.small) {
-                    Text("⛔ Yasakla", color = MaterialTheme.colorScheme.error) }
-                else OutlinedButton(onClick = { vm.setBan(uid, false) }, enabled = !vm.accBusy, shape = MaterialTheme.shapes.small) { Text("Yasağı kaldır") }
+                OutlinedButton(onClick = { vm.clearAccError(); warnOpen = true }) { IcText(Ic.Warning, "Uyar") }
+                if (w.banned == null) OutlinedButton(onClick = { vm.clearAccError(); banOpen = true }) {
+                    IcText(Ic.Ban, "Yasakla", color = MaterialTheme.colorScheme.error) }
+                else OutlinedButton(onClick = { vm.setBan(uid, false) }, enabled = !vm.accBusy) { Text("Yasağı kaldır") }
             }
         }
         if (w.warnings.isEmpty()) Text("Hiç uyarı almamış.", Modifier.padding(start = 12.dp, bottom = 12.dp), fontSize = 13.sp)

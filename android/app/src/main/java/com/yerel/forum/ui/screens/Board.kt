@@ -21,10 +21,10 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Notifications
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.ui.graphics.vector.ImageVector
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
@@ -115,65 +115,80 @@ fun UserName(name: String, color: String?, size: Int = 14, onClick: (() -> Unit)
 
 @Composable
 fun Stars(n: Int) {
-    if (n > 0) Text("★".repeat(n.coerceAtMost(10)), color = board.star, fontSize = 12.sp, letterSpacing = 1.sp)
+    if (n > 0) Row(horizontalArrangement = Arrangement.spacedBy((-1).dp)) {
+        repeat(n.coerceAtMost(10)) { Icon(Ic.Star, null, tint = board.star, modifier = Modifier.size(13.dp)) }
+    }
 }
 
 @Composable
 fun Avatar(name: String, color: String?, size: Int = 40, url: String = "") {
     val bg = groupColor(color) ?: MaterialTheme.colorScheme.primary
-    Box(Modifier.size(size.dp).clip(MaterialTheme.shapes.small).background(bg), contentAlignment = Alignment.Center) {
-        Text(name.firstOrNull()?.uppercase() ?: "?", color = Color.White, fontWeight = FontWeight.Bold, fontSize = (size / 2.2).sp)
+    Box(Modifier.size(size.dp).clip(CircleShape).background(bg), contentAlignment = Alignment.Center) {
+        Text(name.firstOrNull()?.uppercase() ?: "?", color = Color.White, fontWeight = FontWeight.Black, fontSize = (size / 2.3).sp)
         // Resim varsa harfin üstüne çizilir; yüklenemezse harf görünür kalır
         if (url.isNotBlank()) AsyncImage(
             model = url, contentDescription = name, contentScale = ContentScale.Crop,
-            modifier = Modifier.size(size.dp).clip(MaterialTheme.shapes.small),
+            modifier = Modifier.size(size.dp).clip(CircleShape),
         )
     }
 }
 
-/** Forum durum ikonu: son 24 saatte mesaj varsa dolu ("yeni mesaj var") */
+/** Forum/konu durum ikonu: tonal yuvarlak kare; yeni mesaj varsa vurgu renginde dolu */
 @Composable
 fun StatusIcon(active: Boolean, locked: Boolean = false, sticky: Boolean = false) {
-    val b = board
+    val cs = MaterialTheme.colorScheme
+    val bg = if (active) cs.primary else cs.surfaceContainerHighest
+    val fg = if (active) cs.onPrimary else cs.onSurfaceVariant
     Box(
-        Modifier.size(30.dp).clip(CircleShape)
-            .background(if (active) b.link else Color.Transparent)
-            .border(2.dp, if (active) b.link else b.border, CircleShape),
+        Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(bg),
         contentAlignment = Alignment.Center,
     ) {
-        Text(
-            when { locked -> "🔒"; sticky -> "📌"; active -> "✦"; else -> "" },
-            fontSize = if (locked || sticky) 13.sp else 12.sp,
-            color = if (active) Color.White else b.link,
+        Icon(
+            when { locked -> Ic.Lock; sticky -> Ic.Pin; active -> Ic.Forum; else -> Ic.Chat },
+            contentDescription = null, tint = fg, modifier = Modifier.size(21.dp),
         )
     }
 }
 
-/** MyBB "tborder" tablosu: mavi başlık (thead) + satırlar */
+/** Bölüm kartı: tonal yüzey, büyük köşeler, ikonlu başlık */
 @Composable
-fun TableBox(title: String?, modifier: Modifier = Modifier, subtitle: String? = null, content: @Composable ColumnScope.() -> Unit) {
-    val b = board
+fun TableBox(
+    title: String?, modifier: Modifier = Modifier, subtitle: String? = null, icon: ImageVector? = null,
+    content: @Composable ColumnScope.() -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
     Column(
         modifier.fillMaxWidth()
-            .clip(MaterialTheme.shapes.medium)
-            .border(1.dp, b.border, MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.surface),
+            .clip(MaterialTheme.shapes.large)
+            .background(cs.surfaceContainer),
     ) {
-        if (title != null) Column(Modifier.fillMaxWidth().background(b.thead).padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 8.dp)) {
-            Text(title, color = b.onThead, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-            if (!subtitle.isNullOrBlank()) Text(subtitle, color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 12.sp)
+        if (title != null) Row(
+            Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (icon != null) {
+                Box(Modifier.size(36.dp).clip(RoundedCornerShape(12.dp)).background(cs.primaryContainer), contentAlignment = Alignment.Center) {
+                    Icon(icon, null, tint = cs.primary, modifier = Modifier.size(20.dp))
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(Modifier.weight(1f)) {
+                Text(title, color = cs.onSurface, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.ExtraBold)
+                if (!subtitle.isNullOrBlank()) Text(subtitle, color = cs.onSurfaceVariant, fontSize = 12.sp)
+            }
         }
         content()
     }
 }
 
-/** Gri sütun başlığı satırı (tcat) */
+/** Sütun başlığı satırı (MyBB "tcat"): küçük, sönük, isteğe bağlı ikonlu */
 @Composable
-fun Tcat(text: String, right: String? = null) {
+fun Tcat(text: String, right: String? = null, icon: ImageVector? = null) {
     val b = board
-    Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp)) {
-        Text(text.uppercase(java.util.Locale("tr")), color = b.onTcat, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp, modifier = Modifier.weight(1f))
-        if (right != null) Text(right.uppercase(java.util.Locale("tr")), color = b.onTcat, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.6.sp)
+    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        if (icon != null) { Icon(icon, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(6.dp)) }
+        Text(text.uppercase(java.util.Locale("tr")), color = b.onTcat, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.8.sp, modifier = Modifier.weight(1f))
+        if (right != null) Text(right.uppercase(java.util.Locale("tr")), color = b.onTcat, fontWeight = FontWeight.Bold, fontSize = 11.sp, letterSpacing = 0.8.sp)
     }
 }
 
@@ -181,95 +196,93 @@ fun Tcat(text: String, right: String? = null) {
 fun rowColor(i: Int) = if (i % 2 == 0) board.trow1 else board.trow2
 
 @Composable
-fun RowDivider() = Box(Modifier.fillMaxWidth().height(1.dp).background(board.border))
+fun RowDivider() = Box(Modifier.fillMaxWidth().padding(horizontal = 16.dp).height(1.dp).background(board.border))
 
-/** Üst şerit: forum adı, kullanıcı bağlantıları, ayarlar */
+/** Üst çubuk: geri, forum adı, bildirim, ayarlar ve avatar */
 @Composable
 fun BoardHeader(vm: ForumViewModel) {
     val b = board
+    val cs = MaterialTheme.colorScheme
     val me = vm.me
-    Column(Modifier.fillMaxWidth().background(b.header).statusBarsPadding()) {
-        Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 4.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (vm.canGoBack) IconButton(onClick = vm::back) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Geri", tint = b.onHeader) }
-            else Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f).clickable { vm.resetTo(Screen.Index) }) {
+    Column(Modifier.fillMaxWidth().background(cs.background).statusBarsPadding()) {
+        Row(Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (vm.canGoBack) androidx.compose.material3.FilledTonalIconButton(onClick = vm::back, modifier = Modifier.padding(start = 4.dp)) {
+                Icon(Ic.Back, "Geri")
+            } else Spacer(Modifier.width(12.dp))
+            Column(Modifier.weight(1f).padding(start = 8.dp).clickable { vm.resetTo(Screen.Index) }) {
                 Text(vm.info?.name ?: if (vm.isDemo) "Demo Forum" else "Forum FENA", color = b.onHeader,
-                    fontWeight = FontWeight.ExtraBold, fontSize = 20.sp, letterSpacing = (-0.3).sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Black, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                if (vm.isDemo) Text("demo modu · sahte veriler", color = cs.primary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
             }
             if (me != null) IconButton(onClick = { vm.go(Screen.Notices) }) {
                 BadgedBox(badge = { if (vm.unreadNotices > 0) Badge { Text("${vm.unreadNotices.coerceAtMost(99)}") } }) {
-                    Icon(Icons.Default.Notifications, "Bildirimler", tint = b.onHeader)
+                    Icon(if (vm.unreadNotices > 0) Ic.BellOn else Ic.BellOutlined, "Bildirimler", tint = b.onHeader)
                 }
             }
-            IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Icons.Default.Settings, "Ayarlar", tint = b.onHeader) }
+            IconButton(onClick = { vm.go(Screen.Settings) }) { Icon(Ic.SettingsOutlined, "Ayarlar", tint = b.onHeader) }
             if (me != null) {
                 val av = vm.myProfile?.avatar.orEmpty()
-                Box(Modifier.padding(end = 8.dp).clickable { vm.go(Screen.UserCP) }) { Avatar(me.second, null, size = 30, url = av) }
-            } else Text("Giriş", color = board.link, fontWeight = FontWeight.Bold, fontSize = 14.sp,
-                modifier = Modifier.clickable { vm.go(Screen.Login()) }.padding(horizontal = 12.dp, vertical = 8.dp))
+                Box(Modifier.padding(start = 2.dp, end = 10.dp).clip(CircleShape).clickable { vm.go(Screen.UserCP) }) { Avatar(me.second, null, size = 34, url = av) }
+            } else androidx.compose.material3.FilledTonalButton(onClick = { vm.go(Screen.Login()) }, modifier = Modifier.padding(end = 8.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)) {
+                Icon(Ic.Login, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Giriş")
+            }
         }
-        if (vm.isDemo) Text("demo modu · sahte veriler", color = board.link, fontSize = 11.sp, modifier = Modifier.padding(start = 16.dp, bottom = 4.dp))
-        HorizontalDivider(color = b.border)
     }
 }
 
-@Composable
-private fun MenuLink(text: String, onClick: () -> Unit) {
-    Text(text, color = board.onHeader.copy(alpha = 0.92f), fontSize = 13.sp, modifier = Modifier.clickable(onClick = onClick).padding(vertical = 4.dp))
-}
-
-@Composable
-private fun HeaderLink(text: String, onClick: () -> Unit) {
-    Text(text, color = board.onHeader, fontWeight = FontWeight.Bold, fontSize = 13.sp, modifier = Modifier.clickable(onClick = onClick))
-}
-
-/** Gezinti yolu: Forum › Kategori › Forum */
+/** Gezinti yolu: Forum › Kategori › Forum (hap şeklinde çipler) */
 @Composable
 fun Breadcrumb(vm: ForumViewModel, items: List<ForumRef>, current: String? = null) {
+    val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val link = board.link
-        Text(vm.info?.name ?: "Forum", color = link, fontSize = 13.sp, modifier = Modifier.clickable { vm.resetTo(Screen.Index) })
+        Row(Modifier.clip(CircleShape).background(cs.surfaceContainerHigh).clickable { vm.resetTo(Screen.Index) }.padding(horizontal = 10.dp, vertical = 5.dp),
+            verticalAlignment = Alignment.CenterVertically) {
+            Icon(Ic.Home, null, tint = link, modifier = Modifier.size(15.dp)); Spacer(Modifier.width(4.dp))
+            Text(vm.info?.name ?: "Forum", color = link, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+        }
+        val sep: @Composable () -> Unit = { Icon(Ic.Forward, null, tint = cs.onSurfaceVariant, modifier = Modifier.padding(horizontal = 4.dp).size(14.dp)) }
         items.forEachIndexed { i, r ->
-            Text("  ›  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            sep()
             val isCategory = i == 0 // en üstteki öğe kategoridir (tıklanmaz)
-            Text(r.name, color = if (isCategory) MaterialTheme.colorScheme.onSurfaceVariant else link, fontSize = 13.sp,
-                modifier = if (isCategory) Modifier else Modifier.clickable { vm.go(Screen.Forum(r.fid)) })
+            Text(r.name, color = if (isCategory) cs.onSurfaceVariant else link, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,
+                modifier = if (isCategory) Modifier else Modifier.clip(CircleShape).clickable { vm.go(Screen.Forum(r.fid)) }.padding(horizontal = 4.dp, vertical = 5.dp))
         }
         if (current != null) {
-            Text("  ›  ", color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 13.sp)
+            sep()
             Text(current, fontWeight = FontWeight.Bold, fontSize = 13.sp, maxLines = 1)
         }
     }
 }
 
-/** Sayfalama: « 1 2 [3] 4 » */
+/** Sayfalama: hap şeklinde sayfa düğmeleri */
 @Composable
 fun Pager(page: Int, pages: Int, onPage: (Int) -> Unit) {
     if (pages <= 1) return
-    val b = board
+    val cs = MaterialTheme.colorScheme
     Row(
         Modifier.horizontalScroll(rememberScrollState()).padding(vertical = 4.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text("Sayfa $page / $pages", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(end = 6.dp))
+        Text("Sayfa $page / $pages", fontSize = 12.sp, color = cs.onSurfaceVariant, modifier = Modifier.padding(end = 4.dp))
         val shown = (1..pages).filter { it == 1 || it == pages || kotlin.math.abs(it - page) <= 2 }
         var prev = 0
         for (p in shown) {
-            if (p - prev > 1) Text("…", fontSize = 12.sp)
+            if (p - prev > 1) Text("…", fontSize = 12.sp, color = cs.onSurfaceVariant)
             val cur = p == page
-            Text(
-                "$p",
-                fontSize = 13.sp, fontWeight = if (cur) FontWeight.Bold else FontWeight.Normal,
-                color = if (cur) Color.White else b.link,
-                modifier = Modifier.clip(MaterialTheme.shapes.extraSmall)
-                    .background(if (cur) b.link else MaterialTheme.colorScheme.surface)
-                    .border(1.dp, b.border, MaterialTheme.shapes.extraSmall)
-                    .clickable(enabled = !cur) { onPage(p) }
-                    .padding(horizontal = 10.dp, vertical = 5.dp),
-            )
+            Box(
+                Modifier.size(36.dp).clip(if (cur) RoundedCornerShape(12.dp) else CircleShape)
+                    .background(if (cur) cs.primary else cs.surfaceContainerHigh)
+                    .clickable(enabled = !cur) { onPage(p) },
+                contentAlignment = Alignment.Center,
+            ) {
+                Text("$p", fontSize = 13.sp, fontWeight = if (cur) FontWeight.Black else FontWeight.SemiBold,
+                    color = if (cur) cs.onPrimary else cs.onSurface)
+            }
             prev = p
         }
     }
@@ -277,30 +290,35 @@ fun Pager(page: Int, pages: Int, onPage: (Int) -> Unit) {
 
 @Composable
 fun LoadingBox() {
-    Box(Modifier.fillMaxWidth().padding(40.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator() }
+    Box(Modifier.fillMaxWidth().padding(48.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(strokeWidth = 5.dp) }
 }
 
 @Composable
 fun ErrorBox(message: String, onRetry: (() -> Unit)? = null) {
-    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        Text("⚠", fontSize = 40.sp, color = MaterialTheme.colorScheme.error)
-        Text(message, textAlign = TextAlign.Center, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        if (onRetry != null) Button(onClick = onRetry) { Text("Tekrar dene") }
+    val cs = MaterialTheme.colorScheme
+    Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(14.dp)) {
+        Box(Modifier.size(72.dp).clip(RoundedCornerShape(24.dp)).background(cs.errorContainer), contentAlignment = Alignment.Center) {
+            Icon(Ic.Error, null, tint = cs.error, modifier = Modifier.size(38.dp))
+        }
+        Text(message, textAlign = TextAlign.Center, color = cs.onSurfaceVariant)
+        if (onRetry != null) Button(onClick = onRetry) { Icon(Ic.Undo, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text("Tekrar dene") }
     }
 }
 
-/** Uyarı / bilgi kutusu (MyBB "pm_alert" gibi) */
+/** Uyarı / bilgi kutusu (MyBB "pm_alert" gibi): tonal kap + ikon */
 @Composable
-fun InfoBar(text: String, action: String? = null, onAction: (() -> Unit)? = null) {
+fun InfoBar(text: String, action: String? = null, icon: ImageVector? = null, onAction: (() -> Unit)? = null) {
+    val cs = MaterialTheme.colorScheme
     Row(
         Modifier.fillMaxWidth().clip(MaterialTheme.shapes.medium)
-            .background(MaterialTheme.colorScheme.secondaryContainer)
-            .border(1.dp, board.border, MaterialTheme.shapes.medium)
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .background(cs.secondaryContainer)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(text, fontSize = 13.sp, color = MaterialTheme.colorScheme.onSecondaryContainer, modifier = Modifier.weight(1f))
-        if (action != null && onAction != null) OutlinedButton(onClick = onAction, modifier = Modifier.padding(start = 8.dp)) { Text(action) }
+        Icon(icon ?: Ic.Error, null, tint = cs.primary, modifier = Modifier.size(22.dp))
+        Spacer(Modifier.width(12.dp))
+        Text(text, fontSize = 13.sp, color = cs.onSecondaryContainer, modifier = Modifier.weight(1f))
+        if (action != null && onAction != null) androidx.compose.material3.FilledTonalButton(onClick = onAction, modifier = Modifier.padding(start = 8.dp)) { Text(action) }
     }
 }
 
@@ -309,80 +327,112 @@ fun InfoBar(text: String, action: String? = null, onAction: (() -> Unit)? = null
 const val FENA_TAGLINE = "Sorularını paylaş, toplulukla tartış ve en güncel konuları keşfet."
 fun boardTagline(vm: ForumViewModel): String = vm.info?.description?.takeIf { it.isNotBlank() } ?: FENA_TAGLINE
 
-/** forumfena.com mobil temasındaki gibi alt gezinme çubuğu: Ana Sayfa · Yeni · Mesajlar · Ara · Menü */
+/** Alt gezinme çubuğu: Ana Sayfa · Yeni · Mesajlar · Ara · Menü (seçili ikon dolu, diğerleri çizgi) */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
 fun BottomNav(vm: ForumViewModel) {
     val me = vm.me
     var menu by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
     val s = vm.screen
-    androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surface, contentColor = MaterialTheme.colorScheme.onSurface,
+    androidx.compose.material3.NavigationBar(containerColor = MaterialTheme.colorScheme.surfaceContainer, contentColor = MaterialTheme.colorScheme.onSurface,
         tonalElevation = 0.dp) {
-        NavItem("Ana Sayfa", "🏠", s == Screen.Index) { vm.resetTo(Screen.Index) }
-        NavItem("Yeni", "🆕", s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
-        NavItem("Mesajlar", "✉", s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
-        NavItem("Ara", "🔍", s == Screen.Search) { vm.go(Screen.Search) }
-        NavItem("Menü", "☰", menu) { menu = true }
+        NavItem("Ana Sayfa", Ic.Home, Ic.HomeOutlined, s == Screen.Index) { vm.resetTo(Screen.Index) }
+        NavItem("Yeni", Ic.New, Ic.NewOutlined, s is Screen.Latest) { vm.go(Screen.Latest(if (me != null) "new" else "today")) }
+        NavItem("Mesajlar", Ic.Mail, Ic.MailOutlined, s is Screen.PmList || s is Screen.PmRead, badge = vm.unreadPms) { vm.go(if (me != null) Screen.PmList() else Screen.Login()) }
+        NavItem("Ara", Ic.Search, Ic.SearchOutlined, s == Screen.Search) { vm.go(Screen.Search) }
+        NavItem("Menü", Ic.Menu, Ic.MenuOutlined, menu) { menu = true }
     }
-    if (menu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { menu = false }) {
+    if (menu) androidx.compose.material3.ModalBottomSheet(onDismissRequest = { menu = false }, containerColor = MaterialTheme.colorScheme.surfaceContainerLow) {
         val go: (Screen) -> Unit = { menu = false; vm.go(it) }
-        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp)) {
+        Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp)) {
             if (me != null) {
-                SheetLink("👤 Profilim") { go(Screen.Profile(me.first)) }
-                SheetLink("⚙ Kontrol Paneli (KP)") { go(Screen.UserCP) }
-                SheetLink(if (vm.unreadNotices > 0) "🔔 Bildirimler (${vm.unreadNotices})" else "🔔 Bildirimler") { go(Screen.Notices) }
-                SheetLink("⭐ Takip ettiğim konular") { go(Screen.Subscriptions) }
-                SheetLink("💾 Taslaklarım") { go(Screen.Drafts) }
-                if (vm.isMod) SheetLink("🛡 Moderatör Paneli") { go(Screen.ModCP) }
-                if (vm.isAdmin) SheetLink("🔧 Yönetim Paneli") { go(Screen.Admin) }
-                HorizontalDivider(Modifier.padding(vertical = 6.dp))
+                SheetGroup {
+                    SheetLink(Ic.Person, "Profilim") { go(Screen.Profile(me.first)) }
+                    SheetLink(Ic.Tune, "Kontrol Paneli (KP)") { go(Screen.UserCP) }
+                    SheetLink(Ic.Bell, if (vm.unreadNotices > 0) "Bildirimler (${vm.unreadNotices})" else "Bildirimler") { go(Screen.Notices) }
+                    SheetLink(Ic.Star, "Takip ettiğim konular") { go(Screen.Subscriptions) }
+                    SheetLink(Ic.Save, "Taslaklarım") { go(Screen.Drafts) }
+                    if (vm.isMod) SheetLink(Ic.Shield, "Moderatör Paneli") { go(Screen.ModCP) }
+                    if (vm.isAdmin) SheetLink(Ic.Wrench, "Yönetim Paneli") { go(Screen.Admin) }
+                }
             }
-            SheetLink("📰 Portal") { go(Screen.Portal) }
-            SheetLink("👥 Üyeler") { go(Screen.Members) }
-            SheetLink("🏆 Lider Tablosu") { go(Screen.Leaderboard) }
-            SheetLink("👮 Forum Ekibi") { go(Screen.Team) }
-            SheetLink("📆 Takvim") { go(Screen.Calendar()) }
-            SheetLink("🟢 Kimler Çevrimiçi") { go(Screen.Online) }
-            SheetLink("📅 Bugünün Mesajları") { go(Screen.Latest("today")) }
-            HorizontalDivider(Modifier.padding(vertical = 6.dp))
-            SheetLink("🛠 Ayarlar") { go(Screen.Settings) }
-            if (me == null) {
-                SheetLink("🔑 Giriş Yap") { go(Screen.Login()) }
-                SheetLink("✨ Ücretsiz Katıl") { go(Screen.Login(register = true)) }
-            } else SheetLink("🚪 Çıkış") { menu = false; vm.logout() }
+            SheetGroup {
+                SheetLink(Ic.News, "Portal") { go(Screen.Portal) }
+                SheetLink(Ic.Group, "Üyeler") { go(Screen.Members) }
+                SheetLink(Ic.Trophy, "Lider Tablosu") { go(Screen.Leaderboard) }
+                SheetLink(Ic.Police, "Forum Ekibi") { go(Screen.Team) }
+                SheetLink(Ic.Calendar, "Takvim") { go(Screen.Calendar()) }
+                SheetLink(Ic.Online, "Kimler Çevrimiçi") { go(Screen.Online) }
+                SheetLink(Ic.Today, "Bugünün Mesajları") { go(Screen.Latest("today")) }
+            }
+            SheetGroup {
+                SheetLink(Ic.Settings, "Ayarlar") { go(Screen.Settings) }
+                if (me == null) {
+                    SheetLink(Ic.Login, "Giriş Yap") { go(Screen.Login()) }
+                    SheetLink(Ic.Sparkle, "Ücretsiz Katıl") { go(Screen.Login(register = true)) }
+                } else SheetLink(Ic.Logout, "Çıkış", danger = true) { menu = false; vm.logout() }
+            }
             Spacer(Modifier.height(24.dp))
         }
     }
 }
 
 @Composable
-private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, icon: String, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+private fun androidx.compose.foundation.layout.RowScope.NavItem(label: String, icon: ImageVector, iconOff: ImageVector, selected: Boolean, badge: Int = 0, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
     NavigationBarItem(
         selected = selected, onClick = onClick,
-        icon = { BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) { Text(icon, fontSize = 20.sp) } },
-        label = { Text(label, fontSize = 11.sp, maxLines = 1) },
+        icon = { BadgedBox(badge = { if (badge > 0) Badge { Text("${badge.coerceAtMost(99)}") } }) { Icon(if (selected) icon else iconOff, label) } },
+        label = { Text(label, fontSize = 12.sp, maxLines = 1, fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium) },
         colors = androidx.compose.material3.NavigationBarItemDefaults.colors(
-            selectedTextColor = board.link, unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            indicatorColor = board.link.copy(alpha = 0.18f)),
+            selectedIconColor = cs.onPrimary, selectedTextColor = cs.onSurface,
+            unselectedIconColor = cs.onSurfaceVariant, unselectedTextColor = cs.onSurfaceVariant,
+            indicatorColor = cs.primary),
+    )
+}
+
+/** Menü sayfasında gruplanmış kart (M3 Expressive liste grubu) */
+@Composable
+private fun SheetGroup(content: @Composable ColumnScope.() -> Unit) {
+    Column(
+        Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(MaterialTheme.shapes.large)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh).padding(vertical = 4.dp),
+        content = content,
     )
 }
 
 @Composable
-private fun SheetLink(text: String, onClick: () -> Unit) {
-    Text(text, fontSize = 16.sp, modifier = Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp))
+private fun SheetLink(icon: ImageVector, text: String, danger: Boolean = false, onClick: () -> Unit) {
+    val cs = MaterialTheme.colorScheme
+    val fg = if (danger) cs.error else cs.primary
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(Modifier.size(40.dp).clip(RoundedCornerShape(14.dp)).background(fg.copy(alpha = 0.14f)), contentAlignment = Alignment.Center) {
+            Icon(icon, null, tint = fg, modifier = Modifier.size(22.dp))
+        }
+        Spacer(Modifier.width(14.dp))
+        Text(text, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = if (danger) cs.error else cs.onSurface, modifier = Modifier.weight(1f))
+        Icon(Ic.Forward, null, tint = cs.onSurfaceVariant, modifier = Modifier.size(18.dp))
+    }
 }
 
 /** Misafirlere ana sayfada sitedeki "Welcome" kutusu */
 @Composable
 fun GuestWelcome(vm: ForumViewModel) {
     if (vm.me != null) return
-    androidx.compose.material3.Surface(color = MaterialTheme.colorScheme.primaryContainer, shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin 👋", color = MaterialTheme.colorScheme.onSurface, fontWeight = FontWeight.ExtraBold, fontSize = 20.sp)
-            Text(boardTagline(vm), color = MaterialTheme.colorScheme.onSurfaceVariant, fontSize = 14.sp)
+    val cs = MaterialTheme.colorScheme
+    androidx.compose.material3.Surface(color = cs.primaryContainer, shape = MaterialTheme.shapes.extraLarge, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Box(Modifier.size(48.dp).clip(RoundedCornerShape(16.dp)).background(cs.primary), contentAlignment = Alignment.Center) {
+                Icon(Ic.Sparkle, null, tint = cs.onPrimary, modifier = Modifier.size(26.dp))
+            }
+            Text("${vm.info?.name ?: "Forum FENA"}'ya hoş geldin", color = cs.onPrimaryContainer, style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Black)
+            Text(boardTagline(vm), color = cs.onSurfaceVariant, fontSize = 14.sp)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.Button(onClick = { vm.go(Screen.Login(register = true)) }, shape = MaterialTheme.shapes.extraLarge) { Text("Ücretsiz Katıl") }
-                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.extraLarge) { Text("Giriş Yap") }
+                Button(onClick = { vm.go(Screen.Login(register = true)) }) { Text("Ücretsiz Katıl") }
+                OutlinedButton(onClick = { vm.go(Screen.Login()) }) { Text("Giriş Yap") }
             }
         }
     }

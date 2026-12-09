@@ -1,4 +1,10 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.draw.clip
+
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,7 +85,7 @@ fun PortalScreen(vm: ForumViewModel) {
                                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.clickable { vm.go(Screen.PmList()) })
                                 }
                             }
-                            Row { TextButton(onClick = { vm.go(Screen.Latest("new")) }) { Text("🆕 Yeni mesajlar") }; TextButton(onClick = { vm.go(Screen.UserCP) }) { Text("KP") } }
+                            Row { TextButton(onClick = { vm.go(Screen.Latest("new")) }) { IcText(Ic.New, "Yeni mesajlar") }; TextButton(onClick = { vm.go(Screen.UserCP) }) { Text("KP") } }
                         }
                     }
                 }
@@ -99,10 +105,10 @@ fun PortalScreen(vm: ForumViewModel) {
                         }
                     }
                 }
-                if (d.upcoming.isNotEmpty()) TableBox("📆 Yaklaşan Etkinlikler") {
+                if (d.upcoming.isNotEmpty()) TableBox("Yaklaşan Etkinlikler", icon = Ic.Calendar) {
                     d.upcoming.forEachIndexed { i, e -> EventRow(vm, e, i) }
                 }
-                if (d.birthdays.isNotEmpty()) TableBox("🎂 Bugün Doğanlar") {
+                if (d.birthdays.isNotEmpty()) TableBox("Bugün Doğanlar", icon = Ic.Cake) {
                     FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         d.birthdays.forEach { b -> b.user?.let { u -> UserName(u.username + if (b.age > 0) " (${b.age})" else "", u.groupColor, size = 13) { vm.go(Screen.Profile(u.uid)) } } }
                     }
@@ -134,7 +140,7 @@ private fun EventRow(vm: ForumViewModel, e: CalEvent, i: Int) {
     Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Event(e.eid)) }.padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text((if (e.isPrivate) "🔒 " else "") + e.name, color = board.link, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            IcText(if (e.isPrivate) Ic.Lock else Ic.Event, e.name, color = board.link, fontWeight = FontWeight.Bold, fontSize = 14.sp)
             Text(trDate(e.date) + (if (e.time.isNotBlank()) " · ${e.time}" else "") + (if (e.endDate.isNotBlank() && e.endDate != e.date) " → ${trDate(e.endDate)}" else "") +
                 (e.author?.let { " · ${it.username}" } ?: ""), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -153,14 +159,14 @@ fun CalendarScreen(vm: ForumViewModel) {
             d == null && s.error != null -> ErrorBox(s.error) { vm.loadCalendar() }
             d == null -> LoadingBox()
             else -> {
-                TableBox("📆 Takvim") {
+                TableBox("Takvim", icon = Ic.Calendar) {
                     Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(onClick = { picked = 0; vm.shiftMonth(-1) }) { Text("‹ Önceki") }
                         Text("${MONTHS[d.month - 1]} ${d.year}", fontWeight = FontWeight.Bold, fontSize = 16.sp, textAlign = TextAlign.Center, modifier = Modifier.weight(1f))
                         TextButton(onClick = { picked = 0; vm.shiftMonth(1) }) { Text("Sonraki ›") }
                     }
                     MonthGrid(d, picked) { picked = if (picked == it) 0 else it }
-                    Text("● etkinlik  🎂 doğum günü · bir güne dokun", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    Text("● etkinlik  ◆ doğum günü · bir güne dokun", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp))
                     if (d.canAdd) Button(onClick = { vm.clearAccError(); add = true }, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(12.dp)) { Text("+ Etkinlik ekle") }
                 }
@@ -171,7 +177,7 @@ fun CalendarScreen(vm: ForumViewModel) {
                     if (evs.isEmpty()) Text("Etkinlik yok.", Modifier.padding(12.dp), fontSize = 13.sp)
                     evs.forEachIndexed { i, e -> EventRow(vm, e, i) }
                     if (bds.isNotEmpty()) {
-                        Tcat("🎂 Doğum günleri")
+                        Tcat("Doğum günleri", icon = Ic.Cake)
                         bds.forEachIndexed { i, b ->
                             Row(Modifier.fillMaxWidth().background(rowColor(i)).padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Text("${b.day} ${MONTHS[d.month - 1]}  ", fontSize = 12.sp)
@@ -211,7 +217,7 @@ private fun MonthGrid(d: com.yerel.forum.data.CalendarMonth, picked: Int, onPick
                                 .border(if (today) 1.dp else 0.dp, if (today) board.link else Color.Transparent, MaterialTheme.shapes.extraSmall)
                                 .clickable { onPick(day) }, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                                 Text("$day", fontSize = 13.sp, fontWeight = if (today) FontWeight.Bold else FontWeight.Normal)
-                                Text((if (hasEv) "●" else "") + (if (hasBd) "🎂" else ""), fontSize = 9.sp, color = board.link)
+                                Text((if (hasEv) "●" else "") + (if (hasBd) "◆" else ""), fontSize = 9.sp, color = board.link)
                             }
                         }
                     }
@@ -240,7 +246,7 @@ private fun EventDialog(vm: ForumViewModel, e: CalEvent?, date0: String, onClose
                 OutlinedTextField(end, { end = it.take(10) }, label = { Text("Bitiş tarihi (isteğe bağlı)") }, singleLine = true, modifier = Modifier.fillMaxWidth())
                 OutlinedTextField(desc, { desc = it.take(5000) }, label = { Text("Açıklama") }, minLines = 3, modifier = Modifier.fillMaxWidth())
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { priv = !priv }) {
-                    Checkbox(priv, { priv = it }); Text("🔒 Özel (sadece ben göreyim)", fontSize = 14.sp)
+                    Checkbox(priv, { priv = it }); IcText(Ic.Lock, "Özel (sadece ben göreyim)", fontSize = 14.sp)
                 }
                 vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp) }
             }
@@ -262,7 +268,7 @@ fun EventScreen(vm: ForumViewModel, eid: Int) {
             e == null && s.error != null -> ErrorBox(s.error) { vm.loadEvent(eid) }
             e == null -> LoadingBox()
             else -> {
-                TableBox((if (e.isPrivate) "🔒 " else "📆 ") + e.name,
+                TableBox(e.name, icon = if (e.isPrivate) Ic.Lock else Ic.Event,
                     subtitle = trDate(e.date) + (if (e.time.isNotBlank()) " · ${e.time}" else "") + (if (e.endDate.isNotBlank() && e.endDate != e.date) " → ${trDate(e.endDate)}" else "")) {
                     e.author?.let { a ->
                         Row(Modifier.fillMaxWidth().background(board.trow2).padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -273,10 +279,10 @@ fun EventScreen(vm: ForumViewModel, eid: Int) {
                     if (e.description.isNotBlank()) BBText(e.description, Modifier.fillMaxWidth().padding(14.dp))
                     if (e.canEdit) Row(Modifier.fillMaxWidth().background(board.trow1), horizontalArrangement = Arrangement.End) {
                         TextButton(onClick = { del = true }) { Text("Sil", color = MaterialTheme.colorScheme.error) }
-                        TextButton(onClick = { vm.clearAccError(); edit = true }) { Text("✎ Düzenle") }
+                        TextButton(onClick = { vm.clearAccError(); edit = true }) { IcText(Ic.Edit, "Düzenle") }
                     }
                 }
-                OutlinedButton(onClick = { vm.go(Screen.Calendar()) }, shape = MaterialTheme.shapes.small) { Text("📆 Takvime git") }
+                OutlinedButton(onClick = { vm.go(Screen.Calendar()) }) { IcText(Ic.Calendar, "Takvime git") }
                 if (edit) EventDialog(vm, e, e.date) { edit = false }
                 if (del) Confirm("Etkinlik silinsin mi?", e.name, onYes = { del = false; vm.deleteEvent(e.eid) }, onNo = { del = false })
             }
@@ -310,7 +316,7 @@ fun TeamScreen(vm: ForumViewModel) {
                             Column(horizontalAlignment = Alignment.End) {
                                 Text(if (u.online) "● Çevrimiçi" else if (u.lastactive > 0) mybbDate(u.lastactive) else "-", fontSize = 11.sp,
                                     color = if (u.online) Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
-                                if (vm.me != null && vm.me?.first != u.uid) Text("✉ ÖM", fontSize = 12.sp, color = board.link,
+                                if (vm.me != null && vm.me?.first != u.uid) IcText(Ic.Mail, "ÖM", fontSize = 12.sp, color = board.link,
                                     modifier = Modifier.clickable { vm.go(Screen.PmCompose(to = u.username)) }.padding(top = 2.dp))
                             }
                         }
@@ -331,8 +337,8 @@ fun OnlineScreen(vm: ForumViewModel) {
             d == null && s.error != null -> ErrorBox(s.error) { vm.loadOnline() }
             d == null -> LoadingBox()
             else -> {
-                TableBox("🟢 Kimler Çevrimiçi", subtitle = "Son ${d.minutes} dakika: ${d.members.size + d.hidden} üye" +
-                    (if (d.hidden > 0) " (${d.hidden} gizli)" else "") + ", ${d.guests} misafir") {
+                TableBox("Kimler Çevrimiçi", subtitle = "Son ${d.minutes} dakika: ${d.members.size + d.hidden} üye" +
+                    (if (d.hidden > 0) " (${d.hidden} gizli)" else "") + ", ${d.guests} misafir", icon = Ic.Online) {
                     Tcat("Üye / Ne yapıyor", "Zaman")
                     if (d.members.isEmpty()) Text("Çevrimiçi üye yok.", Modifier.padding(12.dp), fontSize = 13.sp)
                     d.members.forEachIndexed { i, o ->
@@ -346,7 +352,7 @@ fun OnlineScreen(vm: ForumViewModel) {
                     Text("Rekor: aynı anda ${d.mostCount} kişi" + if (d.mostAt > 0) " (${mybbDate(d.mostAt)})" else "", fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(12.dp))
                 }
-                OutlinedButton(onClick = { vm.loadOnline() }, shape = MaterialTheme.shapes.small) { Text("↻ Yenile") }
+                OutlinedButton(onClick = { vm.loadOnline() }) { Text("↻ Yenile") }
             }
         }
     }
@@ -361,7 +367,7 @@ private fun OnlineRow(vm: ForumViewModel, o: com.yerel.forum.data.OnlineEntry, i
             val u = o.user
             if (u != null) Row(verticalAlignment = Alignment.CenterVertically) {
                 UserName(u.username, u.groupColor, size = 14) { vm.go(Screen.Profile(u.uid)) }
-                if (o.invisible) Text("  👻 görünmez", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                if (o.invisible) IcText(Ic.Ghost, "görünmez", Modifier.padding(start = 8.dp), fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             } else Text("Misafir", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             Text(o.where, fontSize = 12.sp, color = if (o.whereType.isNotBlank()) board.link else MaterialTheme.colorScheme.onSurfaceVariant,
                 maxLines = 2, overflow = TextOverflow.Ellipsis)
@@ -381,7 +387,7 @@ fun LeaderboardScreen(vm: ForumViewModel) {
         when {
             d == null && s.error != null -> ErrorBox(s.error) { vm.loadLeaderboard() }
             d == null -> LoadingBox()
-            else -> TableBox("🏆 Lider Tablosu") {
+            else -> TableBox("Lider Tablosu", icon = Ic.Trophy) {
                 androidx.compose.material3.TabRow(selectedTabIndex = tab) {
                     androidx.compose.material3.Tab(tab == 0, { tab = 0 }, text = { Text("En çok mesaj") })
                     androidx.compose.material3.Tab(tab == 1, { tab = 1 }, text = { Text("En yüksek itibar") })
@@ -392,8 +398,7 @@ fun LeaderboardScreen(vm: ForumViewModel) {
                     if (i > 0) RowDivider()
                     Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.go(Screen.Profile(u.uid)) }.padding(horizontal = 12.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically) {
-                        Text(when (i) { 0 -> "🥇"; 1 -> "🥈"; 2 -> "🥉"; else -> "${i + 1}." }, fontSize = if (i < 3) 22.sp else 14.sp,
-                            fontWeight = FontWeight.Bold, modifier = Modifier.width(36.dp), textAlign = TextAlign.Center)
+                        RankBadge(i)
                         Avatar(u.username, u.groupColor, size = 36, url = u.avatar)
                         Spacer(Modifier.width(10.dp))
                         Column(Modifier.weight(1f)) {
@@ -405,5 +410,16 @@ fun LeaderboardScreen(vm: ForumViewModel) {
                 }
             }
         }
+    }
+}
+
+/** Lider tablosu sırası: ilk üç altın/gümüş/bronz kupa rozeti, diğerleri numara */
+@Composable
+private fun RankBadge(i: Int) {
+    val medal = when (i) { 0 -> Color(0xFFFFC145); 1 -> Color(0xFFC9D1E0); 2 -> Color(0xFFE39B62); else -> null }
+    Box(Modifier.width(36.dp), contentAlignment = Alignment.Center) {
+        if (medal != null) Box(Modifier.size(32.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(11.dp)).background(medal.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center) { Icon(Ic.Trophy, "${i + 1}.", tint = medal, modifier = Modifier.size(20.dp)) }
+        else Text("${i + 1}.", fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
     }
 }

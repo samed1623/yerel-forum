@@ -176,55 +176,82 @@ private val AcidType = Typography().run {
     )
 }
 
-// ================= ForumFena M3 Zero (forumfena.com teması) =================
-// Koyu zemin (#0B0E17, sitenin theme-color'ı), düz kartlar, tek vurgu rengi, yuvarlak köşeler.
-private data class FenaPalette(val bg: Color, val surface: Color, val high: Color, val line: Color, val text: Color, val muted: Color)
-private val FenaDark = FenaPalette(Color(0xFF0B0E17), Color(0xFF121726), Color(0xFF1A2033), Color(0xFF252C42), Color(0xFFE8EAF2), Color(0xFF8C93AB))
-private val FenaLight = FenaPalette(Color(0xFFF4F6FB), Color(0xFFFFFFFF), Color(0xFFEEF1F7), Color(0xFFE1E5EE), Color(0xFF151A2B), Color(0xFF5D6478))
-
-private val FenaShapes = Shapes(
-    extraSmall = RoundedCornerShape(6.dp),
-    small = RoundedCornerShape(10.dp),
-    medium = RoundedCornerShape(16.dp),
-    large = RoundedCornerShape(20.dp),
-    extraLarge = RoundedCornerShape(28.dp),
+// ================= ForumFena M3 Expressive (forumfena.com teması) =================
+// Material 3 Expressive: tonal katmanlı yüzeyler, büyük yuvarlak köşeler, dolgun başlıklar,
+// vurgu renginden türetilen kap (container) renkleri. Zemin #0B0E17 (sitenin theme-color'ı).
+private data class FenaPalette(
+    val bg: Color, val low: Color, val surface: Color, val high: Color, val highest: Color,
+    val line: Color, val text: Color, val muted: Color,
+)
+private val FenaDark = FenaPalette(
+    bg = Color(0xFF0B0E17), low = Color(0xFF10141F), surface = Color(0xFF151A27), high = Color(0xFF1C2232),
+    highest = Color(0xFF242B3E), line = Color(0xFF2A3146), text = Color(0xFFE9ECF5), muted = Color(0xFF959CB4),
+)
+private val FenaLight = FenaPalette(
+    bg = Color(0xFFF6F7FC), low = Color(0xFFF0F2F9), surface = Color(0xFFFFFFFF), high = Color(0xFFE9ECF5),
+    highest = Color(0xFFE1E5F0), line = Color(0xFFD6DBE8), text = Color(0xFF12172A), muted = Color(0xFF5A6178),
 )
 
+/** Expressive şekil ölçeği: her şey daha yuvarlak; düğmeler zaten hap (pill) şeklinde */
+private val FenaShapes = Shapes(
+    extraSmall = RoundedCornerShape(8.dp),
+    small = RoundedCornerShape(12.dp),
+    medium = RoundedCornerShape(20.dp),
+    large = RoundedCornerShape(28.dp),
+    extraLarge = RoundedCornerShape(36.dp),
+)
+
+/** Expressive tipografi: ağır başlıklar, sıkı harf aralığı, okunaklı gövde */
 private val FenaType = Typography().run {
     copy(
-        titleLarge = titleLarge.copy(fontWeight = FontWeight.Bold, fontSize = 20.sp, letterSpacing = (-0.3).sp),
-        titleMedium = titleMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 15.sp),
+        displaySmall = displaySmall.copy(fontWeight = FontWeight.Black, letterSpacing = (-1).sp),
+        headlineLarge = headlineLarge.copy(fontWeight = FontWeight.Black, letterSpacing = (-1).sp),
+        headlineMedium = headlineMedium.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.8).sp),
+        headlineSmall = headlineSmall.copy(fontWeight = FontWeight.ExtraBold, letterSpacing = (-0.5).sp),
+        titleLarge = titleLarge.copy(fontWeight = FontWeight.ExtraBold, fontSize = 22.sp, letterSpacing = (-0.4).sp),
+        titleMedium = titleMedium.copy(fontWeight = FontWeight.Bold, fontSize = 16.sp, letterSpacing = (-0.1).sp),
         titleSmall = titleSmall.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp),
-        bodyLarge = bodyLarge.copy(fontSize = 15.sp, lineHeight = 22.sp),
-        bodyMedium = bodyMedium.copy(fontSize = 14.sp, lineHeight = 20.sp),
-        labelMedium = labelMedium.copy(fontSize = 12.sp),
-        labelSmall = labelSmall.copy(fontSize = 11.sp),
+        bodyLarge = bodyLarge.copy(fontSize = 15.sp, lineHeight = 23.sp),
+        bodyMedium = bodyMedium.copy(fontSize = 14.sp, lineHeight = 21.sp),
+        labelLarge = labelLarge.copy(fontWeight = FontWeight.SemiBold, fontSize = 14.sp, letterSpacing = 0.1.sp),
+        labelMedium = labelMedium.copy(fontWeight = FontWeight.SemiBold, fontSize = 12.sp),
+        labelSmall = labelSmall.copy(fontWeight = FontWeight.Medium, fontSize = 11.sp),
     )
 }
 
 /** Vurgu rengi üstündeki yazı: açık vurgularda koyu, koyularda beyaz */
 private fun onAccent(c: Color) = if (c.red * 0.299f + c.green * 0.587f + c.blue * 0.114f > 0.6f) Color(0xFF0B0E17) else Color.White
 
+/** Vurgu rengini zemine karıştırarak tonal kap rengi üretir (M3 "container") */
+private fun tone(accent: Color, over: Color, amount: Float) = accent.copy(alpha = amount).compositeOver(over)
+
 @Composable
 fun ForumTheme(accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent.COBALT, dark: Boolean = true, content: @Composable () -> Unit) {
     val p = if (dark) FenaDark else FenaLight
     val a = Color(accent.argb)
     val onA = onAccent(a)
-    val soft = a.copy(alpha = if (dark) 0.16f else 0.12f)
+    // İkincil ve üçüncül renkler: vurgunun yanına yakışan sabit eşler
+    val second = if (accent == com.yerel.forum.data.Accent.VIOLET) Color(0xFF3D7BFF) else Color(0xFF9B6BFF)
+    val third = if (accent == com.yerel.forum.data.Accent.GOLD) Color(0xFFFF6F61) else Color(0xFFFFC145)
     val base = if (dark) darkColorScheme() else lightColorScheme()
     val scheme = base.copy(
         primary = a, onPrimary = onA,
-        primaryContainer = soft.compositeOver(p.surface), onPrimaryContainer = if (dark) a else p.text,
-        secondary = a, onSecondary = onA,
-        secondaryContainer = soft.compositeOver(p.surface), onSecondaryContainer = p.text,
-        tertiary = Color(0xFFFFC145), onTertiary = Color(0xFF0B0E17),
+        primaryContainer = tone(a, p.surface, if (dark) 0.26f else 0.18f), onPrimaryContainer = if (dark) Color.White else p.text,
+        inversePrimary = a,
+        secondary = second, onSecondary = Color.White,
+        secondaryContainer = tone(a, p.high, if (dark) 0.14f else 0.10f), onSecondaryContainer = p.text,
+        tertiary = third, onTertiary = Color(0xFF0B0E17),
+        tertiaryContainer = tone(third, p.surface, if (dark) 0.22f else 0.20f), onTertiaryContainer = p.text,
         background = p.bg, onBackground = p.text,
-        surface = p.surface, onSurface = p.text,
+        surface = p.bg, onSurface = p.text,
         surfaceVariant = p.high, onSurfaceVariant = p.muted,
-        surfaceContainerLowest = p.bg, surfaceContainerLow = p.surface, surfaceContainer = p.surface,
-        surfaceContainerHigh = p.high, surfaceContainerHighest = p.high,
-        outline = p.line, outlineVariant = p.line,
+        surfaceTint = a,
+        surfaceDim = p.bg, surfaceBright = p.highest,
+        surfaceContainerLowest = p.bg, surfaceContainerLow = p.low, surfaceContainer = p.surface,
+        surfaceContainerHigh = p.high, surfaceContainerHighest = p.highest,
+        outline = p.line, outlineVariant = p.line.copy(alpha = 0.6f).compositeOver(p.bg),
         error = Color(0xFFFF5C6C), onError = Color.White,
+        errorContainer = tone(Color(0xFFFF5C6C), p.surface, 0.2f), onErrorContainer = p.text,
     )
     val board = BoardColors(
         header = Brush.verticalGradient(listOf(p.bg, p.bg)),
@@ -233,12 +260,12 @@ fun ForumTheme(accent: com.yerel.forum.data.Accent = com.yerel.forum.data.Accent
         onThead = p.text,
         tcat = p.high, onTcat = p.muted,
         trow1 = p.surface, trow2 = p.surface,
-        border = p.line,
+        border = p.line.copy(alpha = 0.55f).compositeOver(p.surface),
         link = a,
-        sticky = soft.compositeOver(p.surface),
+        sticky = tone(a, p.surface, 0.12f),
         star = Color(0xFFFFC145),
         quoteBg = p.high,
-        codeBg = if (dark) Color(0xFF080A11) else Color(0xFFF0F2F7),
+        codeBg = if (dark) Color(0xFF080A11) else Color(0xFFEEF0F6),
     )
     CompositionLocalProvider(LocalBoard provides board) {
         MaterialTheme(colorScheme = scheme, typography = FenaType, shapes = FenaShapes, content = content)

@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -48,17 +51,17 @@ fun IndexScreen(vm: ForumViewModel) {
                 item { UpdateBanner(vm) }
                 if (vm.me == null) item { GuestWelcome(vm) }
                 if (vm.account?.emailVerified == false) item {
-                    InfoBar("📧 E-posta adresini doğrulaman gerekiyor; doğrulayana kadar yazamazsın.", "Doğrula") { vm.go(Screen.UserCP) }
+                    InfoBar("E-posta adresini doğrulaman gerekiyor; doğrulayana kadar yazamazsın.", "Doğrula", icon = Ic.Mail) { vm.go(Screen.UserCP) }
                 }
                 if (vm.isDemo) item {
-                    InfoBar("🧪 Demo modundasın. Veriler sahte ve sadece bu cihazda.", "Sunucu bağla") { vm.go(Screen.Settings) }
+                    InfoBar("Demo modundasın. Veriler sahte ve sadece bu cihazda.", "Sunucu bağla", icon = Ic.Lab) { vm.go(Screen.Settings) }
                 }
                 val d = s.data
                 when {
                     d == null && s.error != null -> item { ErrorBox(s.error, vm::loadIndex) }
                     d == null -> item { LoadingBox() }
                     else -> {
-                        if (vm.info?.closed == true) item { InfoBar("🔧 Forum kapalı (bakım modu). Sadece yöneticiler görebiliyor.", "Ayarlar") { vm.go(Screen.Admin) } }
+                        if (vm.info?.closed == true) item { InfoBar("Forum kapalı (bakım modu). Sadece yöneticiler görebiliyor.", "Ayarlar", icon = Ic.Wrench) { vm.go(Screen.Admin) } }
                         if (d.announcements.isNotEmpty()) item { AnnouncementsBox(vm, d.announcements) }
                         items(d.categories, key = { it.fid }) { cat ->
                             TableBox(cat.name) {
@@ -73,8 +76,8 @@ fun IndexScreen(vm: ForumViewModel) {
                         if (d.latest.isNotEmpty()) item { LatestBox(vm) }
                         if (vm.me != null) item {
                             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Latest("new")) }, shape = MaterialTheme.shapes.small) { Text("🆕 Yeni mesajlar") }
-                                androidx.compose.material3.TextButton(onClick = { vm.markRead(0) }) { Text("✓ Tümünü okundu say") }
+                                androidx.compose.material3.OutlinedButton(onClick = { vm.go(Screen.Latest("new")) }) { IcText(Ic.New, "Yeni mesajlar") }
+                                androidx.compose.material3.TextButton(onClick = { vm.markRead(0) }) { IcText(Ic.Check, "Tümünü okundu say") }
                             }
                         }
                         item { StatsBox(vm) }
@@ -112,7 +115,7 @@ fun ForumRow(vm: ForumViewModel, f: Forum, i: Int) {
             if (lp == null) Text("Hiç mesaj yok", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             else Column(
                 Modifier.padding(top = 6.dp).fillMaxWidth()
-                    .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.6f), MaterialTheme.shapes.small)
+                    .background(MaterialTheme.colorScheme.surfaceContainerHigh, MaterialTheme.shapes.small)
                     .clickable { vm.go(Screen.Thread(lp.tid, lastPage = true)) }
                     .padding(horizontal = 8.dp, vertical = 5.dp),
             ) {
@@ -139,7 +142,7 @@ private fun LatestBox(vm: ForumViewModel) {
                     .clickable { vm.go(Screen.Thread(t.tid, lastPage = true)) }
                     .padding(horizontal = 12.dp, vertical = 9.dp),
             ) {
-                Text((if (t.sticky) "📌 " else "") + t.subject, color = board.link, fontWeight = FontWeight.SemiBold,
+                IcText(if (t.sticky) Ic.Pin else Ic.Article, t.subject, color = board.link, fontWeight = FontWeight.SemiBold,
                     fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("${lt.forumName} · ${t.replies} yanıt · ${mybbDate(t.lastpost.dateline)} · ", fontSize = 11.sp,
@@ -170,14 +173,14 @@ private fun StatsBox(vm: ForumViewModel) {
                 }
             }
             if (d.onlineBuddies.isNotEmpty()) Row(Modifier.padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("👥 Çevrimiçi arkadaşların: ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                IcText(Ic.Group, "Çevrimiçi arkadaşların: ", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Text(d.onlineBuddies.joinToString(", ") { it.username }, fontSize = 13.sp, color = board.link)
             }
             Text("Son 15 dakikadaki aktif üyeler." + if (d.mostOnline > 0) " Rekor: aynı anda ${d.mostOnline} kişi." else "",
                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
         }
         if (d.birthdays.isNotEmpty()) {
-            Tcat("🎂 Bugün Doğanlar", "${d.birthdays.size}")
+            Tcat("Bugün Doğanlar", "${d.birthdays.size}", icon = Ic.Cake)
             FlowRow(Modifier.padding(12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 d.birthdays.forEachIndexed { i, b ->
                     b.user?.let { u -> UserName(u.username, u.groupColor, size = 13) { vm.go(Screen.Profile(u.uid)) } }
@@ -189,9 +192,9 @@ private fun StatsBox(vm: ForumViewModel) {
         Column(Modifier.padding(12.dp)) {
             Text("Toplam ${d.stats.posts} mesaj, ${d.stats.threads} konu, ${d.stats.members} üye.", fontSize = 13.sp)
             Row {
-                Text("👮 Forum Ekibi", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Team) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp))
-                Text("📆 Takvim", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Calendar()) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp))
-                Text("📰 Portal", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Portal) }.padding(top = 4.dp, bottom = 4.dp))
+                IcText(Ic.Police, "Forum Ekibi", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Team) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp))
+                IcText(Ic.Calendar, "Takvim", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Calendar()) }.padding(end = 16.dp, top = 4.dp, bottom = 4.dp))
+                IcText(Ic.News, "Portal", fontSize = 13.sp, color = board.link, modifier = Modifier.clickable { vm.go(Screen.Portal) }.padding(top = 4.dp, bottom = 4.dp))
             }
             d.stats.newestMember?.let { n ->
                 Row(verticalAlignment = Alignment.CenterVertically) {

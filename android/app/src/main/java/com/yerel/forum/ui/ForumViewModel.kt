@@ -243,7 +243,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 val p = api.reply(tp.thread.tid, text, composerHash, replyIcon, replyDraftId)
                 composer = TextFieldValue(""); composerHash = newPostHash(); replyIcon = 0; replyDraftId = 0; multiQuote = emptyMap()
                 sending = false
-                if (p.pending) notice = "Mesajın moderatör onayına gönderildi; onaylanınca görünecek ⏳"
+                if (p.pending) notice = "Mesajın moderatör onayına gönderildi; onaylanınca görünecek"
                 else loadThread(tp.thread.tid, tp.pages, lastPage = true)
             } catch (e: CancellationException) {
                 throw e
@@ -263,7 +263,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val t = api.newThread(fid, subject.trim(), message.trim(), poll, posthash, prefix, icon, draftId)
                 creating = false
-                if (t.pending) { back(); notice = "Konun moderatör onayına gönderildi; onaylanınca görünecek ⏳" }
+                if (t.pending) { back(); notice = "Konun moderatör onayına gönderildi; onaylanınca görünecek" }
                 else replace(Screen.Thread(t.tid))
             } catch (e: CancellationException) {
                 throw e
@@ -302,7 +302,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         multiQuote = emptyMap()
     }
 
-    fun rateThread(tid: Int, rating: Int) = accAction("Puanın kaydedildi ⭐") { api ->
+    fun rateThread(tid: Int, rating: Int) = accAction("Puanın kaydedildi") { api ->
         val r = api.rate(tid, rating)
         thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(rating = r.rating, numratings = r.numratings, myRating = r.myRating))) }
     }
@@ -328,13 +328,13 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var openDraft by mutableStateOf<com.yerel.forum.data.Draft?>(null); private set
     fun consumeDraft() { openDraft = null }
 
-    fun saveThreadDraft(d: com.yerel.forum.data.Draft, onSaved: (Int) -> Unit) = accAction("Taslak kaydedildi 💾") { api ->
+    fun saveThreadDraft(d: com.yerel.forum.data.Draft, onSaved: (Int) -> Unit) = accAction("Taslak kaydedildi") { api ->
         onSaved(api.saveDraft(d).did)
     }
     fun saveReplyDraft() {
         val tp = thread.data ?: return
         if (composer.text.isBlank()) return
-        accAction("Yanıt taslağı kaydedildi 💾") { api ->
+        accAction("Yanıt taslağı kaydedildi") { api ->
             replyDraftId = api.saveDraft(com.yerel.forum.data.Draft(replyDraftId, "reply", tp.thread.fid, tp.thread.tid, "", composer.text, replyIcon, 0, 0, "", "")).did
         }
     }
@@ -353,7 +353,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun loadHistory(pid: Int) = load({ history = it }, Load()) { it.history(pid) }
     fun clearHistory() { history = Load() }
 
-    fun reportPost(pid: Int, reason: String, onDone: () -> Unit) = accAction("Mesaj moderatörlere bildirildi ⚑") { api ->
+    fun reportPost(pid: Int, reason: String, onDone: () -> Unit) = accAction("Mesaj moderatörlere bildirildi") { api ->
         api.report(pid, reason.trim())
         thread.data?.let { d -> thread = thread.copy(data = d.copy(posts = d.posts.map { if (it.pid == pid) it.copy(reported = true) else it })) }
         onDone()
@@ -474,7 +474,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             try {
                 val now = api.subscribe(tid, on)
                 thread.data?.let { d -> if (d.thread.tid == tid) thread = thread.copy(data = d.copy(thread = d.thread.copy(subscribed = now))) }
-                notice = if (now) "Konuyu takip ediyorsun 🔔" else "Konu takibi bırakıldı"
+                notice = if (now) "Konuyu takip ediyorsun" else "Konu takibi bırakıldı"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
@@ -636,7 +636,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun sendVerify(email: String?) = accAction("Doğrulama kodu e-postana gönderildi") { api -> api.sendVerify(email?.trim()?.ifBlank { null }) }
-    fun verify(code: String) = accAction("E-posta adresin doğrulandı ✓") { api -> api.verify(code.trim()); account = api.account() }
+    fun verify(code: String) = accAction("E-posta adresin doğrulandı") { api -> api.verify(code.trim()); account = api.account() }
 
     fun setRelativeDates(on: Boolean) { viewModelScope.launch { store.setRelativeDates(on) } }
 
@@ -684,7 +684,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
                 }
                 val r = api.upload(bytes, mime, name, posthash)
                 onDone(r.bbcode)
-                notice = "📎 $name eklendi"
+                notice = "$name eklendi"
             } catch (e: CancellationException) {
                 throw e
             } catch (e: AuthRequiredException) {
@@ -794,7 +794,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     var event by mutableStateOf(Load<com.yerel.forum.data.CalEvent>()); private set
     fun loadEvent(eid: Int) = load({ event = it }, Load()) { it.event(eid) }
     fun saveEvent(eid: Int, name: String, description: String, date: String, endDate: String, time: String, isPrivate: Boolean, onDone: () -> Unit) =
-        accAction(if (eid > 0) "Etkinlik güncellendi" else "Etkinlik takvime eklendi 📆") { api ->
+        accAction(if (eid > 0) "Etkinlik güncellendi" else "Etkinlik takvime eklendi") { api ->
             val e = api.saveEvent(eid, name.trim(), description.trim(), date.trim(), endDate.trim(), time.trim(), isPrivate)
             onDone()
             val parts = e.date.split("-").mapNotNull { it.toIntOrNull() }
@@ -841,7 +841,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         profile = Load(api.setUserGroup(uid, gid))
     }
     fun saveAnnouncement(aid: Int, fid: Int, subject: String, message: String, days: Int, onDone: () -> Unit) =
-        accAction(if (aid > 0) "Duyuru güncellendi" else "Duyuru yayınlandı 📢") { api ->
+        accAction(if (aid > 0) "Duyuru güncellendi" else "Duyuru yayınlandı") { api ->
             val l = api.saveAnnouncement(aid, fid, subject.trim(), message.trim(), days); patchAdmin { it.copy(announcements = l) }; onDone()
         }
     fun deleteAnnouncement(aid: Int) = accAction("Duyuru silindi") { api ->
@@ -875,7 +875,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun emptyPmTrash() = accAction("Çöp Kutusu boşaltıldı") { api -> api.emptyPmTrash(); loadPms(4) }
 
     fun savePmDraft(pmid: Int, to: String, subject: String, message: String, receipt: Boolean, onSaved: (Int) -> Unit) =
-        accAction("Taslak kaydedildi 💾") { api -> onSaved(api.savePmDraft(pmid, to.trim(), subject.trim(), message, receipt).pmid) }
+        accAction("Taslak kaydedildi") { api -> onSaved(api.savePmDraft(pmid, to.trim(), subject.trim(), message, receipt).pmid) }
 
     // ---- konu moderasyonu: böl ----
     /** Bölme modunda seçilen mesajlar (null = kapalı) */
@@ -926,7 +926,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun loadModCp(logPage: Int = 1) = load({ modcp = it }, Load(modcp.data)) { it.modcp(logPage) }
     fun closeReport(rid: Int) = accAction("Rapor kapatıldı") { api -> api.closeReport(rid); modcp = Load(api.modcp()) }
     fun modEntry(where: String, id: Int, action: String) = accAction(when (action) {
-        "approve" -> "Onaylandı ✓"; "delete" -> "Reddedildi (Silinenler'e taşındı)"; "restore" -> "Geri alındı ↺"; else -> "Kalıcı olarak silindi"
+        "approve" -> "Onaylandı"; "delete" -> "Reddedildi (Silinenler'e taşındı)"; "restore" -> "Geri alındı"; else -> "Kalıcı olarak silindi"
     }) { api -> api.modEntry(where, id, action); modcp = Load(api.modcp()) }
 
     // ---- uyarı ve yasak ----
@@ -945,7 +945,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
         api.revokeWarning(wid, reason.trim()); warnInfo = Load(api.warnings(uid))
     }
     fun setBan(uid: Int, on: Boolean, days: Int = 0, reason: String = "", onDone: () -> Unit = {}) =
-        accAction(if (on) "Üye yasaklandı ⛔" else "Yasak kaldırıldı") { api ->
+        accAction(if (on) "Üye yasaklandı" else "Yasak kaldırıldı") { api ->
             profile = Load(api.setBan(uid, on, days, reason.trim()))
             onDone()
             if (screen is Screen.Profile) loadWarnings(uid)

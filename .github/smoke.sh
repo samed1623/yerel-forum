@@ -86,7 +86,7 @@ front() { adb shell am start -n $PKG/.MainActivity >/dev/null 2>&1; sleep 2; }
 # Forum → konu
 if tap_text "Sohbet"; then tap_text "Kendinizi tanıtın" && back; back; fi
 front
-menu_item "👥 Üyeler" && back
+menu_item "Üyeler" && back
 front
 tap_text "Ara" && back
 front
@@ -121,17 +121,17 @@ front
 if tap_text "Mesajlar"; then tap_text "Hoş geldin testci! 👋" && back; back; fi
 front
 # Parti 1: profil → arkadaş ekle → engelle → tüm mesajları; KP sekmeleri
-if menu_item "👥 Üyeler"; then
+if menu_item "Üyeler"; then
   if tap_text "mert"; then
-    tap_text "👥 Arkadaş ekle"; sleep 1
-    tap_text "🚫 Engelle"; sleep 1
+    tap_text "Arkadaş ekle"; sleep 1
+    tap_text "Engelle"; sleep 1
     tap_text "Tüm mesajları" && back
     back
   fi
   back
 fi
 front
-if menu_item "⚙ Kontrol Paneli (KP)"; then
+if menu_item "Kontrol Paneli (KP)"; then
   tap_text "Hesap"; tap_text "Listeler"; tap_text "Tercihler"; tap_text "Profil"
   back
 fi
@@ -139,12 +139,12 @@ front
 # Parti 2: yeni/bugün, bildir, çoklu alıntı, gelişmiş arama, taslaklar
 tap_text "Yeni" && back
 front
-menu_item "📅 Bugünün Mesajları" && back
+menu_item "Bugünün Mesajları" && back
 front
 if tap_text "Duyurular"; then
   if tap_text "Mobil uygulamamız yayında! 📱"; then
-    tap_text "+❝"; sleep 1
-    if tap_text "⚑ Bildir"; then tap_text "• Spam / reklam"; tap_text "Bildir" last; sleep 2; fi
+    tap_text "+ Çoklu"; sleep 1
+    if tap_text "Bildir"; then tap_text "• Spam / reklam"; tap_text "Bildir" last; sleep 2; fi
     back
   fi
   back
@@ -152,29 +152,29 @@ fi
 front
 if tap_text "Ara"; then tap_text "▼ Gelişmiş arama"; tap_text "Son 1 hafta"; back; fi
 front
-if menu_item "⚙ Kontrol Paneli (KP)"; then tap_text "💾 Taslaklarım" && back; back; fi
+if menu_item "Kontrol Paneli (KP)"; then tap_text "Taslaklarım" && back; back; fi
 front
 if tap_text "Ayarlar"; then back; fi
 front
 # Parti 3: ÖM klasörleri/okundu bilgisi, yönetici olarak moderatör paneli, taşı, toplu, uyarı
 if tap_text "Mesajlar"; then
-  if tap_text "📁 Klasörler"; then tap_text "Yeni klasör adı" && type_text "Arsiv"; hide_kb; tap_text "+ Klasör ekle"; sleep 2; tap_text "Kapat"; fi
-  if tap_text "✉ Yeni Mesaj"; then
+  if tap_text "Klasörler"; then tap_text "Yeni klasör adı" && type_text "Arsiv"; hide_kb; tap_text "+ Klasör ekle"; sleep 2; tap_text "Kapat"; fi
+  if tap_text "Yeni Mesaj"; then
     tap_text "Alıcılar (virgülle ayır, en fazla 5)" && type_text "mert,ece"; hide_kb
     tap_text "Mesajın…" && type_text "Toplanti%syarin"; hide_kb
     tap_text "Okundu bilgisi iste"; tap_text "Mesajı Gönder"; sleep 3
   fi
-  tap_text "📤 Gönderilmiş"; tap_text "🗑 Çöp Kutusu"; back
+  tap_text "Gönderilmiş"; tap_text "Çöp Kutusu"; back
 fi
 front
-menu_item "🚪 Çıkış"; sleep 3
+menu_item "Çıkış"; sleep 3
 login_as admin
 front
-if menu_item "⚙ Kontrol Paneli (KP)"; then
-  if tap_text "🛡 Moderatör Paneli"; then
-    tap_text "Raporlar (1)" && tap_text "✓ Kapat"
-    tap_text "Onay Kuyruğu (1)" && tap_text "✓ Onayla"
-    tap_text "Silinenler (1)" && tap_text "↺ Geri al"
+if menu_item "Kontrol Paneli (KP)"; then
+  if tap_text "Moderatör Paneli"; then
+    tap_text "Raporlar (1)" && tap_text "Kapat"
+    tap_text "Onay Kuyruğu (1)" && tap_text "Onayla"
+    tap_text "Silinenler (1)" && tap_text "Geri al"
     tap_text "Kayıtlar"
     back
   fi
@@ -182,18 +182,18 @@ if menu_item "⚙ Kontrol Paneli (KP)"; then
 fi
 front
 if tap_text "Sohbet"; then
-  if tap_text "☑ Toplu moderasyon"; then tap_text "Bu akşam ne izliyorsunuz?"; tap_text "🔒 Kilitle"; sleep 2; fi
+  if tap_text "Toplu moderasyon"; then tap_text "Bu akşam ne izliyorsunuz?"; tap_text "Kilitle"; sleep 2; fi
   if tap_text "Kendinizi tanıtın"; then
-    if tap_text "➜ Taşı"; then tap_text "Eğlence › Oyunlar"; sleep 3; fi
-    tap_text "✂ Böl" && tap_text "Vazgeç"
+    if tap_text "Taşı"; then tap_text "Eğlence › Oyunlar"; sleep 3; fi
+    tap_text "Böl" && tap_text "Vazgeç"
     back
   fi
   back
 fi
 front
-if menu_item "👥 Üyeler"; then
+if menu_item "Üyeler"; then
   if tap_text "kaan"; then
-    if tap_text "⚠ Uyar"; then tap_text "• Spam / reklam (2 puan)"; tap_text "Uyar" last; sleep 2; fi
+    if tap_text "Uyar"; then tap_text "• Spam / reklam (2 puan)"; tap_text "Uyar" last; sleep 2; fi
     back
   fi
   back
@@ -201,13 +201,13 @@ fi
 
 front
 # Parti 4: yönetim paneli (yönetici olarak)
-if menu_item "⚙ Kontrol Paneli (KP)"; then
-  if tap_text "⚙ Yönetim Paneli"; then
+if menu_item "Kontrol Paneli (KP)"; then
+  if tap_text "Yönetim Paneli"; then
     tap_text "Forumlar"
     if tap_text "+ Forum"; then tap_text "Ad" && type_text "Test%sForumu"; hide_kb; tap_text "Kaydet"; sleep 2; fi
     tap_text "Gruplar"
     tap_text "Duyurular"
-    if tap_text "📢 Yeni duyuru"; then
+    if tap_text "Yeni duyuru"; then
       tap_text "Başlık" && type_text "Deneme%sduyurusu"; hide_kb
       tap_text "Metin (BBCode kullanılabilir)" && type_text "Merhaba"; hide_kb
       tap_text "Yayınla"; sleep 2
@@ -219,9 +219,9 @@ if menu_item "⚙ Kontrol Paneli (KP)"; then
   back
 fi
 front
-if menu_item "👥 Üyeler"; then
+if menu_item "Üyeler"; then
   if tap_text "mert"; then
-    if tap_text "👑 Grubu değiştir (Üye)"; then tap_text "Moderatör"; sleep 2; fi
+    if tap_text "Grubu değiştir (Üye)"; then tap_text "Moderatör"; sleep 2; fi
     back
   fi
   back
@@ -231,22 +231,22 @@ tap_text "Deneme duyurusu" && back
 
 front
 # Parti 5: portal, takvim (+ etkinlik), forum ekibi, kimler çevrimiçi
-menu_item "📰 Portal" && { tap_text "Devamı ve yorumlar ›" && back; back; }
+menu_item "Portal" && { tap_text "Devamı ve yorumlar ›" && back; back; }
 front
-if menu_item "📆 Takvim"; then
+if menu_item "Takvim"; then
   tap_text "Sonraki ›"; tap_text "‹ Önceki"
   if tap_text "+ Etkinlik ekle"; then tap_text "Etkinlik adı" && type_text "Test%setkinligi"; hide_kb; tap_text "Kaydet"; sleep 2; fi
   tap_text "Test etkinligi" && back
   back
 fi
 front
-menu_item "👮 Forum Ekibi" && back
+menu_item "Forum Ekibi" && back
 front
 tap_text "Kimler Çevrimiçi ›" && back
 
 front
 # Forum FENA: alt menü ve lider tablosu
-tap_text "Menü" && { tap_text "🏆 Lider Tablosu" && { tap_text "En yüksek itibar"; back; } || back; }
+tap_text "Menü" && { tap_text "Lider Tablosu" && { tap_text "En yüksek itibar"; back; } || back; }
 front
 
 CRASH=$(adb logcat -d -b crash)

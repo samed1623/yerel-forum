@@ -1,4 +1,8 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.material3.Icon
+
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
@@ -122,12 +126,13 @@ fun PmListScreen(vm: ForumViewModel, folder: Int) {
             Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 folders.ifEmpty { listOf(com.yerel.forum.data.PmFolder(1, "Gelen Kutusu", false)) }.forEach { f ->
                     FilterChip(selected = f.id == folder, onClick = { if (f.id != folder) vm.replace(Screen.PmList(f.id)) },
-                        label = { Text(pmFolderIcon(f.id) + " " + f.name + if (f.unread > 0 && f.id != 2) " (${f.unread})" else "") })
+                        label = { Text(f.name + if (f.unread > 0 && f.id != 2) " (${f.unread})" else "") },
+                        leadingIcon = { Icon(pmFolderIcon(f.id), null, Modifier.size(18.dp)) })
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                Button(onClick = { vm.go(Screen.PmCompose()) }, shape = MaterialTheme.shapes.small) { Text("✉ Yeni Mesaj") }
-                OutlinedButton(onClick = { manage = true }, shape = MaterialTheme.shapes.small) { Text("📁 Klasörler") }
+                Button(onClick = { vm.go(Screen.PmCompose()) }) { IcText(Ic.Mail, "Yeni Mesaj") }
+                OutlinedButton(onClick = { manage = true }) { IcText(Ic.Folder, "Klasörler") }
                 if (folder == 4 && d?.messages?.isNotEmpty() == true)
                     TextButton(onClick = { askEmpty = true }) { Text("Boşalt", color = MaterialTheme.colorScheme.error) }
             }
@@ -147,14 +152,14 @@ fun PmListScreen(vm: ForumViewModel, folder: Int) {
                             }.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(when { m.folder == 3 -> "📝"; m.read -> "✉"; else -> "📩" }, fontSize = 18.sp)
+                            Icon(when { m.folder == 3 -> Ic.Note; m.read -> Ic.MailRead; else -> Ic.MailUnread }, null, tint = if (m.read) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(m.subject, color = board.link, fontWeight = if (m.read) FontWeight.Normal else FontWeight.Bold,
                                     fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 when (m.folder) {
                                     2 -> Text("→ " + m.recipients.joinToString(", ") { it.username } +
-                                        (if (m.receipt) "  ·  ✓ Okundu ${m.readBy.size}/${m.recipients.size}" else ""),
+                                        (if (m.receipt) "  ·  Okundu ${m.readBy.size}/${m.recipients.size}" else ""),
                                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     3 -> Text(if (m.draftTo.isBlank()) "(alıcı yok)" else "→ ${m.draftTo}", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                                     else -> m.from?.let { UserName(it.username, it.groupColor, size = 12) }
@@ -173,7 +178,7 @@ fun PmListScreen(vm: ForumViewModel, folder: Int) {
         onYes = { askEmpty = false; vm.emptyPmTrash() }, onNo = { askEmpty = false })
 }
 
-fun pmFolderIcon(id: Int) = when (id) { 1 -> "📥"; 2 -> "📤"; 3 -> "📝"; 4 -> "🗑"; else -> "📁" }
+fun pmFolderIcon(id: Int) = when (id) { 1 -> Ic.Inbox; 2 -> Ic.Outbox; 3 -> Ic.Note; 4 -> Ic.Delete; else -> Ic.Folder }
 
 /** Klasör ekle / yeniden adlandır / sil */
 @Composable
@@ -189,7 +194,7 @@ private fun PmFoldersDialog(vm: ForumViewModel, folders: List<com.yerel.forum.da
             Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 folders.forEach { f ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text("${pmFolderIcon(f.id)} ${f.name}  (${f.count})", fontSize = 14.sp, modifier = Modifier.weight(1f))
+                        IcText(pmFolderIcon(f.id), "${f.name}  (${f.count})", Modifier.weight(1f), fontSize = 14.sp)
                         if (f.custom) {
                             TextButton(onClick = { renaming = f; renameTo = f.name }) { Text("Ad", fontSize = 12.sp) }
                             TextButton(onClick = { askDel = f }) { Text("Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
@@ -250,19 +255,19 @@ fun PmReadScreen(vm: ForumViewModel, pmid: Int) {
                         Text("Okundu bilgisi", fontWeight = FontWeight.Bold, fontSize = 12.sp)
                         m.recipients.forEach { r ->
                             val rb = m.readBy.find { it.uid == r.uid }
-                            Text((if (rb != null) "✓ ${r.username} · ${mybbDate(rb.readAt)}" else "○ ${r.username} · henüz okumadı"), fontSize = 12.sp,
+                            IcText(if (rb != null) Ic.MailSeen else Ic.Clock, (if (rb != null) "${r.username} · ${mybbDate(rb.readAt)}" else "${r.username} · henüz okumadı"), fontSize = 12.sp,
                                 color = if (rb != null) androidx.compose.ui.graphics.Color(0xFF2E9E4A) else MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                     }
                     RowDivider()
-                    BBText(m.message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface).padding(14.dp))
+                    BBText(m.message, Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(14.dp))
                     FlowRow(Modifier.fillMaxWidth().background(board.trow1).padding(horizontal = 4.dp), horizontalArrangement = Arrangement.End) {
-                        TextButton(onClick = { askDelete = true }) { Text(if (m.folder == 4) "Kalıcı sil" else "🗑 Sil", color = MaterialTheme.colorScheme.error) }
-                        TextButton(onClick = { askMove = true }) { Text("📁 Taşı") }
+                        TextButton(onClick = { askDelete = true }) { IcText(Ic.Delete, if (m.folder == 4) "Kalıcı sil" else "Sil", color = MaterialTheme.colorScheme.error) }
+                        TextButton(onClick = { askMove = true }) { IcText(Ic.Folder, "Taşı") }
                         TextButton(onClick = {
                             val subj = if (m.subject.startsWith("Fw:", true)) m.subject else "Fw: ${m.subject}"
                             vm.go(Screen.PmCompose(subject = subj, body = quoteFor(from?.username ?: "", m.message)))
-                        }) { Text("➦ İlet") }
+                        }) { IcText(Ic.Share, "İlet") }
                         if (m.folder != 2 && from != null) {
                             val subj = if (m.subject.startsWith("RE:", true)) m.subject else "RE: ${m.subject}"
                             val others = m.recipients.filter { it.uid != vm.me?.first && it.uid != from.uid }
@@ -327,7 +332,7 @@ fun PmComposeScreen(vm: ForumViewModel, to0: String, subject0: String, body0: St
                 vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 13.sp) }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = { vm.savePmDraft(draftId, to, subject, body.text, receipt) { draftId = it } },
-                        enabled = !vm.accBusy && (body.text.isNotBlank() || subject.isNotBlank())) { Text("💾 Taslak") }
+                        enabled = !vm.accBusy && (body.text.isNotBlank() || subject.isNotBlank())) { IcText(Ic.Save, "Taslak") }
                     Spacer(Modifier.weight(1f))
                     Button(onClick = { vm.sendPm(to, subject, body.text, receipt, draftId) }, enabled = !vm.pmBusy && to.isNotBlank() && body.text.isNotBlank(),
                         shape = MaterialTheme.shapes.small) {
@@ -375,15 +380,15 @@ fun UserCPScreen(vm: ForumViewModel) {
             }
             TableBox("Hızlı Bağlantılar") {
                 Column(Modifier.padding(4.dp)) {
-                    TextButton(onClick = { vm.go(Screen.PmList()) }) { Text("✉ Özel Mesajlar" + if (vm.unreadPms > 0) " (${vm.unreadPms} yeni)" else "") }
-                    TextButton(onClick = { vm.go(Screen.Notices) }) { Text("🔔 Bildirimler") }
-                    TextButton(onClick = { vm.go(Screen.Subscriptions) }) { Text("📌 Takip ettiğim konular") }
-                    TextButton(onClick = { vm.go(Screen.UserContent(p.uid, "posts", p.username)) }) { Text("📝 Mesajlarım") }
-                    TextButton(onClick = { vm.go(Screen.Drafts) }) { Text("💾 Taslaklarım") }
-                    TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { Text("⚠ Uyarı durumum") }
-                    if (p.isMod) TextButton(onClick = { vm.go(Screen.ModCP) }) { Text("🛡 Moderatör Paneli") }
-                    if (p.isAdmin) TextButton(onClick = { vm.go(Screen.Admin) }) { Text("⚙ Yönetim Paneli") }
-                    TextButton(onClick = { vm.go(Screen.Settings) }) { Text("⚙ Uygulama Ayarları") }
+                    TextButton(onClick = { vm.go(Screen.PmList()) }) { IcText(Ic.Mail, "Özel Mesajlar" + if (vm.unreadPms > 0) " (${vm.unreadPms} yeni)" else "") }
+                    TextButton(onClick = { vm.go(Screen.Notices) }) { IcText(Ic.Bell, "Bildirimler") }
+                    TextButton(onClick = { vm.go(Screen.Subscriptions) }) { IcText(Ic.Pin, "Takip ettiğim konular") }
+                    TextButton(onClick = { vm.go(Screen.UserContent(p.uid, "posts", p.username)) }) { IcText(Ic.Note, "Mesajlarım") }
+                    TextButton(onClick = { vm.go(Screen.Drafts) }) { IcText(Ic.Save, "Taslaklarım") }
+                    TextButton(onClick = { vm.go(Screen.Profile(p.uid)) }) { IcText(Ic.Warning, "Uyarı durumum") }
+                    if (p.isMod) TextButton(onClick = { vm.go(Screen.ModCP) }) { IcText(Ic.Shield, "Moderatör Paneli") }
+                    if (p.isAdmin) TextButton(onClick = { vm.go(Screen.Admin) }) { IcText(Ic.Settings, "Yönetim Paneli") }
+                    TextButton(onClick = { vm.go(Screen.Settings) }) { IcText(Ic.Settings, "Uygulama Ayarları") }
                     OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small, modifier = Modifier.padding(8.dp)) { Text("Çıkış Yap") }
                 }
             }
@@ -406,7 +411,7 @@ private fun UcpProfile(vm: ForumViewModel, p: com.yerel.forum.data.User) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             Avatar(p.username, p.groupColor, size = 64, url = avatar)
             Button(onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, enabled = !vm.accBusy,
-                shape = MaterialTheme.shapes.small) { Text(if (vm.accBusy) "Yükleniyor…" else "📷 Galeriden yükle") }
+                shape = MaterialTheme.shapes.small) { IcText(Ic.Camera, if (vm.accBusy) "Yükleniyor…" else "Galeriden yükle") }
         }
         OutlinedTextField(avatar, { avatar = it.trim() }, label = { Text("veya resim adresi (URL)") }, singleLine = true,
             shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
@@ -456,18 +461,18 @@ private fun UcpAccount(vm: ForumViewModel, p: com.yerel.forum.data.User) {
     if (acc != null && (!acc.emailVerified || vm.info?.email == true)) {
         var email by rememberSaveable { mutableStateOf(acc.email) }
         var code by rememberSaveable { mutableStateOf("") }
-        Tcat(if (acc.emailVerified) "E-posta" else "⚠ E-posta doğrulaması gerekli")
+        Tcat(if (acc.emailVerified) "E-posta" else "E-posta doğrulaması gerekli", icon = if (acc.emailVerified) Ic.Mail else Ic.Warning)
         Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (!acc.emailVerified) Text("Doğrulayana kadar konu açamaz, yanıt ve özel mesaj yazamazsın.", fontSize = 13.sp)
             OutlinedTextField(email, { email = it.trim() }, label = { Text("E-posta adresi") }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email), shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
-            OutlinedButton(onClick = { vm.sendVerify(email) }, enabled = !vm.accBusy && email.contains('@'), shape = MaterialTheme.shapes.small) {
+            OutlinedButton(onClick = { vm.sendVerify(email) }, enabled = !vm.accBusy && email.contains('@')) {
                 Text(if (acc.emailVerified) "Değiştir ve doğrulama kodu gönder" else "Doğrulama kodu gönder")
             }
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(code, { code = it.filter(Char::isDigit).take(6) }, label = { Text("Kod") }, singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number), shape = MaterialTheme.shapes.medium, modifier = Modifier.weight(1f))
-                Button(onClick = { vm.verify(code) }, enabled = code.length == 6 && !vm.accBusy, shape = MaterialTheme.shapes.small) { Text("Doğrula") }
+                Button(onClick = { vm.verify(code) }, enabled = code.length == 6 && !vm.accBusy) { Text("Doğrula") }
             }
         }
     }
@@ -507,10 +512,10 @@ private fun UcpAccount(vm: ForumViewModel, p: com.yerel.forum.data.User) {
 private fun UcpLists(vm: ForumViewModel) {
     val acc = vm.account
     if (acc == null) { LoadingBox(); return }
-    Tcat("👥 Arkadaşlar (${acc.buddies.size})")
+    Tcat("Arkadaşlar (${acc.buddies.size})", icon = Ic.Group)
     if (acc.buddies.isEmpty()) Text("Arkadaş eklemek için bir üyenin profilinde \"Arkadaş ekle\"ye dokun.", Modifier.padding(12.dp), fontSize = 13.sp)
     acc.buddies.forEachIndexed { i, u -> ListUserRow(vm, u, i, "Çıkar") { vm.setBuddy(u.uid, false) } }
-    Tcat("🚫 Engellenenler (${acc.ignored.size})")
+    Tcat("Engellenenler (${acc.ignored.size})", icon = Ic.Block)
     if (acc.ignored.isEmpty()) Text("Engellediğin üyelerin mesajları gizlenir ve sana özel mesaj gönderemezler.", Modifier.padding(12.dp), fontSize = 13.sp)
     acc.ignored.forEachIndexed { i, u -> ListUserRow(vm, u, i, "Engeli kaldır") { vm.setIgnore(u.uid, false) } }
 }
@@ -538,7 +543,7 @@ private fun UcpPrefs(vm: ForumViewModel) {
     Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("👻 Görünmez mod", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                IcText(Ic.Ghost, "Görünmez mod", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text("\"Kimler çevrimiçi\"de görünmezsin, son ziyaret tarihin gizlenir.", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = acc.invisible, onCheckedChange = { vm.savePrefs(invisible = it) }, enabled = !vm.accBusy)
@@ -553,7 +558,7 @@ private fun UcpPrefs(vm: ForumViewModel) {
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("🕐 Göreli tarihler", fontWeight = FontWeight.Bold, fontSize = 14.sp)
+                IcText(Ic.Clock, "Göreli tarihler", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                 Text("\"5 dk önce\" (kapalıyken: \"Bugün, 14:05\")", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             Switch(checked = s?.relativeDates == true, onCheckedChange = { vm.setRelativeDates(it) })
@@ -570,11 +575,11 @@ fun NoticesScreen(vm: ForumViewModel) {
             InfoBar("Bildirimler için giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
         } else {
             val d = s.data
-            TableBox("🔔 Bildirimler", subtitle = "Son 7 gün · takip ettiğin konular, alıntılar, özel mesajlar, itibar") {
+            TableBox("Bildirimler", subtitle = "Son 7 gün · takip ettiğin konular, alıntılar, özel mesajlar, itibar", icon = Ic.Bell) {
                 when {
                     d == null && s.error != null -> ErrorBox(s.error) { vm.loadNotices() }
                     d == null -> LoadingBox()
-                    d.items.isEmpty() -> Text("Yeni bildirim yok. Konuları 🔔 ile takip edersen yanıtlar burada görünür.",
+                    d.items.isEmpty() -> Text("Yeni bildirim yok. Konuları zil simgesiyle takip edersen yanıtlar burada görünür.",
                         Modifier.padding(16.dp), fontSize = 13.sp)
                     else -> d.items.forEachIndexed { i, n ->
                         if (i > 0) RowDivider()
@@ -584,7 +589,7 @@ fun NoticesScreen(vm: ForumViewModel) {
                                 .clickable { vm.openNotice(n) }.padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Text(when (n.type) { "pm" -> "✉"; "quote" -> "❝"; "rep" -> "⭐"; else -> "💬" }, fontSize = 20.sp)
+                            Icon(when (n.type) { "pm" -> Ic.Mail; "quote" -> Ic.Quote; "rep" -> Ic.Star; else -> Ic.Chat }, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(22.dp))
                             Spacer(Modifier.width(12.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(n.text, fontSize = 14.sp, fontWeight = if (isNew) FontWeight.Bold else FontWeight.Normal)
@@ -595,7 +600,7 @@ fun NoticesScreen(vm: ForumViewModel) {
                     }
                 }
             }
-            OutlinedButton(onClick = { vm.go(Screen.Subscriptions) }, shape = MaterialTheme.shapes.small) { Text("Takip ettiğim konular") }
+            OutlinedButton(onClick = { vm.go(Screen.Subscriptions) }) { Text("Takip ettiğim konular") }
         }
     }
 }
@@ -611,7 +616,7 @@ fun SubscriptionsScreen(vm: ForumViewModel) {
                 vm.me == null -> InfoBar("Giriş yapmalısın.", "Giriş Yap") { vm.go(Screen.Login()) }
                 d == null && s.error != null -> ErrorBox(s.error) { vm.loadSubscriptions() }
                 d == null -> LoadingBox()
-                d.isEmpty() -> Text("Takip ettiğin konu yok. Bir konunun başındaki 🔔 ile takip edebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
+                d.isEmpty() -> Text("Takip ettiğin konu yok. Bir konunun başındaki zil simgesiyle takip edebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
                 else -> d.forEachIndexed { i, lt ->
                     if (i > 0) RowDivider()
                     val t = lt.thread
@@ -625,7 +630,7 @@ fun SubscriptionsScreen(vm: ForumViewModel) {
                             Text("${lt.forumName} · ${t.replies} yanıt · son: ${t.lastpost.username}, ${mybbDate(t.lastpost.dateline)}",
                                 fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        TextButton(onClick = { vm.toggleSubscribe(t.tid, false); vm.loadSubscriptions() }) { Text("🔕", fontSize = 16.sp) }
+                        TextButton(onClick = { vm.toggleSubscribe(t.tid, false); vm.loadSubscriptions() }) { IcText(Ic.BellOff, "", fontSize = 16.sp) }
                     }
                 }
             }
@@ -639,12 +644,12 @@ fun LatestScreen(vm: ForumViewModel, mode: String) {
     val s = vm.latest
     FormPage(vm) {
         val d = s.data
-        TableBox(if (mode == "new") "🆕 Yeni Mesajlar" else "📅 Bugünkü Mesajlar",
+        TableBox(if (mode == "new") "Yeni Mesajlar" else "Bugünkü Mesajlar", icon = if (mode == "new") Ic.New else Ic.Today,
             subtitle = if (mode == "new") "Okumadığın yanıtları olan konular" else "Son 24 saatte yazılan konular") {
             when {
                 d == null && s.error != null -> ErrorBox(s.error) { vm.loadLatest(mode, 1) }
                 d == null -> LoadingBox()
-                d.threads.isEmpty() -> Text(if (mode == "new") "Okunmamış mesaj yok 🎉" else "Bugün henüz mesaj yazılmadı.", Modifier.padding(16.dp), fontSize = 13.sp)
+                d.threads.isEmpty() -> Text(if (mode == "new") "Okunmamış mesaj yok, hepsini okudun." else "Bugün henüz mesaj yazılmadı.", Modifier.padding(16.dp), fontSize = 13.sp)
                 else -> d.threads.forEachIndexed { i, lt ->
                     if (i > 0) RowDivider()
                     val t = lt.thread
@@ -660,7 +665,7 @@ fun LatestScreen(vm: ForumViewModel, mode: String) {
                 }
             }
         }
-        if (mode == "new" && (d?.threads?.isNotEmpty() == true)) OutlinedButton(onClick = { vm.markRead(0) }, shape = MaterialTheme.shapes.small) { Text("✓ Tümünü okundu say") }
+        if (mode == "new" && (d?.threads?.isNotEmpty() == true)) OutlinedButton(onClick = { vm.markRead(0) }) { IcText(Ic.Check, "Tümünü okundu say") }
         d?.let { Pager(it.page, it.pages) { p -> vm.loadLatest(mode, p) } }
     }
 }
@@ -671,11 +676,11 @@ fun DraftsScreen(vm: ForumViewModel) {
     val s = vm.drafts
     FormPage(vm) {
         val d = s.data
-        TableBox("💾 Taslaklarım") {
+        TableBox("Taslaklarım", icon = Ic.Save) {
             when {
                 d == null && s.error != null -> ErrorBox(s.error) { vm.loadDrafts() }
                 d == null -> LoadingBox()
-                d.isEmpty() -> Text("Kayıtlı taslak yok. Konu açarken ya da yanıt yazarken \"💾 Taslak\" ile kaydedebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
+                d.isEmpty() -> Text("Kayıtlı taslak yok. Konu açarken ya da yanıt yazarken \"Taslak\" ile kaydedebilirsin.", Modifier.padding(16.dp), fontSize = 13.sp)
                 else -> d.forEachIndexed { i, dr ->
                     if (i > 0) RowDivider()
                     Row(Modifier.fillMaxWidth().background(rowColor(i)).clickable { vm.resumeDraft(dr) }.padding(horizontal = 12.dp, vertical = 10.dp),

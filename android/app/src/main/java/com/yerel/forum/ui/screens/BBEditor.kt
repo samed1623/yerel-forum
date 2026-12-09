@@ -1,5 +1,20 @@
 package com.yerel.forum.ui.screens
 
+import androidx.compose.foundation.background
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.FormatAlignCenter
+import androidx.compose.material.icons.rounded.FormatBold
+import androidx.compose.material.icons.rounded.FormatItalic
+import androidx.compose.material.icons.rounded.FormatStrikethrough
+import androidx.compose.material.icons.rounded.FormatUnderlined
+import androidx.compose.material.icons.rounded.SmartDisplay
+import androidx.compose.material3.Icon
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import com.yerel.forum.ui.Ic
+
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -60,25 +75,25 @@ fun BBEditor(
         if (icons.isNotEmpty()) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
             Text("İkon:", fontSize = 12.sp)
-            Tool(if (icon == 0) "✓ yok" else "yok") { onIcon(0) }
+            Tool("yok", icon = if (icon == 0) Ic.Check else null) { onIcon(0) }
             icons.forEach { ic -> IconChoice(ic, ic.id == icon) { onIcon(if (ic.id == icon) 0 else ic.id) } }
         }
-        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-            Tool("B", bold = true) { onChange(value.wrap("[b]", "[/b]")) }
-            Tool("I", italic = true) { onChange(value.wrap("[i]", "[/i]")) }
-            Tool("U", underline = true) { onChange(value.wrap("[u]", "[/u]")) }
-            Tool("S", strike = true) { onChange(value.wrap("[s]", "[/s]")) }
-            Tool("🔗 Link") { onChange(value.wrap("[url=https://]", "[/url]")) }
-            if (onImage != null) Tool(if (uploading) "⏳ Yükleniyor…" else "📷 Resim yükle") { if (!uploading) onImage() }
-            else Tool("🖼 Resim") { onChange(value.wrap("[img]", "[/img]")) }
-            Tool("❝ Alıntı") { onChange(value.wrap("[quote]", "[/quote]")) }
-            Tool("</> Kod") { onChange(value.wrap("[code]", "[/code]")) }
-            Tool("• Liste") { onChange(value.wrap("[list]\n[*]", "\n[/list]")) }
-            Tool("🔴 Renk") { onChange(value.wrap("[color=red]", "[/color]")) }
-            Tool("▶ Video") { onChange(value.wrap("[video=youtube]", "[/video]")) }
-            Tool("↔ Ortala") { onChange(value.wrap("[align=center]", "[/align]")) }
-            if (onFile != null) Tool(if (uploading) "⏳" else "📎 Dosya") { if (!uploading) onFile() }
-            Tool(if (preview) "✎ Düzenle" else "👁 Önizle") { preview = !preview }
+        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Tool("Kalın", icon = Icons.Rounded.FormatBold, iconOnly = true) { onChange(value.wrap("[b]", "[/b]")) }
+            Tool("İtalik", icon = Icons.Rounded.FormatItalic, iconOnly = true) { onChange(value.wrap("[i]", "[/i]")) }
+            Tool("Altı çizili", icon = Icons.Rounded.FormatUnderlined, iconOnly = true) { onChange(value.wrap("[u]", "[/u]")) }
+            Tool("Üstü çizili", icon = Icons.Rounded.FormatStrikethrough, iconOnly = true) { onChange(value.wrap("[s]", "[/s]")) }
+            Tool("Link", icon = Ic.Link) { onChange(value.wrap("[url=https://]", "[/url]")) }
+            if (onImage != null) Tool(if (uploading) "Yükleniyor…" else "Resim yükle", icon = if (uploading) Ic.Hourglass else Ic.Camera) { if (!uploading) onImage() }
+            else Tool("Resim", icon = Ic.Image) { onChange(value.wrap("[img]", "[/img]")) }
+            Tool("Alıntı", icon = Ic.Quote) { onChange(value.wrap("[quote]", "[/quote]")) }
+            Tool("Kod", icon = Icons.Rounded.Code) { onChange(value.wrap("[code]", "[/code]")) }
+            Tool("Liste", icon = Icons.AutoMirrored.Rounded.FormatListBulleted) { onChange(value.wrap("[list]\n[*]", "\n[/list]")) }
+            Tool("Renk", icon = Ic.TextColor) { onChange(value.wrap("[color=red]", "[/color]")) }
+            Tool("Video", icon = Icons.Rounded.SmartDisplay) { onChange(value.wrap("[video=youtube]", "[/video]")) }
+            Tool("Ortala", icon = Icons.Rounded.FormatAlignCenter) { onChange(value.wrap("[align=center]", "[/align]")) }
+            if (onFile != null) Tool(if (uploading) "Yükleniyor…" else "Dosya", icon = if (uploading) Ic.Hourglass else Ic.Attach) { if (!uploading) onFile() }
+            Tool(if (preview) "Düzenle" else "Önizle", icon = if (preview) Ic.Edit else Ic.Eye, selected = preview) { preview = !preview }
         }
         if (preview) {
             Column(Modifier.fillMaxWidth().border(1.dp, board.border, MaterialTheme.shapes.medium).padding(12.dp)) {
@@ -95,19 +110,28 @@ fun BBEditor(
     }
 }
 
+/** Düzenleyici araç çipi: hap şeklinde, ikonlu (biçim düğmeleri yalnız ikon) */
 @Composable
-private fun Tool(label: String, bold: Boolean = false, italic: Boolean = false, underline: Boolean = false, strike: Boolean = false, onClick: () -> Unit) {
-    Text(
-        label,
-        fontSize = 13.sp,
-        fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
-        fontStyle = if (italic) FontStyle.Italic else FontStyle.Normal,
-        textDecoration = when { underline -> TextDecoration.Underline; strike -> TextDecoration.LineThrough; else -> null },
-        modifier = Modifier.clip(MaterialTheme.shapes.extraSmall)
-            .border(1.dp, board.border, MaterialTheme.shapes.extraSmall)
+private fun Tool(
+    label: String, icon: androidx.compose.ui.graphics.vector.ImageVector? = null, iconOnly: Boolean = false,
+    selected: Boolean = false, onClick: () -> Unit,
+) {
+    val cs = MaterialTheme.colorScheme
+    val bg = if (selected) cs.primary else cs.surfaceContainerHighest
+    val fg = if (selected) cs.onPrimary else cs.onSurface
+    androidx.compose.foundation.layout.Row(
+        Modifier.clip(androidx.compose.foundation.shape.CircleShape).background(bg)
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
-    )
+            .semantics { contentDescription = label }
+            .padding(horizontal = if (iconOnly) 9.dp else 12.dp, vertical = 7.dp),
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+    ) {
+        if (icon != null) Icon(icon, null, tint = fg, modifier = Modifier.size(18.dp))
+        if (!iconOnly) {
+            if (icon != null) androidx.compose.foundation.layout.Spacer(Modifier.size(6.dp))
+            Text(label, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = fg)
+        }
+    }
 }
 
 /** İmlecin olduğu yere metin ekler (yüklenen resmin BBCode'u gibi) */

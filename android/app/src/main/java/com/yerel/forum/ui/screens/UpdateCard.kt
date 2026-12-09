@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -43,9 +46,9 @@ fun UpdateSection(vm: ForumViewModel) {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val official = androidx.compose.runtime.remember { Updater.isOfficialBuild(ctx) }
             when (official) {
-                true -> Text("✓ Resmi imzalı sürüm — güncellemeler uygulamayı silmeden kurulur.", style = MaterialTheme.typography.bodySmall,
+                true -> IcText(Ic.Check, "Resmi imzalı sürüm — güncellemeler uygulamayı silmeden kurulur.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.primary)
-                false -> Text("⚠ Bu kurulum farklı bir imzayla yapılmış (eski ya da ara derleme). Güncellemeler bunun üstüne kurulamaz: " +
+                false -> IcText(Ic.Warning, "Bu kurulum farklı bir imzayla yapılmış (eski ya da ara derleme). Güncellemeler bunun üstüne kurulamaz: " +
                     "uygulamayı BİR KEZ sil, en son sürümü kur. Ondan sonra bir daha silmen gerekmez.", style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.error)
                 null -> Unit
@@ -54,7 +57,7 @@ fun UpdateSection(vm: ForumViewModel) {
                 UpdateState.Idle -> OutlinedButton(onClick = { vm.checkUpdate() }, shape = LeafShapeFlip) { Text("Güncellemeleri denetle") }
                 UpdateState.Checking -> Text("denetleniyor…", style = MaterialTheme.typography.labelLarge)
                 UpdateState.UpToDate -> {
-                    Text("✓ En güncel sürümü kullanıyorsun", color = MaterialTheme.colorScheme.primary)
+                    IcText(Ic.Check, "En güncel sürümü kullanıyorsun", color = MaterialTheme.colorScheme.primary)
                     OutlinedButton(onClick = { vm.checkUpdate() }, shape = LeafShapeFlip) { Text("Tekrar denetle") }
                 }
                 is UpdateState.Error -> {
@@ -76,14 +79,14 @@ private fun UpdateBody(vm: ForumViewModel, u: UpdateState) {
     }
     when (u) {
         is UpdateState.Available -> {
-            Text("🚀 Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
+            IcText(Ic.Rocket, "Yeni sürüm: v${u.info.version}", style = MaterialTheme.typography.titleMedium)
             if (u.info.notes.isNotBlank()) Text(u.info.notes, style = MaterialTheme.typography.bodySmall, maxLines = 3)
             Text("Uygulama içinde indirilir ve kurulum ekranı açılır. Uygulamayı silmene gerek yok.", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             Button(onClick = vm::installUpdate, shape = LeafShapeFlip) { Text("Güncelle") }
         }
         is UpdateState.Downloading -> {
-            Text("⬇ v${u.info.version} indiriliyor… %${(u.progress * 100).toInt()}", style = MaterialTheme.typography.titleMedium)
+            IcText(Ic.Download, "v${u.info.version} indiriliyor… %${(u.progress * 100).toInt()}", style = MaterialTheme.typography.titleMedium)
             androidx.compose.material3.LinearProgressIndicator(progress = { u.progress }, modifier = Modifier.fillMaxWidth())
         }
         is UpdateState.NeedPermission -> {
@@ -94,7 +97,7 @@ private fun UpdateBody(vm: ForumViewModel, u: UpdateState) {
             OutlinedButton(onClick = vm::continueInstall, shape = LeafShapeFlip) { Text("İzni verdim, kur") }
         }
         is UpdateState.Ready -> {
-            Text("✓ v${u.info.version} indirildi", style = MaterialTheme.typography.titleMedium)
+            IcText(Ic.Check, "v${u.info.version} indirildi", style = MaterialTheme.typography.titleMedium)
             Text("Açılan ekranda \"Güncelle\"ye bas. Ekran açılmadıysa aşağıdaki düğmeye dokun.", style = MaterialTheme.typography.bodySmall)
             Button(onClick = vm::continueInstall, shape = LeafShapeFlip) { Text("Kurulumu aç") }
         }

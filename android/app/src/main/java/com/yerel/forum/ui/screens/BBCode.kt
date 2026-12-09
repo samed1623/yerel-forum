@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -139,7 +142,7 @@ private fun inline(src: String, link: Color): AnnotatedString = buildAnnotatedSt
                 if (end >= 0) {
                     val url = src.substring(i, end).trim()
                     val s = length
-                    append("🖼 resim")
+                    append("[resim]")
                     addLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(color = link))), s, length)
                     i = end + 6
                 }
@@ -270,7 +273,7 @@ fun InlineImage(url: String, maxHeight: Int = 420) {
 @Composable
 fun AttachmentLink(a: Attachment) {
     val uri = LocalUriHandler.current
-    Text("📎 ${a.filename}", color = board.link, fontSize = 13.sp,
+    IcText(Ic.Attach, "${a.filename}", color = board.link, fontSize = 13.sp,
         modifier = Modifier.clickable { runCatching { uri.openUri(a.url) } }.padding(vertical = 2.dp))
 }
 

@@ -31,7 +31,7 @@ fun CrashScreen(report: String, onContinue: () -> Unit) {
         Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Uygulama çöktü 💥", style = MaterialTheme.typography.headlineLarge)
+        Text("Uygulama çöktü", style = MaterialTheme.typography.headlineLarge)
         Text("Aşağıdaki metni kopyalayıp gönder, sorunu bulalım.", color = MaterialTheme.colorScheme.onSurfaceVariant)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = { clipboard.setText(AnnotatedString(report)) }) { Text("Kopyala") }

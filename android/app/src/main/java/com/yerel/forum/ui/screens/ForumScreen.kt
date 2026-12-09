@@ -1,4 +1,8 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.foundation.layout.size
+
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -75,7 +79,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                                 if (vm.me == null || d.canPostThreads) Button(onClick = { if (vm.me == null) vm.go(Screen.Login()) else vm.go(Screen.NewThread(fid)) },
                                     shape = MaterialTheme.shapes.small) {
                                     Icon(Icons.Default.Add, null); Spacer(Modifier.width(4.dp)); Text("Yeni Konu")
-                                } else Text("🔒 Bu foruma konu açamazsın", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                } else IcText(Ic.Lock, "Bu foruma konu açamazsın", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
                         if (d.prefixes.isNotEmpty()) item {
@@ -86,7 +90,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                                     FilterChip(selected = vm.forumPrefix == px.id, onClick = { vm.loadForum(fid, 1, if (vm.forumPrefix == px.id) 0 else px.id) },
                                         label = { PrefixBadge(px) })
                                 }
-                                if (vm.me != null) TextButton(onClick = { vm.markRead(fid) }) { Text("✓ Okundu say", fontSize = 13.sp) }
+                                if (vm.me != null) TextButton(onClick = { vm.markRead(fid) }) { IcText(Ic.Check, "Okundu say", fontSize = 13.sp) }
                             }
                         }
                         if (vm.isMod) item { BulkBar(vm, fid) }
@@ -100,7 +104,7 @@ fun ForumScreen(vm: ForumViewModel, fid: Int) {
                                 val sticky = d.threads.filter { it.sticky }
                                 val normal = d.threads.filterNot { it.sticky }
                                 if (sticky.isNotEmpty()) {
-                                    Tcat("📌 Sabit Konular")
+                                    Tcat("Sabit Konular", icon = Ic.Pin)
                                     sticky.forEachIndexed { i, t -> if (i > 0) RowDivider(); ThreadRow(vm, t, i) }
                                     if (normal.isNotEmpty()) Tcat("Normal Konular")
                                 }
@@ -136,7 +140,7 @@ private fun ThreadRow(vm: ForumViewModel, t: ForumThread, i: Int) {
                 t.prefix?.let { PrefixBadge(it) }
             }
             Text(t.subject, color = b.link, fontWeight = if (t.sticky || t.unread) FontWeight.Bold else FontWeight.Normal, fontSize = 15.sp)
-            if (t.unread) Text("➜ ilk okunmamış mesaj", fontSize = 11.sp, color = b.link)
+            if (t.unread) IcText(Ic.Forward, "ilk okunmamış mesaj", fontSize = 11.sp, color = b.link)
             if (t.numratings > 0) RatingStars(t.rating, t.numratings)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("Başlatan: ", fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -164,12 +168,17 @@ fun PrefixBadge(p: com.yerel.forum.data.Prefix) {
         modifier = Modifier.background(c, MaterialTheme.shapes.extraSmall).padding(horizontal = 6.dp, vertical = 1.dp))
 }
 
-/** ★★★★☆ 4.2 (5) */
+/** Puan: yıldız ikonları + "4.2 (5)" */
 @Composable
 fun RatingStars(rating: Double, count: Int, size: Int = 12) {
     val full = rating.toInt(); val half = rating - full >= 0.5
-    Text("★".repeat(full) + (if (half) "⯪" else "") + "☆".repeat((5 - full - (if (half) 1 else 0)).coerceAtLeast(0)) + "  ${"%.1f".format(rating)} ($count)",
-        fontSize = size.sp, color = board.star)
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        repeat(5) { i ->
+            val ic = when { i < full -> Ic.Star; i == full && half -> Ic.StarHalf; else -> Ic.StarEmpty }
+            Icon(ic, null, tint = board.star, modifier = Modifier.size((size + 3).dp))
+        }
+        Text("  ${"%.1f".format(rating)} ($count)", fontSize = size.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
 }
 
 /** Forum listesinde toplu moderasyon (MyBB "Satır içi moderasyon") */
@@ -180,18 +189,18 @@ private fun BulkBar(vm: ForumViewModel, fid: Int) {
     var askDelete by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var askMove by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     if (sel == null) {
-        TextButton(onClick = vm::startBulk) { Text("☑ Toplu moderasyon", fontSize = 13.sp) }
+        TextButton(onClick = vm::startBulk) { IcText(Ic.Checkbox, "Toplu moderasyon", fontSize = 13.sp) }
         return
     }
-    TableBox("🛡 Toplu moderasyon", subtitle = "${sel.size} konu seçildi") {
+    TableBox("Toplu moderasyon", subtitle = "${sel.size} konu seçildi", icon = Ic.Shield) {
         androidx.compose.foundation.layout.FlowRow(Modifier.padding(8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             val ok = sel.isNotEmpty() && !vm.accBusy
-            listOf("stick" to "📌 Sabitle", "unstick" to "Sabitlemeyi kaldır", "close" to "🔒 Kilitle", "open" to "🔓 Aç").forEach { (a, l) ->
-                androidx.compose.material3.OutlinedButton(onClick = { vm.bulk(a) }, enabled = ok, shape = MaterialTheme.shapes.small) { Text(l, fontSize = 12.sp) }
+            listOf("stick" to "Sabitle", "unstick" to "Sabitlemeyi kaldır", "close" to "Kilitle", "open" to "Aç").forEach { (a, l) ->
+                androidx.compose.material3.OutlinedButton(onClick = { vm.bulk(a) }, enabled = ok) { Text(l, fontSize = 12.sp) }
             }
-            androidx.compose.material3.OutlinedButton(onClick = { askMove = true }, enabled = ok, shape = MaterialTheme.shapes.small) { Text("➜ Taşı", fontSize = 12.sp) }
-            androidx.compose.material3.OutlinedButton(onClick = { askDelete = true }, enabled = ok, shape = MaterialTheme.shapes.small) {
-                Text("🗑 Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
+            androidx.compose.material3.OutlinedButton(onClick = { askMove = true }, enabled = ok) { IcText(Ic.Move, "Taşı", fontSize = 12.sp) }
+            androidx.compose.material3.OutlinedButton(onClick = { askDelete = true }, enabled = ok) {
+                IcText(Ic.Delete, "Sil", fontSize = 12.sp, color = MaterialTheme.colorScheme.error) }
             TextButton(onClick = vm::cancelBulk) { Text("Vazgeç", fontSize = 12.sp) }
         }
         vm.accError?.let { Text(it, color = MaterialTheme.colorScheme.error, fontSize = 12.sp, modifier = Modifier.padding(8.dp)) }

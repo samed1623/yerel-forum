@@ -1,5 +1,5 @@
 <resources>
     <style name="Theme.YerelForum" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#0F0E17</item>
+        <item name="android:windowBackground">#0B0E17</item>
     </style>
 </resources>

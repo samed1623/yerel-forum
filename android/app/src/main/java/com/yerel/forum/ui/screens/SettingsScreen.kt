@@ -1,5 +1,8 @@
 package com.yerel.forum.ui.screens
 
+import com.yerel.forum.ui.Ic
+import com.yerel.forum.ui.IcText
+
 import android.os.Build
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.draw.clip
@@ -85,9 +88,9 @@ fun SettingsScreen(vm: ForumViewModel) {
 
                     when (val t = vm.test) {
                         is TestResult.Ok -> {
-                            Text("✓ ${t.info.name}" + if (t.info.software == "mybb") " (MyBB)" else "",
+                            IcText(Ic.Check, "${t.info.name}" + if (t.info.software == "mybb") " (MyBB)" else "",
                                 fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.primary)
-                            OutlinedButton(onClick = { vm.resetTo(Screen.Index) }, shape = MaterialTheme.shapes.small) { Text("Foruma git →") }
+                            OutlinedButton(onClick = { vm.resetTo(Screen.Index) }) { Text("Foruma git →") }
                         }
                         is TestResult.Fail -> Text("Bağlanamadı: ${t.message}", color = MaterialTheme.colorScheme.error, fontSize = 13.sp)
                         else -> Unit
@@ -106,12 +109,12 @@ fun SettingsScreen(vm: ForumViewModel) {
                     if (me == null) {
                         Text("Giriş yapmadın.", fontSize = 13.sp)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = { vm.go(Screen.Login()) }, shape = MaterialTheme.shapes.small) { Text("Giriş Yap") }
-                            OutlinedButton(onClick = { vm.go(Screen.Login(register = true)) }, shape = MaterialTheme.shapes.small) { Text("Kayıt Ol") }
+                            Button(onClick = { vm.go(Screen.Login()) }) { Text("Giriş Yap") }
+                            OutlinedButton(onClick = { vm.go(Screen.Login(register = true)) }) { Text("Kayıt Ol") }
                         }
                     } else {
                         Text("${me.second} olarak giriş yapıldı.", fontSize = 13.sp)
-                        OutlinedButton(onClick = vm::logout, shape = MaterialTheme.shapes.small) { Text("Çıkış Yap") }
+                        OutlinedButton(onClick = vm::logout) { Text("Çıkış Yap") }
                     }
                 }
             }
@@ -127,7 +130,7 @@ fun SettingsScreen(vm: ForumViewModel) {
                             Spacer(Modifier.width(10.dp))
                             Text(ac.label, fontSize = 15.sp, modifier = Modifier.weight(1f),
                                 fontWeight = if (ac == saved.accent) FontWeight.Bold else FontWeight.Normal)
-                            if (ac == saved.accent) Text("✓", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
+                            if (ac == saved.accent) IcText(Ic.Check, "", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.Bold)
                         }
                     }
                 }
@@ -138,7 +141,7 @@ fun SettingsScreen(vm: ForumViewModel) {
                 Column(Modifier.padding(12.dp)) {
                     ToggleRow("Telefona bildirim gönder", "Takip ettiğin konulara yanıt, alıntı, özel mesaj ve itibar (≈15 dk'da bir kontrol)",
                         saved.pushEnabled) { vm.setPush(it) }
-                    if (vm.isDemo) Text("Demo modunda telefon bildirimi çalışmaz; uygulama içi 🔔 Bildirimler çalışır.",
+                    if (vm.isDemo) Text("Demo modunda telefon bildirimi çalışmaz; uygulama içi Bildirimler çalışır.",
                         fontSize = 12.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
