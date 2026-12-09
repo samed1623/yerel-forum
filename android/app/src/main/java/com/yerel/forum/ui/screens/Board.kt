@@ -37,6 +37,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.luminance
 import com.yerel.forum.ui.IcText
@@ -209,13 +210,16 @@ fun TableBox(
 @Composable
 private fun Modifier.coverImage(res: Int, fade: Color): Modifier {
     val painter = androidx.compose.ui.res.painterResource(res)
-    return this.drawBehind {
+    // görsel yalnız başlık şeridinin içinde kalsın (taşıp alttaki satırların üstüne binmesin)
+    return this.clipToBounds().drawBehind {
         val ps = painter.intrinsicSize
         // genişliğe göre ölçekle, dikeyde ortadan kırp
         val sc = maxOf(size.width / ps.width, size.height / ps.height)
         val w = ps.width * sc; val h = ps.height * sc
         translate((size.width - w) / 2f, (size.height - h) / 2f) { with(painter) { draw(androidx.compose.ui.geometry.Size(w, h), alpha = 0.85f) } }
         drawRect(Brush.horizontalGradient(listOf(fade.copy(alpha = 0.92f), fade.copy(alpha = 0.55f), fade.copy(alpha = 0.15f))))
+        // alt kenar kartın rengine erisin (keskin çizgi kalmasın)
+        drawRect(Brush.verticalGradient(0.55f to Color.Transparent, 1f to fade))
     }
 }
 
