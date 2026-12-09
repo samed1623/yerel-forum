@@ -175,7 +175,8 @@ function yf_attachments_for($pids) {
     while ($a = $db->fetch_array($q)) {
         $out[(int)$a['pid']][] = ['aid' => (int)$a['aid'], 'filename' => $a['filename'], 'size' => (int)$a['filesize'],
             'isImage' => strpos((string)$a['filetype'], 'image/') === 0,
-            'url' => rtrim($mybb->settings['bburl'], '/') . '/attachment.php?aid=' . (int)$a['aid']];
+            // MyBB'nin attachment.php'si oturum çerezi ister; uygulama köprü üzerinden anahtarla alır
+            'url' => rtrim($mybb->settings['bburl'], '/') . '/' . basename($_SERVER['SCRIPT_NAME'] ?? 'yerelforum-api.php') . '?r=/api/attachment/' . (int)$a['aid']];
     }
     return $out;
 }
@@ -189,8 +190,14 @@ function yf_perms($u) {
 function yf_can($perms, $fid, $key) { return isset($perms[$fid][$key]) && (int)$perms[$fid][$key] === 1; }
 
 function yf_forums() {
-    global $cache;
-    $all = $cache->read('forums') ?: [];
+    // MyBB'nin "forums" önbelleği konu/mesaj sayılarını ve son mesajı güncel tutmaz (sadece forum ayarı değişince yenilenir);
+    // sitenin ana sayfası gibi doğrudan tablodan okunur.
+    global $db;
+    static $all = null;
+    if ($all !== null) return $all;
+    $all = [];
+    $q = $db->simple_select('forums', '*', '', ['order_by' => 'pid, disporder']);
+    while ($f = $db->fetch_array($q)) $all[(int)$f['fid']] = $f;
     uasort($all, function ($a, $b) { return (int)$a['disporder'] - (int)$b['disporder']; });
     return $all;
 }
@@ -1879,6 +1886,32 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/vote$#', $route, $m)) 
 
 // ---------- Konu aboneliği ----------
 
+
+
+// ---------- Ek dosyası (attachment.php yerine; uygulamanın oturum anahtarıyla izin kontrolü) ----------
+if ($method === 'GET' && preg_match('#^/api/attachment/(\d+)$#', $route, $m)) {
+    $u = yf_auth_user();
+    $a = $db->fetch_array($db->simple_select('attachments', '*', 'aid=' . (int)$m[1] . ' AND visible=1', ['limit' => 1]));
+    if (!$a) yf_fail(404, 'Ek bulunamadı');
+    $p = get_post((int)$a['pid']);
+    $t = $p ? get_thread((int)$p['tid']) : null;
+    $perms = yf_perms($u);
+    if (!$t || !yf_can($perms, $t['fid'], 'canview') || !yf_can($perms, $t['fid'], 'canviewthreads')) yf_fail(404, 'Ek bulunamadı');
+    $isImg = strpos((string)$a['filetype'], 'image/') === 0;
+    // resimler MyBB'de de "küçük resim" olarak herkese gösterilir; diğer dosyalar indirme izni ister
+    if (!$isImg && !yf_can($perms, $t['fid'], 'candlattachments')) yf_fail($u ? 403 : 401, 'Bu eki indirme iznin yok');
+    $path = rtrim($mybb->settings['uploadspath'], '/') . '/' . basename(dirname($a['attachname'])) . '/' . basename($a['attachname']);
+    if (!is_file($path)) $path = MYBB_ROOT . ltrim(str_replace('./', '', $mybb->settings['uploadspath']), '/') . '/' . $a['attachname'];
+    if (!is_file($path)) yf_fail(404, 'Dosya sunucuda yok');
+    if (!$isImg) $db->update_query('attachments', ['downloads' => 'downloads+1'], 'aid=' . (int)$a['aid'], 1, true);
+    while (ob_get_level()) ob_end_clean();
+    header('Content-Type: ' . ($a['filetype'] ?: 'application/octet-stream'));
+    header('Content-Length: ' . filesize($path));
+    header('Cache-Control: private, max-age=86400');
+    header('Content-Disposition: ' . ($isImg ? 'inline' : 'attachment') . '; filename="' . str_replace('"', '', $a['filename']) . '"');
+    readfile($path);
+    exit;
+}
 
 // ---------- MyBB: forum aboneliği (usercp2.php?action=addsubscription&type=forum) ----------
 if ($method === 'POST' && preg_match('#^/api/forum/(\d+)/subscribe$#', $route, $m)) {

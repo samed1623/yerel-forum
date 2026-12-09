@@ -232,21 +232,34 @@ private sealed interface Seg {
 }
 
 private val mediaRe = Regex(
-    """\[img(?:=[^\]]*)?\]([\s\S]*?)\[/img\]|\[attachment=(\d+)\]|\[video(?:=[^\]]*)?\]([\s\S]*?)\[/video\]|\[align=(left|center|right|justify)\]([\s\S]*?)\[/align\]""",
+    """\[img(?:[= ][^\]]*)?\]([\s\S]*?)\[/img\]|\[attachment=(\d+)\]|\[video(?:=[^\]]*)?\]([\s\S]*?)\[/video\]|\[align=(left|center|right|justify)\]([\s\S]*?)\[/align\]""",
     RegexOption.IGNORE_CASE,
 )
 
-private fun splitMedia(s: String): List<Seg> {
+/**
+ * Resmi saran etiketleri açar ki resim yazı olarak kalmasın:
+ * [url=…][img]x[/img][/url] → [img]x[/img] (resme dokununca büyük açılır), [size]/[color]/[b]… içindeki tek resim de öyle.
+ */
+private val imgWrapRe = Regex("""\[(url|size|color|font|b|i|u|s)(?:=[^\]]*)?\]\s*(\[img(?:[= ][^\]]*)?\][\s\S]*?\[/img\])\s*\[/\1\]""", RegexOption.IGNORE_CASE)
+
+private fun splitMedia(src: String): List<Seg> {
+    var s = src
+    repeat(3) { s = imgWrapRe.replace(s) { it.groupValues[2] } }
     val out = mutableListOf<Seg>()
     var i = 0
     for (m in mediaRe.findAll(s)) {
         if (m.range.first > i) out += Seg.T(s.substring(i, m.range.first))
         val g = m.groupValues
         out += when {
-            g[1].isNotBlank() -> Seg.Img(g[1].trim())
+            g[1].isNotBlank() -> Seg.Img(com.yerel.forum.data.SiteSession.absolute(g[1].trim()))
             g[2].isNotBlank() -> Seg.Att(g[2].toIntOrNull() ?: 0)
             g[3].isNotBlank() -> Seg.Video(g[3].trim())
-            else -> Seg.T(g[5], g[4].lowercase())
+            // [align] içindeki resimler/videolar da çizilsin: içini yeniden böl, yazılara hizayı uygula
+            else -> {
+                splitMedia(g[5]).forEach { sg -> out += if (sg is Seg.T) Seg.T(sg.s, g[4].lowercase()) else sg }
+                i = m.range.last + 1
+                continue
+            }
         }
         i = m.range.last + 1
     }
@@ -430,7 +443,11 @@ fun Lightbox(url: String, onClose: () -> Unit) {
             )
             androidx.compose.foundation.layout.Row(Modifier.align(androidx.compose.ui.Alignment.TopEnd).statusBarsPadding().padding(12.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                androidx.compose.material3.FilledTonalIconButton(onClick = { runCatching { uri.openUri(url) } }) { androidx.compose.material3.Icon(Ic.Web, "Tarayıcıda aç") }
+                val ctx = androidx.compose.ui.platform.LocalContext.current
+                // doğrudan tarayıcıya (uygulama içi yönlendirici resmi yine burada açardı)
+                androidx.compose.material3.FilledTonalIconButton(onClick = { runCatching {
+                    ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                } }) { androidx.compose.material3.Icon(Ic.Web, "Tarayıcıda aç") }
                 androidx.compose.material3.FilledTonalIconButton(onClick = onClose) { androidx.compose.material3.Icon(Ic.Close, "Kapat") }
             }
         }

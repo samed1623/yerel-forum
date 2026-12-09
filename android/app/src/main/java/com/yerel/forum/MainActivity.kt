@@ -125,6 +125,8 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     if (settings == null) return@Surface // ayarlar okunuyor (birkaç ms)
                     com.yerel.forum.ui.screens.DateStyle.relative = settings?.relativeDates == true
+                    // resim yükleyici ve bağlantı yönlendirici için forumun adresi + oturum
+                    com.yerel.forum.data.SiteSession.update(settings!!.baseUrl, settings!!.session?.first)
 
                     // Android'in tahmini geri hareketi: kenardan kaydırırken sayfa küçülür, köşeleri yuvarlanır
                     var backProg by remember { androidx.compose.runtime.mutableFloatStateOf(0f) }
@@ -187,7 +189,11 @@ class MainActivity : ComponentActivity() {
                         com.yerel.forum.ui.screens.LocalTopOverlay provides topOverlay,
                         com.yerel.forum.ui.screens.LocalChrome provides (if (bubble) chrome else null),
                         com.yerel.forum.ui.LocalHaptics provides s.haptics,
+                        // forumun kendi bağlantıları uygulamada açılsın, diğerleri tarayıcıda
+                        androidx.compose.ui.platform.LocalUriHandler provides com.yerel.forum.ui.ForumLinkHandler(vm,
+                            androidx.compose.ui.platform.LocalUriHandler.current),
                     ) {
+                    vm.imageViewer?.let { com.yerel.forum.ui.screens.Lightbox(it) { vm.closeImage() } }
                     Box(Modifier.fillMaxSize()) {
                     Column(Modifier.fillMaxSize()) {
                     Box(Modifier.weight(1f).fillMaxWidth().then(

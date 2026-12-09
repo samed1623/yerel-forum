@@ -432,6 +432,10 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     /** Konu ekranında kısa bilgi/hata mesajı */
     var notice by mutableStateOf<String?>(null); private set
     fun showNotice(s: String) { notice = s }
+    /** Sitedeki bir resim bağlantısına dokunulunca uygulama içi görüntüleyici */
+    var imageViewer by mutableStateOf<String?>(null); private set
+    fun openImage(url: String) { imageViewer = url }
+    fun closeImage() { imageViewer = null }
     var modBusy by mutableStateOf(false); private set
 
     fun clearNotice() { notice = null }
