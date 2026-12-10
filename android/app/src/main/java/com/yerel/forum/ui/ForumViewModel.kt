@@ -70,6 +70,8 @@ sealed interface Screen {
     data object Notices : Screen
     data object Subscriptions : Screen
     data object Bookmarks : Screen
+    /** Site kuralları sayfası; focus: atıfla gelinen kuralın kodu */
+    data class Rules(val focus: String = "") : Screen
     data class UserContent(val uid: Int, val kind: String, val name: String) : Screen
     data object LostPassword : Screen
     data object Settings : Screen
@@ -104,6 +106,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
 
     // ---------------- gezinme ----------------
     private val backStack = mutableStateListOf<Screen>()
+    /** Site kuralları; yüklenince mesajlardaki [kural=…] atıfları da çözülür */
+    var rules by mutableStateOf(Load<com.yerel.forum.data.RulesData>()); private set
     var screen by mutableStateOf<Screen>(Screen.Index); private set
     val canGoBack get() = backStack.isNotEmpty()
 
@@ -116,6 +120,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
     fun resetTo(to: Screen) { navBack = backStack.isNotEmpty(); backStack.clear(); screen = to; onEnter(to) }
 
     private fun onEnter(s: Screen, refresh: Boolean = true) {
+        // kural atıfları ([kural=…]) her ekranda çözülebilsin diye kural listesi bir kez yüklenir
+        if (rules.data == null && !rules.loading && rules.error == null) loadRules()
         when (s) {
             Screen.Index -> loadIndex()
             is Screen.Forum -> if (refresh || forum.data?.fid != s.fid) loadForum(s.fid, s.page)
@@ -139,6 +145,7 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             Screen.Notices -> loadNotices()
             Screen.Subscriptions -> loadSubscriptions()
             Screen.Bookmarks -> loadBookmarks()
+            is Screen.Rules -> loadRules()
             is Screen.UserContent -> loadUserContent(s.uid, s.kind, 1)
             else -> Unit
         }
@@ -593,6 +600,8 @@ class ForumViewModel(app: Application) : AndroidViewModel(app) {
             catch (e: Exception) { notice = e.niceMessage() }
         }
     }
+    fun loadRules() = load({ rules = it; it.data?.let { d -> com.yerel.forum.data.RuleBook.rules = d.categories.flatMap { c -> c.second } } }, Load(rules.data)) { it.rules() }
+
     var bookmarks by mutableStateOf(Load<List<com.yerel.forum.data.LatestThread>>()); private set
     fun loadBookmarks() = load({ bookmarks = it }, Load(bookmarks.data)) { it.bookmarks() }
 

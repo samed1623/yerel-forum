@@ -54,6 +54,7 @@ class ForumLinkHandler(private val vm: ForumViewModel, private val fallback: Uri
                 tail("uye") != null -> Screen.Profile(tail("uye")!![1].toInt())
                 Regex("""^user-(\d+)\.html$""").find(path) != null -> Screen.Profile(Regex("""^user-(\d+)\.html$""").find(path)!!.groupValues[1].toInt())
                 path == "announcements.php" && qi("aid") > 0 -> Screen.Announcement(qi("aid"))
+                path == "kurallar" || (path == "misc.php" && q["action"] == "rules") -> Screen.Rules(u.fragment.orEmpty())
                 path == "portal.php" || path == "portal" -> Screen.Portal
                 path == "calendar.php" || path == "takvim" -> Screen.Calendar()
                 path == "liderlik" || (path == "misc.php" && q["action"] == "leaderboard") -> Screen.Leaderboard

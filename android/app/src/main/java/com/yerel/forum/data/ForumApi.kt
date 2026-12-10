@@ -51,6 +51,8 @@ interface ForumBackend {
     suspend fun solve(tid: Int, pid: Int): Int
     suspend fun bookmark(tid: Int, on: Boolean): Boolean
     suspend fun bookmarks(): List<LatestThread>
+    /** Site kuralları (ForumFena kural eklentisi) */
+    suspend fun rules(): RulesData
     // MyBB: forum aboneliği, önceki/sonraki konu, kimler yazdı, not defteri
     suspend fun subscribeForum(fid: Int, on: Boolean): Boolean
     suspend fun forumSubscriptions(): List<Forum>
@@ -190,6 +192,7 @@ class ForumApi(private val baseUrl: String, private val token: String?) : ForumB
     }
     override suspend fun notepad() = obj("/api/ucp/notepad").optString("text")
     override suspend fun saveNotepad(text: String) = obj("/api/ucp/notepad", JSONObject().put("text", text)).optString("text")
+    override suspend fun rules() = obj("/api/rules").toRules()
     override suspend fun bookmarks() = obj("/api/bookmarks").optJSONArray("threads").list { LatestThread(it.toThread(), it.optString("forumName")) }
 
     /** multipart/form-data ile resim gönderir (Node sunucusu ve MyBB köprüsü aynı biçimi bekler) */

@@ -438,6 +438,20 @@ class DemoBackend(private val cacheDir: java.io.File? = null) : ForumBackend {
         return on
     }
 
+    override suspend fun rules(): RulesData {
+        lag()
+        fun r(rid: Int, code: String, t: String, b: String, sev: String, cat: String) = SiteRule(rid, rid, code, t, b, sev, cat)
+        return RulesData(true, listOf(
+            "Genel Kurallar" to listOf(
+                r(1, "1.1", "Saygılı ol", "Hakaret, küfür ve kişisel saldırı yasaktır.", "critical", "Genel Kurallar"),
+                r(2, "1.2", "Doğru bölüme yaz", "Konunu ilgili foruma aç, gerekirse önce **ara**.", "important", "Genel Kurallar"),
+                r(3, "1.3", "Açıklayıcı başlık", "Başlık konuyu anlatsın; \"yardım!!!\" gibi başlıklar kapatılır.", "info", "Genel Kurallar")),
+            "Paylaşım Kuralları" to listOf(
+                r(4, "2.1", "Reklam ve spam", "İzinsiz reklam, tekrar eden mesaj ve yönlendirme bağlantıları yasaktır.", "critical", "Paylaşım Kuralları"),
+                r(5, "2.2", "Kaynak göster", "Alıntı yaptığın içeriğin kaynağını belirt.", "info", "Paylaşım Kuralları")),
+        ))
+    }
+
     override suspend fun bookmarks(): List<LatestThread> {
         lag()
         val u = requireMe()

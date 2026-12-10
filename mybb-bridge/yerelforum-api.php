@@ -1904,6 +1904,31 @@ if ($method === 'POST' && preg_match('#^/api/thread/(\d+)/vote$#', $route, $m)) 
 
 
 
+
+// ---------- Site kuralları (ForumFena kural eklentisi: ffrules_categories / ffrules_items) ----------
+// Sitedeki "Kurallar" sayfası ve mesajlardaki [kural=1.2] atıfları bu listeden çizilir.
+if ($method === 'GET' && $route === '/api/rules') {
+    $cats = [];
+    $available = $db->table_exists('ffrules_items') && $db->table_exists('ffrules_categories');
+    if ($available) {
+        $q = $db->query('SELECT i.rid, i.cid, i.code, i.title, i.body, i.severity, c.title AS cat_title
+                         FROM ' . TABLE_PREFIX . 'ffrules_items i LEFT JOIN ' . TABLE_PREFIX . 'ffrules_categories c ON (c.cid = i.cid)
+                         WHERE i.active = 1 AND (c.active = 1 OR c.cid IS NULL)
+                         ORDER BY c.disporder ASC, i.disporder ASC, i.rid ASC');
+        $seq = 0;
+        while ($r = $db->fetch_array($q)) {
+            $seq++;
+            $sev = strtolower(trim((string)$r['severity']));
+            if (!in_array($sev, ['info', 'important', 'critical'], true)) $sev = 'info';
+            $cat = (string)($r['cat_title'] ?: 'Genel Kurallar');
+            if (!isset($cats[$cat])) $cats[$cat] = ['title' => $cat, 'items' => []];
+            $cats[$cat]['items'][] = ['rid' => (int)$r['rid'], 'seq' => $seq, 'code' => trim((string)$r['code']) !== '' ? trim((string)$r['code']) : (string)$r['rid'],
+                                      'title' => (string)$r['title'], 'body' => (string)$r['body'], 'severity' => $sev];
+        }
+    }
+    yf_out(['available' => $available, 'categories' => array_values($cats)]);
+}
+
 // ---------- Ek dosyası (attachment.php yerine; uygulamanın oturum anahtarıyla izin kontrolü) ----------
 if ($method === 'GET' && preg_match('#^/api/attachment/(\d+)$#', $route, $m)) {
     $u = yf_auth_user();

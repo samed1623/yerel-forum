@@ -1603,6 +1603,20 @@ async function api(req, url) {
     return pollOut(t, u);
   }
 
+  // ---------- Site kuralları (ForumFena kural eklentisiyle aynı biçim) ----------
+  if (M === 'GET' && p === '/api/rules') {
+    const cats = db.rules || [
+      { title: 'Genel Kurallar', items: [
+        { rid: 1, seq: 1, code: '1.1', title: 'Saygılı ol', body: 'Hakaret, küfür ve kişisel saldırı yasaktır.', severity: 'critical' },
+        { rid: 2, seq: 2, code: '1.2', title: 'Doğru bölüme yaz', body: 'Konunu ilgili foruma aç, gerekirse önce **ara**.', severity: 'important' },
+        { rid: 3, seq: 3, code: '1.3', title: 'Açıklayıcı başlık', body: 'Başlık konuyu anlatsın; "yardım!!!" gibi başlıklar kapatılır.', severity: 'info' } ] },
+      { title: 'Paylaşım Kuralları', items: [
+        { rid: 4, seq: 4, code: '2.1', title: 'Reklam ve spam', body: 'İzinsiz reklam, tekrar eden mesaj ve yönlendirme bağlantıları yasaktır.', severity: 'critical' },
+        { rid: 5, seq: 5, code: '2.2', title: 'Kaynak göster', body: 'Alıntı yaptığın içeriğin kaynağını belirt.', severity: 'info' } ] },
+    ];
+    return { available: true, categories: cats };
+  }
+
   // ---------- MyBB: forum aboneliği, önceki/sonraki konu, kimler yazdı, not defteri ----------
   if (M === 'POST' && (m = p.match(/^\/api\/forum\/(\d+)\/subscribe$/))) {
     const u = requireUser(req), b = await readBody(req);

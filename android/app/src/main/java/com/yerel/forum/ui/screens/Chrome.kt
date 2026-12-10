@@ -130,6 +130,7 @@ fun screenTitle(vm: ForumViewModel): String {
         Screen.Notices -> "Bildirimler"
         Screen.Subscriptions -> "Takip Edilenler"
         Screen.Bookmarks -> "Kaydedilenler"
+        is Screen.Rules -> "Site Kuralları"
         is Screen.UserContent -> s.name
         Screen.LostPassword -> "Şifremi Unuttum"
         is Screen.Latest -> if (s.mode == "new") "Yeni Mesajlar" else "Bugün"

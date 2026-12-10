@@ -621,3 +621,34 @@ internal fun JSONObject.toThreadPage(): ThreadPage {
 }
 
 internal fun JSONObject.toSession() = Session(getString("token"), getJSONObject("user").toUser())
+
+/** Site kuralı (ForumFena kural eklentisi). severity: info / important / critical */
+data class SiteRule(val rid: Int, val seq: Int, val code: String, val title: String, val body: String, val severity: String, val category: String)
+data class RulesData(val available: Boolean, val categories: List<Pair<String, List<SiteRule>>>)
+
+fun JSONObject.toRules() = RulesData(
+    available = optBoolean("available"),
+    categories = optJSONArray("categories").list { c ->
+        val cat = c.str("title", "Genel Kurallar")
+        cat to c.optJSONArray("items").list { r ->
+            SiteRule(r.optInt("rid"), r.optInt("seq"), r.str("code"), r.str("title"), r.str("body"), r.str("severity", "info"), cat)
+        }
+    },
+)
+
+/**
+ * Kural defteri: mesajlardaki [kural=1.2] atıflarını çözmek için uygulama genelinde tutulur.
+ * Arama sitedeki gibi: önce kod (1.2 / madde 1.2), sonra kural no (rid), sonra sıra numarası.
+ */
+object RuleBook {
+    @Volatile var rules: List<SiteRule> = emptyList()
+    private fun norm(raw: String) = raw.trim().lowercase(java.util.Locale("tr"))
+        .replace(Regex("^(madde|kural|rule|#)\\s*"), "").replace(",", ".").replace("-", ".").replace(" ", "").trim('.')
+    fun find(ref: String): SiteRule? {
+        val n = norm(ref)
+        if (n.isEmpty()) return null
+        rules.firstOrNull { norm(it.code) == n }?.let { return it }
+        n.toIntOrNull()?.let { k -> rules.firstOrNull { it.rid == k }?.let { return it }; rules.firstOrNull { it.seq == k }?.let { return it } }
+        return null
+    }
+}

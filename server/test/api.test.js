@@ -826,3 +826,9 @@ test('MyBB: sıralama, forum aboneliği, önceki/sonraki, kimler yazdı, görün
   await ok('POST', '/api/ucp/notepad', { token: ali, body: { text: 'yarın yedek al' } });
   assert.equal((await ok('GET', '/api/ucp/notepad', { token: ali })).text, 'yarın yedek al');
 });
+
+test('Site kuralları listesi', async () => {
+  const r = await ok('GET', '/api/rules');
+  assert.equal(r.available, true);
+  assert.ok(r.categories.length > 0 && r.categories[0].items[0].code);
+});

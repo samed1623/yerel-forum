@@ -1,5 +1,7 @@
 package com.yerel.forum.ui.screens
 import androidx.compose.material3.Icon
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.draw.clip
 
@@ -420,5 +422,55 @@ private fun RankBadge(i: Int) {
         if (medal != null) Box(Modifier.size(32.dp).clip(androidx.compose.foundation.shape.RoundedCornerShape(11.dp)).background(medal.copy(alpha = 0.18f)),
             contentAlignment = Alignment.Center) { Icon(Ic.Trophy, "${i + 1}.", tint = medal, modifier = Modifier.size(20.dp)) }
         else Text("${i + 1}.", fontSize = 14.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center)
+    }
+}
+
+/** Site Kuralları (sitedeki "Kurallar" sayfası): kategoriler, önem dereceleri, arama; atıfla gelinen kural vurgulanır */
+@Composable
+fun RulesScreen(vm: ForumViewModel, focus: String = "") {
+    val s = vm.rules
+    var q by rememberSaveable { mutableStateOf("") }
+    var sev by rememberSaveable { mutableStateOf("") }
+    FormPage(vm) {
+        val d = s.data
+        when {
+            d == null && s.error != null -> ErrorBox(s.error) { vm.loadRules() }
+            d == null -> LoadingBox()
+            !d.available || d.categories.isEmpty() -> TableBox("Site Kuralları", icon = Ic.Ban) {
+                Text("Bu forumda kurallar sayfası henüz hazırlanmamış.", Modifier.padding(16.dp), fontSize = 13.sp)
+            }
+            else -> {
+                val all = d.categories.flatMap { it.second }
+                val target = com.yerel.forum.data.RuleBook.find(focus)
+                // özet + arama + önem süzgeci
+                TableBox("Site Kuralları", icon = Ic.Ban, subtitle = "${all.size} kural · ${d.categories.size} bölüm") {
+                    Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Text("Foruma katılan herkes bu kuralları kabul etmiş sayılır. Moderatörler mesajlarda kurallara kod ile atıf yapar (ör. Kural 1.2).",
+                            fontSize = 13.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        OutlinedTextField(q, { q = it }, placeholder = { Text("Kurallarda ara…") }, singleLine = true,
+                            leadingIcon = { Icon(Ic.Search, null) }, shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth())
+                        Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            listOf("" to "Tümü", "critical" to "Kritik / Yasak", "important" to "Önemli", "info" to "Bilgi").forEach { (k, l) ->
+                                FilterChip(selected = sev == k, onClick = { sev = k }, label = { Text("$l (${if (k.isEmpty()) all.size else all.count { it.severity == k }})") })
+                            }
+                        }
+                    }
+                }
+                if (target != null) {
+                    Text("Atıf yapılan kural", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                    RuleStrip(target) {}
+                }
+                val ql = q.trim().lowercase(java.util.Locale("tr"))
+                d.categories.forEach { (cat, items) ->
+                    val shown = items.filter { (sev.isEmpty() || it.severity == sev) &&
+                        (ql.isEmpty() || "${it.code} ${it.title} ${it.body}".lowercase(java.util.Locale("tr")).contains(ql)) }
+                    if (shown.isNotEmpty()) TableBox(cat, icon = Ic.Article, subtitle = "${shown.size} kural") {
+                        Column(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            shown.forEach { r -> RuleStrip(r) {} }
+                        }
+                    }
+                }
+            }
+        }
     }
 }

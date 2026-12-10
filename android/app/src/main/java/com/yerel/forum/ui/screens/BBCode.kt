@@ -1,4 +1,9 @@
 package com.yerel.forum.ui.screens
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.Row
+import androidx.compose.ui.text.withStyle
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.graphics.graphicsLayer
@@ -66,9 +71,11 @@ private sealed interface BB {
     data class Heading(val level: Int, val s: String) : BB
     /** [spoiler] / [spoiler=başlık] gizli içerik */
     data class Spoiler(val title: String?, val children: List<BB>) : BB
+    /** Site kuralı atfı: [kural=1.2] veya [kural=1.2]açıklama[/kural] */
+    data class Rule(val ref: String, val extra: List<BB>) : BB
 }
 
-private val openBlock = Regex("""\[(quote|code|php|tip|info|warn|danger|spoiler|h2|h3)(=[^\]]*)?\]|\[quote [^\]]*\]""", RegexOption.IGNORE_CASE)
+private val openBlock = Regex("""\[(quote|code|php|tip|info|warn|danger|spoiler|h2|h3|kural|rule)(=[^\]]*)?\]|\[quote [^\]]*\]""", RegexOption.IGNORE_CASE)
 
 private fun parseBlocks(src: String, depth: Int = 0): List<BB> {
     val out = mutableListOf<BB>()
@@ -92,6 +99,15 @@ private fun parseBlocks(src: String, depth: Int = 0): List<BB> {
             if (end < 0) { out += BB.Text(src.substring(i, bodyStart)); i = bodyStart; continue }
             out += BB.Quote(quoteAuthor(m.value), parseBlocks(src.substring(bodyStart, end).trim('\n'), depth + 1))
             i = j
+        } else if (tag == "kural" || tag == "rule") {
+            // sitedeki kural eklentisi: kapanışı varsa araya yazılan açıklama şeridin üstünde görünür
+            val ref = m.groupValues[2].removePrefix("=").trim('"', '\'', ' ')
+            val next = openBlock.find(src, bodyStart)?.range?.first ?: src.length
+            val close = src.indexOf("[/$tag]", bodyStart, ignoreCase = true).takeIf { it in bodyStart..next }
+            if (close != null) {
+                out += BB.Rule(ref, parseBlocks(src.substring(bodyStart, close).trim('\n'), depth + 1))
+                i = close + tag.length + 3
+            } else { out += BB.Rule(ref, emptyList()); i = bodyStart }
         } else {
             val close = src.indexOf("[/$tag]", bodyStart, ignoreCase = true)
             if (close < 0) { out += BB.Text(src.substring(i, bodyStart)); i = bodyStart; continue }
@@ -358,6 +374,11 @@ private fun Blocks(blocks: List<BB>, atts: Map<Int, Attachment>) {
         is BB.Heading -> Text(bl.s, style = if (bl.level == 2) MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium,
             fontWeight = FontWeight.ExtraBold, modifier = Modifier.padding(top = 4.dp))
         is BB.Spoiler -> SpoilerBox(bl.title) { Blocks(bl.children, atts) }
+        is BB.Rule -> {
+            if (bl.extra.isNotEmpty()) Blocks(bl.extra, atts)
+            val r = com.yerel.forum.data.RuleBook.find(bl.ref)
+            if (r != null) RuleStrip(r) else Text("[kural=${bl.ref}]", style = MaterialTheme.typography.bodyMedium)
+        }
         is BB.Code -> Column(
             Modifier.fillMaxWidth()
                 .background(b.codeBg, MaterialTheme.shapes.small)
@@ -452,4 +473,53 @@ fun Lightbox(url: String, onClose: () -> Unit) {
             }
         }
     }
+}
+
+/** Kuralın önem derecesi: renk, ikon, etiket (sitedeki ff-rule-strip ile aynı adlar) */
+@Composable
+fun ruleLook(sev: String): Triple<androidx.compose.ui.graphics.Color, androidx.compose.ui.graphics.vector.ImageVector, String> {
+    val brand = com.yerel.forum.ui.theme.LocalBrand.current
+    return when (sev) {
+        "critical" -> Triple(MaterialTheme.colorScheme.error, Ic.Block, "Kritik / Yasak")
+        "important" -> Triple(brand.warning, Ic.Warning, "Önemli")
+        else -> Triple(MaterialTheme.colorScheme.primary, Ic.Info, "Bilgi")
+    }
+}
+
+/** Mesajdaki kural atfı: renkli şerit; dokununca Site Kuralları sayfasında o kurala gider */
+@Composable
+fun RuleStrip(r: com.yerel.forum.data.SiteRule, onOpen: (() -> Unit)? = null) {
+    val (color, icon, label) = ruleLook(r.severity)
+    val uri = LocalUriHandler.current
+    val shape = androidx.compose.foundation.shape.RoundedCornerShape(16.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(color.copy(alpha = 0.10f)).border(1.dp, color.copy(alpha = 0.35f), shape)
+            .clickable { if (onOpen != null) onOpen() else runCatching { uri.openUri("kurallar#" + r.code) } }
+            .padding(12.dp),
+    ) {
+        Box(Modifier.width(4.dp).height(40.dp).clip(androidx.compose.foundation.shape.CircleShape).background(color))
+        Spacer(Modifier.width(10.dp))
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                IcText(icon, label, fontSize = 11.sp, fontWeight = FontWeight.Bold, color = color)
+                Spacer(Modifier.width(8.dp))
+                Text("Kural ${r.code}", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.width(6.dp))
+                Text(r.category, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1)
+            }
+            Text(r.title, fontWeight = FontWeight.Bold, fontSize = 14.sp)
+            if (r.body.isNotBlank()) Text(ruleBody(r.body), fontSize = 13.sp)
+        }
+    }
+}
+
+/** Kural metninde **kalın** yazı */
+fun ruleBody(s: String): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    for (m in Regex("""\*\*([^*]+)\*\*""").findAll(s)) {
+        append(s.substring(i, m.range.first))
+        withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(m.groupValues[1]) }
+        i = m.range.last + 1
+    }
+    append(s.substring(i))
 }

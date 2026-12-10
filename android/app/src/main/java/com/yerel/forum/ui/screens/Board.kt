@@ -482,6 +482,7 @@ fun BottomNav(vm: ForumViewModel) {
                 SheetLink(Ic.Police, "Forum Ekibi") { go(Screen.Team) }
                 SheetLink(Ic.Calendar, "Takvim") { go(Screen.Calendar()) }
                 SheetLink(Ic.Online, "Kimler Çevrimiçi") { go(Screen.Online) }
+                SheetLink(Ic.Ban, "Site Kuralları") { go(Screen.Rules()) }
                 SheetLink(Ic.Today, "Bugünün Mesajları") { go(Screen.Latest("today")) }
             }
             SheetGroup {
